@@ -495,6 +495,108 @@ pub(crate) struct MissionInstance {
     pub boss_hp_max: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BotRoleKind {
+    #[default]
+    Hunter,
+    Merchant,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct LivingBot {
+    pub id: u32,
+    pub name: String,
+    pub faction: String,
+    pub level: i32,
+    pub world: i32,
+    pub x: i32,
+    pub y: i32,
+    pub role_kind: BotRoleKind,
+    pub stall_title: String,
+    pub chat_line: String,
+    pub last_tick: u64,
+}
+
+pub(crate) struct BotManager {
+    pub enabled: bool,
+    pub bots: Vec<LivingBot>,
+    pub chat_log: Vec<String>,
+}
+
+impl Default for BotManager {
+    fn default() -> Self {
+        let seeds = [
+            ("Lãnh Hồ Xung", "Thiếu Lâm", 120, 53, 51600, 100800, BotRoleKind::Hunter, "", "Đánh bãi Ba Lăng Huyện, ai tổ đội không?"),
+            ("Nhậm Doanh Doanh", "Nga Mi", 135, 53, 51850, 100950, BotRoleKind::Hunter, "", "Bãi quái đông quá, Buff Đồng Đội sẵn sàng!"),
+            ("Dương Quá", "Võ Đang", 150, 20, 50500, 100900, BotRoleKind::Hunter, "", "Luyện công Giang Tân Thôn — mở 150x!"),
+            ("Tiểu Long Nữ", "Thúy Yên", 145, 20, 50700, 101100, BotRoleKind::Hunter, "", "Cần đồng đội train quái nhanh!"),
+            ("Kiều Phong", "Cái Bang", 150, 174, 51200, 101400, BotRoleKind::Hunter, "", "Long Tuyền Thôn quái nhiều, vào kéo xe nào!"),
+            ("Hư Trúc", "Thiên Vương", 140, 174, 51400, 101550, BotRoleKind::Hunter, "", "Đứng đầu chịu đòn, anh em cứ xả chiêu!"),
+            ("Mộ Dung Phục", "Thiên Nhẫn", 150, 1, 51024, 102576, BotRoleKind::Merchant, "Sạp Huyền Tinh & Đồ Tím", "Bán Huyền Tinh 6–9 & phôi Đồ Tím giá tốt tại Phượng Tường!"),
+            ("Vương Ngữ Yên", "Đường Môn", 130, 1, 51180, 102650, BotRoleKind::Merchant, "Sạp Vũ Khí & Ám Khí", "Chuyên ám khí, phi đao & trang bị ngũ hành đây!"),
+            ("Đoàn Dự", "Côn Lôn", 145, 176, 51300, 102400, BotRoleKind::Merchant, "Sạp Bạch Kim & Ngọc Bội", "Lâm An có đủ ngọc bội, giày, nhẫn kháng cao!"),
+            ("Chu Chỉ Nhược", "Ngũ Độc", 140, 37, 56016, 98736, BotRoleKind::Merchant, "Sạp Độc Sát & Khoáng Thạch", "Biện Kinh có khoáng thạch dòng 1–6 & độc sát!"),
+        ];
+        let bots = seeds
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, faction, level, world, x, y, role_kind, stall_title, chat_line))| LivingBot {
+                id: (i + 1) as u32,
+                name: name.to_string(),
+                faction: faction.to_string(),
+                level,
+                world,
+                x,
+                y,
+                role_kind,
+                stall_title: stall_title.to_string(),
+                chat_line: chat_line.to_string(),
+                last_tick: 0,
+            })
+            .collect();
+        Self {
+            enabled: true,
+            bots,
+            chat_log: Vec::new(),
+        }
+    }
+}
+
+impl BotManager {
+    pub fn tick(&mut self, now: u64) {
+        if !self.enabled || now.saturating_sub(self.bots.first().map(|b| b.last_tick).unwrap_or(0)) < 18 {
+            return;
+        }
+        for b in self.bots.iter_mut() {
+            b.last_tick = now;
+            if b.role_kind == BotRoleKind::Hunter {
+                let phase = ((now / 18) + b.id as u64) % 8;
+                let dx = match phase {
+                    0 | 1 => 64,
+                    2 | 3 => 0,
+                    4 | 5 => -64,
+                    _ => 0,
+                };
+                let dy = match phase {
+                    1 | 2 => 64,
+                    3 | 4 => 0,
+                    5 | 6 => -64,
+                    _ => 0,
+                };
+                b.x += dx;
+                b.y += dy;
+            }
+            if now % 180 == (b.id as u64 * 18) % 180 && !b.chat_line.is_empty() {
+                let entry = format!("[Bot·{}] ({}) {}: {}", b.faction, b.world, b.name, b.chat_line);
+                if self.chat_log.len() >= 64 {
+                    self.chat_log.remove(0);
+                }
+                self.chat_log.push(entry);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MissionManager {
     pub missions: HashMap<u8, MissionInstance>, // key = EventKind discriminant
@@ -596,6 +698,7 @@ struct World {
     stalls: Mutex<StallRegistry>,
     social: Mutex<SocialRegistry>,
     missions: Mutex<MissionManager>,
+    bots: Mutex<BotManager>,
     next_uid: AtomicU32,
     /// (world, region x, region y) -> obstacle kinds
     obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles>,
@@ -1022,6 +1125,7 @@ pub fn serve(
         stalls: Mutex::new(StallRegistry::default()),
         social: Mutex::new(SocialRegistry::default()),
         missions: Mutex::new(MissionManager::default()),
+        bots: Mutex::new(BotManager::default()),
         next_uid: AtomicU32::new(1),
     });
     let listener = TcpListener::bind(("0.0.0.0", port))?;
@@ -3519,7 +3623,61 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             save_account_snapshot(world, &name);
             reply
         }
-                                        "event" | "mission" => {
+                                                "bot" | "bots" => {
+            let Some(_name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let sub = parts.next().unwrap_or("list");
+            let now = world.frames.load(Ordering::Relaxed);
+            let mut bm = world.bots.lock().expect("bots");
+            bm.tick(now);
+            match sub {
+                "on" | "enable" => {
+                    bm.enabled = true;
+                    "msg Đã bật hệ thống Bot Giả Lập (BotManager).\nok bot on\n".to_string()
+                }
+                "off" | "disable" => {
+                    bm.enabled = false;
+                    "msg Đã tắt hệ thống Bot Giả Lập (BotManager).\nok bot off\n".to_string()
+                }
+                "chat" => {
+                    if bm.chat_log.is_empty() {
+                        let lines: Vec<String> = bm.bots.iter().take(4).map(|b| format!("msg [Bot·{}] {}: {}\n", b.faction, b.name, b.chat_line)).collect();
+                        format!("{}\nok bot chat\n", lines.join(""))
+                    } else {
+                        let recent: Vec<String> = bm.chat_log.iter().rev().take(6).rev().map(|c| format!("msg {c}\n")).collect();
+                        format!("{}\nok bot chat\n", recent.join(""))
+                    }
+                }
+                "stalls" | "market" => {
+                    let mut out = String::new();
+                    for b in bm.bots.iter().filter(|b| b.role_kind == BotRoleKind::Merchant) {
+                        out.push_str(&format!(
+                            "msg [Sạp Bot] {} (Map {} @ {},{}) — {} (Lv.{})\n",
+                            b.name, b.world, b.x, b.y, b.stall_title, b.level
+                        ));
+                    }
+                    out.push_str("ok bot stalls\n");
+                    out
+                }
+                "list" | "status" | _ => {
+                    let mut out = String::new();
+                    for b in &bm.bots {
+                        let kind_vi = match b.role_kind {
+                            BotRoleKind::Hunter => "Train bãi",
+                            BotRoleKind::Merchant => "Bán sạp",
+                        };
+                        out.push_str(&format!(
+                            "msg [Bot #{}] {} ({} Lv.{}) — {} tại Map {} ({},{})\n",
+                            b.id, b.name, b.faction, b.level, kind_vi, b.world, b.x, b.y
+                        ));
+                    }
+                    out.push_str(&format!("ok bot list {}\n", bm.bots.len()));
+                    out
+                }
+            }
+        }
+        "event" | "mission" => {
             let Some(name) = account.clone() else {
                 return "fail login first\n".to_string();
             };
@@ -3542,6 +3700,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 return "fail enter first\n".to_string();
             };
             let rname = role.name.clone();
+            if let Ok(mut bm) = world.bots.try_lock() { bm.tick(now); }
             let mut mm = world.missions.lock().expect("missions");
             mm.tick(now);
             let m = mm.get_or_init(kind, now);
