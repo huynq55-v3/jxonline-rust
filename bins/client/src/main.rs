@@ -899,6 +899,9 @@ fn network(
             }
             continue;
         }
+        if msg.starts_with("stall_item ") || msg == "ok stall browse" {
+            continue;
+        }
         if let Some(rest) = msg.strip_prefix("quest ") {
             quests.push_incoming_quest(rest);
             continue;
