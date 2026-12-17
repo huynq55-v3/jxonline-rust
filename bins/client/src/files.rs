@@ -248,7 +248,23 @@ impl FilesInner {
                 None
             }
             Some(b) => match jx_spr::decode(&b) {
-                Ok(s) => Some(Arc::new(s)),
+                Ok(mut s) => {
+                    // VLOFFLINE Config/vt_SKILL150_HIEN_THI.md: BlackMatteThreshold=48 for 150/ and 1502/ SPRs
+                    if k.contains("/skill/150/") || k.contains("/skill/1502/") {
+                        const THRESHOLD: u8 = 48;
+                        for frame in &mut s.frames {
+                            for px in frame.rgba.chunks_exact_mut(4) {
+                                if px[3] > 0 {
+                                    let luma = px[0].max(px[1]).max(px[2]);
+                                    if luma < THRESHOLD {
+                                        px[3] = ((px[3] as u32 * luma as u32) / THRESHOLD as u32) as u8;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(Arc::new(s))
+                }
                 Err(e) => {
                     warn!("bad sprite {vpath}: {e}");
                     None

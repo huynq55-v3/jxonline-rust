@@ -4106,3 +4106,392 @@ mod tests {
         assert_eq!(st.basic_skill_id(), 2);
     }
 }
+
+#[derive(Resource, Default)]
+pub struct ForgeState {
+    pub open: bool,
+    pub tab: usize, // 0=Thăng Cấp, 1=Hợp Thành, 2=Bóc Tách, 3=Phôi Tím, 4=Khảm Nạm, 5=Bạch Kim
+    pub selected_uids: Vec<u32>,
+    pub last_status: String,
+}
+
+#[derive(Component)]
+pub struct ForgeModalRoot;
+
+#[derive(Component)]
+pub enum ForgeActionBtn {
+    Tab(usize),
+    ToggleUid(u32),
+    Execute,
+    Close,
+}
+
+pub fn spawn_forge_modal(commands: &mut Commands, font: &Handle<Font>) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(220.0),
+                top: Val::Px(84.0),
+                width: Val::Px(520.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                padding: UiRect::all(Val::Px(12.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(BG_MODAL),
+            BorderColor::all(BORDER_GOLD),
+            GlobalZIndex(45),
+            UiBlocker,
+            ForgeModalRoot,
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Text::new("Lò Rèn Huyền Tinh & Đồ Tím [K]"),
+                    nowrap(),
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(14.0), ..default() },
+                    TextColor(TEXT_GOLD),
+                ));
+                hdr.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN),
+                    BorderColor::all(BORDER_DIM),
+                    ForgeActionBtn::Close,
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new("Đóng"),
+                        nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+            });
+
+            let tabs = ["1.Thăng Cấp", "2.Hợp Thành", "3.Bóc Tách", "4.Phôi Tím", "5.Khảm Nạm", "6.Bạch Kim"];
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(4.0),
+                flex_wrap: FlexWrap::Wrap,
+                ..default()
+            })
+            .with_children(|tbar| {
+                for (idx, lbl) in tabs.iter().enumerate() {
+                    tbar.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(if idx == 0 { BG_BTN_HI } else { BG_BTN }),
+                        BorderColor::all(if idx == 0 { BORDER_GOLD } else { BORDER_DIM }),
+                        ForgeActionBtn::Tab(idx),
+                    ))
+                    .with_children(|tb| {
+                        tb.spawn((
+                            Text::new(*lbl),
+                            nowrap(),
+                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                            TextColor(TEXT_GOLD),
+                        ));
+                    });
+                }
+            });
+
+            p.spawn((
+                Text::new("Chọn nguyên liệu trong hành trang (F4) rồi bấm Thực Hiện:"),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
+                TextColor(TEXT_JADE),
+            ));
+
+            p.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::FlexEnd,
+                    ..default()
+                },
+            ))
+            .with_children(|act| {
+                act.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN_HI),
+                    BorderColor::all(BORDER_GOLD),
+                    ForgeActionBtn::Execute,
+                ))
+                .with_children(|eb| {
+                    eb.spawn((
+                        Text::new("Luyện / Khảm Ngay"),
+                        nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                        TextColor(TEXT_GOLD),
+                    ));
+                });
+            });
+        });
+}
+
+pub fn sync_forge_modal(
+    f: Res<Form>,
+    forge: Res<ForgeState>,
+    mut q: Query<&mut Node, With<ForgeModalRoot>>,
+) {
+    if !f.in_game {
+        return;
+    }
+    for mut n in &mut q {
+        n.display = if forge.open { Display::Flex } else { Display::None };
+    }
+}
+
+pub fn handle_forge_modal_input(
+    f: Res<Form>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut forge: ResMut<ForgeState>,
+    net: Res<Net>,
+    btn_q: Query<(&ForgeActionBtn, &ComputedNode, &UiGlobalTransform)>,
+    win_q: Query<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if !f.in_game || !forge.open || !mouse.just_released(MouseButton::Left) {
+        return;
+    }
+    let Some(win) = win_q.single().ok() else { return };
+    let Some(cur) = win.cursor_position() else { return };
+    let pt = cur * win.scale_factor();
+    for (act, cn, tf) in &btn_q {
+        if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
+            match *act {
+                ForgeActionBtn::Close => forge.open = false,
+                ForgeActionBtn::Tab(t) => {
+                    forge.tab = t;
+                    forge.selected_uids.clear();
+                }
+                ForgeActionBtn::ToggleUid(uid) => {
+                    if let Some(pos) = forge.selected_uids.iter().position(|&u| u == uid) {
+                        forge.selected_uids.remove(pos);
+                    } else if forge.selected_uids.len() < 3 {
+                        forge.selected_uids.push(uid);
+                    }
+                }
+                ForgeActionBtn::Execute => {
+                    let op = match forge.tab {
+                        0 => "upgrade",
+                        1 => "compound",
+                        2 => "distill",
+                        3 => "forge_purple",
+                        4 => "enchase",
+                        _ => "platina",
+                    };
+                    let uid_args: String = forge
+                        .selected_uids
+                        .iter()
+                        .map(|u| format!(" {u}"))
+                        .collect();
+                    let _ = net.tx.send(format!("craft {op}{uid_args}"));
+                    forge.selected_uids.clear();
+                }
+            }
+            break;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StallEntryView {
+    pub seller: String,
+    pub uid: u32,
+    pub price: i32,
+    pub quality: u8,
+    pub count: u16,
+    pub title: String,
+    pub item_name: String,
+}
+
+#[derive(Resource, Default)]
+pub struct StallState {
+    pub open: bool,
+    pub listings: Vec<StallEntryView>,
+    pub stall_title: String,
+    pub price_input: i32,
+}
+
+#[derive(Component)]
+pub struct StallModalRoot;
+
+#[derive(Component)]
+pub enum StallActionBtn {
+    Refresh,
+    OpenStall,
+    CloseStall,
+    Buy(String, u32),
+    Close,
+}
+
+pub fn spawn_stall_modal(commands: &mut Commands, font: &Handle<Font>) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(220.0),
+                top: Val::Px(84.0),
+                width: Val::Px(460.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                padding: UiRect::all(Val::Px(12.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(BG_MODAL),
+            BorderColor::all(BORDER_GOLD),
+            GlobalZIndex(45),
+            UiBlocker,
+            StallModalRoot,
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Text::new("Chợ & Sạp Hàng Người Chơi [P]"),
+                    nowrap(),
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(14.0), ..default() },
+                    TextColor(TEXT_GOLD),
+                ));
+                hdr.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN),
+                    BorderColor::all(BORDER_DIM),
+                    StallActionBtn::Close,
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new("Đóng"),
+                        nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+            });
+
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|bar| {
+                for (lbl, act) in [
+                    ("Làm mới sạp", StallActionBtn::Refresh),
+                    ("Mở sạp hàng", StallActionBtn::OpenStall),
+                    ("Đóng sạp", StallActionBtn::CloseStall),
+                ] {
+                    bar.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(9.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(BG_BTN),
+                        BorderColor::all(BORDER_GOLD),
+                        act,
+                    ))
+                    .with_children(|tb| {
+                        tb.spawn((
+                            Text::new(lbl),
+                            nowrap(),
+                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                            TextColor(TEXT_GOLD),
+                        ));
+                    });
+                }
+            });
+
+            p.spawn((
+                Text::new("Dùng lệnh /stall list <uid> <giá> để đăng bán vật phẩm trong hành trang."),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                TextColor(TEXT_JADE),
+            ));
+        });
+}
+
+pub fn sync_stall_modal(
+    f: Res<Form>,
+    stall: Res<StallState>,
+    mut q: Query<&mut Node, With<StallModalRoot>>,
+) {
+    if !f.in_game {
+        return;
+    }
+    for mut n in &mut q {
+        n.display = if stall.open { Display::Flex } else { Display::None };
+    }
+}
+
+pub fn handle_stall_modal_input(
+    f: Res<Form>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut stall: ResMut<StallState>,
+    net: Res<Net>,
+    btn_q: Query<(&StallActionBtn, &ComputedNode, &UiGlobalTransform)>,
+    win_q: Query<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if !f.in_game || !stall.open || !mouse.just_released(MouseButton::Left) {
+        return;
+    }
+    let Some(win) = win_q.single().ok() else { return };
+    let Some(cur) = win.cursor_position() else { return };
+    let pt = cur * win.scale_factor();
+    for (act, cn, tf) in &btn_q {
+        if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
+            match act {
+                StallActionBtn::Close => stall.open = false,
+                StallActionBtn::Refresh => {
+                    let _ = net.tx.send("stall browse".to_string());
+                }
+                StallActionBtn::OpenStall => {
+                    let title = if stall.stall_title.trim().is_empty() {
+                        "Sạp Hàng"
+                    } else {
+                        stall.stall_title.trim()
+                    };
+                    let _ = net.tx.send(format!("stall open {title}"));
+                }
+                StallActionBtn::CloseStall => {
+                    let _ = net.tx.send("stall close".to_string());
+                }
+                StallActionBtn::Buy(seller, uid) => {
+                    let _ = net.tx.send(format!("stall buy {seller} {uid}"));
+                }
+            }
+            break;
+        }
+    }
+}

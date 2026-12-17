@@ -447,6 +447,47 @@ fn build_map_objs(root: &DataRoot, maps: &[LoadedMap]) -> Vec<MapObjInstance> {
     out
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct PartyGroup {
+    pub id: u32,
+    pub leader: String,
+    pub members: Vec<String>,
+    pub follow_leader: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct GuildInfo {
+    pub name: String,
+    pub leader: String,
+    pub level: u8,
+    pub funds: i64,
+    pub members: Vec<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct SocialRegistry {
+    pub next_party_id: u32,
+    pub parties: HashMap<u32, PartyGroup>,
+    pub guilds: HashMap<String, GuildInfo>,
+}
+
+pub(crate) struct StallListing {
+    pub seller_role: String,
+    pub seller_acct: String,
+    pub world: i32,
+    pub x: i32,
+    pub y: i32,
+    pub title: String,
+    pub price: i32,
+    pub item: ItemInstance,
+}
+
+#[derive(Default)]
+pub(crate) struct StallRegistry {
+    pub open_stalls: HashMap<String, String>, // seller_role -> title
+    pub listings: Vec<StallListing>,
+}
+
 struct World {
     accounts: Mutex<HashMap<String, Account>>,
     spawn_world: i32,
@@ -473,6 +514,8 @@ struct World {
     gold_templates: NpcGoldTemplateTable,
     item_catalog: ItemCatalog,
     ground_items: Mutex<Vec<GroundItem>>,
+    stalls: Mutex<StallRegistry>,
+    social: Mutex<SocialRegistry>,
     next_uid: AtomicU32,
     /// (world, region x, region y) -> obstacle kinds
     obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles>,
@@ -896,6 +939,8 @@ pub fn serve(
         gold_templates,
         item_catalog,
         ground_items: Mutex::new(Vec::new()),
+        stalls: Mutex::new(StallRegistry::default()),
+        social: Mutex::new(SocialRegistry::default()),
         next_uid: AtomicU32::new(1),
     });
     let listener = TcpListener::bind(("0.0.0.0", port))?;
@@ -1613,7 +1658,7 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
         };
         let canonical = crate::player::sect_skill_list(vip_faction);
         let has_canonical_skills = canonical.iter().all(|&sid| s.have_magic(sid) >= 1)
-            && !s.skills.iter().any(|sk| sk.id >= 1000);
+            && s.skills.iter().all(|sk| CharacterStats::is_basic_attack(sk.id) || canonical.contains(&sk.id));
         let has_gold = s
             .equipped
             .iter()
@@ -2609,7 +2654,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             role.stats.mana -= mana_cost;
             let msg = match skill_id {
                 // Heal / Restore HP+MP (Từ Hàng Phổ Độ, Băng Tâm Thiện Duyên, Phổ Độ Chúng Sinh, Mộng Điệp, Bế Nguyệt Phất Trần)
-                93 | 269 | 332 | 712 => {
+                93 | 269 | 332 | 712 | 1114 => {
                     let heal = (role.stats.life_max * (20 + lv).min(55)) / 100;
                     role.stats.life = (role.stats.life + heal).min(role.stats.life_max);
                     format!("Thi triển võ công hồi phục +{heal} Sinh lực!")
@@ -2776,23 +2821,17 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                             };
                             let c2 = (if eval_dmg.poison_interval > 0 { eval_dmg.poison_interval } else { 18 }).max(1);
                             let t2 = (new_ticks as u64).saturating_mul(c2).max(c2);
-                            if target.poison_ticks > 0 && target.poison_dmg > 0 {
-                                let d1 = target.poison_dmg as u64;
-                                let c1 = target.next_poison_tick.saturating_sub(now).max(1).min(120);
-                                let t1 = (target.poison_ticks as u64).saturating_mul(c1).max(c1);
-                                let d2u = d2 as u64;
-                                // Mix/stack poison intensity & duration modeled after KNpc::ReceivePoisonDamage
-                                let mixed_d = (((c1 + c2) * d1 / c1) + ((c1 + c2) * d2u / c2)) / 2;
-                                let denom = (d1 * c2 + d2u * c1).max(1);
-                                let mixed_t = (t1 * d1 * c2 + t2 * d2u * c1) / denom;
-                                let mixed_c = ((c1 + c2) / 2).max(1);
-                                target.poison_dmg = mixed_d.clamp(1, i32::MAX as u64) as i32;
-                                target.poison_ticks = (mixed_t.div_ceil(mixed_c)).clamp(1, 255) as u8;
-                                target.next_poison_tick = now + mixed_c;
-                            } else {
+                            if target.poison_ticks == 0 || target.poison_dmg <= 0 {
                                 target.poison_ticks = new_ticks;
                                 target.poison_dmg = d2;
                                 target.next_poison_tick = now + c2;
+                            } else if target.poison_layers.len() < 3 {
+                                // VLOFFLINE vt_combat.ini [DocSat]: DonDoc=1, MaxLop=4 (primary + 3 extra layers)
+                                target.poison_layers.push((new_ticks, d2, now + c2));
+                            } else if let Some(weakest) = target.poison_layers.iter_mut().min_by_key(|l| l.1) {
+                                if d2 >= weakest.1 {
+                                    *weakest = (new_ticks, d2, now + c2);
+                                }
                             }
                             base
                         }
@@ -3398,6 +3437,782 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             };
             save_account_snapshot(world, &name);
             reply
+        }
+                                "party" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(sub) = parts.next() else {
+                return "fail party <create|invite|join|leave|follow|status> ...\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(rname) = accounts.get(&name).and_then(|a| a.role.as_ref()).map(|r| r.name.clone()) else {
+                return "fail enter first\n".to_string();
+            };
+            let mut social = world.social.lock().expect("social");
+            match sub {
+                "create" => {
+                    if social.parties.values().any(|p| p.members.contains(&rname)) {
+                        return "msg Bạn đã ở trong một tổ đội rồi!\nfail already_in_party\n".to_string();
+                    }
+                    social.next_party_id += 1;
+                    let pid = social.next_party_id;
+                    social.parties.insert(pid, PartyGroup {
+                        id: pid,
+                        leader: rname.clone(),
+                        members: vec![rname.clone()],
+                        follow_leader: false,
+                    });
+                    format!("msg Đã tạo tổ đội #{pid} (Đội trưởng: {rname})!\nok party create {pid}\n")
+                }
+                "join" => {
+                    let pid = parts.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+                    let Some(p) = social.parties.get_mut(&pid) else {
+                        return "msg Không tìm thấy tổ đội này!\nfail no_party\n".to_string();
+                    };
+                    if p.members.len() >= 8 {
+                        return "msg Tổ đội đã đủ 8 thành viên!\nfail party_full\n".to_string();
+                    }
+                    if !p.members.contains(&rname) {
+                        p.members.push(rname.clone());
+                    }
+                    format!("msg Đã gia nhập tổ đội #{pid}!\nok party join {pid}\n")
+                }
+                "leave" => {
+                    let mut left_pid = None;
+                    for (&pid, p) in social.parties.iter_mut() {
+                        if let Some(pos) = p.members.iter().position(|m| m == &rname) {
+                            p.members.remove(pos);
+                            left_pid = Some(pid);
+                            if p.leader == rname {
+                                p.leader = p.members.first().cloned().unwrap_or_default();
+                            }
+                        }
+                    }
+                    social.parties.retain(|_, p| !p.members.is_empty());
+                    match left_pid {
+                        Some(pid) => format!("msg Đã rời tổ đội #{pid}.\nok party leave {pid}\n"),
+                        None => "msg Bạn chưa có tổ đội.\nfail not_in_party\n".to_string(),
+                    }
+                }
+                "follow" => {
+                    let mut found = false;
+                    for p in social.parties.values_mut() {
+                        if p.members.contains(&rname) {
+                            p.follow_leader = !p.follow_leader;
+                            found = true;
+                        }
+                    }
+                    if found {
+                        "msg Đã chuyển chế độ Kéo Xe / Theo Sau đội trưởng!\nok party follow\n".to_string()
+                    } else {
+                        "msg Bạn chưa có tổ đội.\nfail not_in_party\n".to_string()
+                    }
+                }
+                "status" | _ => {
+                    if let Some(p) = social.parties.values().find(|p| p.members.contains(&rname)) {
+                        let mems = p.members.join(", ");
+                        format!("msg Tổ đội #{} | Trưởng: {} | Theo sau: {} | Thành viên: {mems}\nok party status {}\n", p.id, p.leader, p.follow_leader, p.id)
+                    } else {
+                        "msg Bạn hiện chưa gia nhập tổ đội.\nok party none\n".to_string()
+                    }
+                }
+            }
+        }
+        "guild" | "tong" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(sub) = parts.next() else {
+                return "fail guild <create|join|leave|deposit|info> ...\n".to_string();
+            };
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(rname) = accounts.get(&name).and_then(|a| a.role.as_ref()).map(|r| r.name.clone()) else {
+                return "fail enter first\n".to_string();
+            };
+            let mut social = world.social.lock().expect("social");
+            match sub {
+                "create" => {
+                    let gname = parts.collect::<Vec<_>>().join(" ").trim().to_string();
+                    if gname.is_empty() {
+                        return "fail guild create <name>\n".to_string();
+                    }
+                    if social.guilds.contains_key(&gname) {
+                        return "msg Bang hội này đã tồn tại!\nfail guild_exists\n".to_string();
+                    }
+                    if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
+                        if role.stats.cash < 100_000 {
+                            return "msg Cần 100,000 lượng để lập Bang Hội!\nfail no_cash\n".to_string();
+                        }
+                        role.stats.cash -= 100_000;
+                    }
+                    social.guilds.insert(gname.clone(), GuildInfo {
+                        name: gname.clone(),
+                        leader: rname.clone(),
+                        level: 1,
+                        funds: 100_000,
+                        members: vec![rname.clone()],
+                    });
+                    format!("msg Chúc mừng {rname} đã sáng lập Bang Hội [{gname}]!\nok guild create {gname}\n")
+                }
+                "join" => {
+                    let gname = parts.collect::<Vec<_>>().join(" ").trim().to_string();
+                    let Some(g) = social.guilds.get_mut(&gname) else {
+                        return "msg Không tìm thấy Bang Hội này!\nfail no_guild\n".to_string();
+                    };
+                    if !g.members.contains(&rname) {
+                        g.members.push(rname.clone());
+                    }
+                    format!("msg Đã gia nhập Bang Hội [{gname}]!\nok guild join {gname}\n")
+                }
+                "leave" => {
+                    let mut left_g = None;
+                    for (gname, g) in social.guilds.iter_mut() {
+                        if let Some(pos) = g.members.iter().position(|m| m == &rname) {
+                            g.members.remove(pos);
+                            left_g = Some(gname.clone());
+                        }
+                    }
+                    social.guilds.retain(|_, g| !g.members.is_empty());
+                    match left_g {
+                        Some(gname) => format!("msg Đã rời Bang Hội [{gname}].\nok guild leave {gname}\n"),
+                        None => "msg Bạn chưa thuộc Bang Hội nào.\nfail not_in_guild\n".to_string(),
+                    }
+                }
+                "deposit" => {
+                    let amt = parts.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0).max(1);
+                    let Some(g) = social.guilds.values_mut().find(|g| g.members.contains(&rname)) else {
+                        return "msg Bạn chưa thuộc Bang Hội nào.\nfail not_in_guild\n".to_string();
+                    };
+                    if let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
+                        if role.stats.cash < amt {
+                            return "msg Không đủ ngân lượng để quyên góp!\nfail no_cash\n".to_string();
+                        }
+                        role.stats.cash -= amt;
+                    }
+                    g.funds += amt as i64;
+                    format!("msg Đã quyên góp {amt} lượng vào quỹ Bang Hội [{}]!\nok guild deposit {amt}\n", g.name)
+                }
+                "info" | _ => {
+                    if let Some(g) = social.guilds.values().find(|g| g.members.contains(&rname)) {
+                        format!("msg Bang Hội: {} | Bang chủ: {} | Quỹ: {} lượng | Thành viên: {}\nok guild info {}\n", g.name, g.leader, g.funds, g.members.len(), g.name)
+                    } else {
+                        "msg Bạn chưa gia nhập Bang Hội.\nok guild none\n".to_string()
+                    }
+                }
+            }
+        }
+        "stall" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(sub) = parts.next() else {
+                return "fail stall <list|unlist|open|close|browse|buy> ...\n".to_string();
+            };
+            match sub {
+                "list" => {
+                    let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                        return "fail stall list <uid> <price>\n".to_string();
+                    };
+                    let price = parts.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0).max(1);
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                        return "fail enter first\n".to_string();
+                    };
+                    if role.stats.is_dead() {
+                        return "fail player_dead\n".to_string();
+                    }
+                    let Some(pos) = role.stats.bag.iter().position(|it| it.uid == uid) else {
+                        return "fail no_item\n".to_string();
+                    };
+                    if !role.stats.bag[pos].is_sellable() {
+                        return "msg Vật phẩm nhiệm vụ không thể bày bán!\nfail quest_item\n".to_string();
+                    }
+                    let item = role.stats.bag.remove(pos);
+                    let iname = item.name.clone();
+                    let rname = role.name.clone();
+                    let (rw, rx, ry) = (role.world, role.x, role.y);
+                    role.stats.ensure_grids_placed();
+                    let mut stalls = world.stalls.lock().expect("stalls");
+                    stalls.open_stalls.entry(rname.clone()).or_insert_with(|| format!("Sạp {rname}"));
+                    let title = stalls.open_stalls[&rname].clone();
+                    stalls.listings.push(StallListing {
+                        seller_role: rname,
+                        seller_acct: name.clone(),
+                        world: rw,
+                        x: rx,
+                        y: ry,
+                        title,
+                        price,
+                        item,
+                    });
+                    format!(
+                        "msg Đã bày bán [{iname}] với giá {price} lượng!\n{}{}\nok stall list {uid} {price}\n",
+                        role.stats.stat_line(&world.player_tables),
+                        role.stats.inv_lines()
+                    )
+                }
+                "unlist" => {
+                    let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                        return "fail stall unlist <uid>\n".to_string();
+                    };
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                        return "fail enter first\n".to_string();
+                    };
+                    let rname = role.name.clone();
+                    let mut stalls = world.stalls.lock().expect("stalls");
+                    let Some(lpos) = stalls.listings.iter().position(|l| l.seller_role == rname && l.item.uid == uid) else {
+                        return "fail not_listed\n".to_string();
+                    };
+                    let listing = stalls.listings.remove(lpos);
+                    let iname = listing.item.name.clone();
+                    if role.stats.add_to_bag(listing.item.clone()).is_err() {
+                        stalls.listings.insert(lpos, listing);
+                        return "msg Hành trang đã đầy!\nfail bag_full\n".to_string();
+                    }
+                    role.stats.ensure_grids_placed();
+                    format!(
+                        "msg Đã rút [{iname}] khỏi sạp về hành trang!\n{}\nok stall unlist {uid}\n",
+                        role.stats.inv_lines()
+                    )
+                }
+                "open" => {
+                    let rest_title: String = parts.collect::<Vec<_>>().join(" ").trim().to_string();
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                        return "fail enter first\n".to_string();
+                    };
+                    if role.stats.fight_state != 0 {
+                        return "msg Chỉ có thể mở sạp hàng trong khu vực an toàn / thành thị!\nfail safe_zone_only\n".to_string();
+                    }
+                    let title = if rest_title.is_empty() {
+                        format!("Sạp Hàng {}", role.name)
+                    } else {
+                        rest_title
+                    };
+                    let rname = role.name.clone();
+                    let (rw, rx, ry) = (role.world, role.x, role.y);
+                    let mut stalls = world.stalls.lock().expect("stalls");
+                    stalls.open_stalls.insert(rname.clone(), title.clone());
+                    for l in stalls.listings.iter_mut().filter(|l| l.seller_role == rname) {
+                        l.title = title.clone();
+                        l.world = rw;
+                        l.x = rx;
+                        l.y = ry;
+                    }
+                    format!("msg Đã mở sạp [{title}]!\nok stall open\n")
+                }
+                "close" => {
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                        return "fail enter first\n".to_string();
+                    };
+                    let rname = role.name.clone();
+                    let mut stalls = world.stalls.lock().expect("stalls");
+                    stalls.open_stalls.remove(&rname);
+                    let mut returned = Vec::new();
+                    stalls.listings.retain(|l| {
+                        if l.seller_role == rname {
+                            returned.push(l.item.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    for it in returned {
+                        let _ = role.stats.add_to_bag(it);
+                    }
+                    role.stats.ensure_grids_placed();
+                    format!("msg Đã đóng sạp hàng!\n{}\nok stall close\n", role.stats.inv_lines())
+                }
+                "browse" => {
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                        return "fail enter first\n".to_string();
+                    };
+                    let cur_world = role.world;
+                    let stalls = world.stalls.lock().expect("stalls");
+                    let mut out = String::new();
+                    for l in stalls.listings.iter().filter(|l| l.world == cur_world) {
+                        let safe_seller = l.seller_role.replace(' ', "_");
+                        let safe_title = l.title.replace(' ', "_");
+                        let safe_item = l.item.name.replace(' ', "_");
+                        out.push_str(&format!(
+                            "stall_item {safe_seller} {} {} {} {} {safe_title} {safe_item}\n",
+                            l.item.uid, l.price, l.item.quality, l.item.count
+                        ));
+                    }
+                    out.push_str("ok stall browse\n");
+                    out
+                }
+                "buy" => {
+                    let Some(seller_tok) = parts.next() else {
+                        return "fail stall buy <seller> <uid>\n".to_string();
+                    };
+                    let Some(uid) = parts.next().and_then(|v| v.parse::<u32>().ok()) else {
+                        return "fail stall buy <seller> <uid>\n".to_string();
+                    };
+                    let seller_match = seller_tok.replace('_', " ");
+                    let mut accounts = world.accounts.lock().expect("accounts");
+                    let buyer_world = match accounts.get(&name).and_then(|a| a.role.as_ref()) {
+                        Some(r) => {
+                            if r.stats.is_dead() {
+                                return "fail player_dead\n".to_string();
+                            }
+                            r.world
+                        }
+                        None => return "fail enter first\n".to_string(),
+                    };
+                    let mut stalls = world.stalls.lock().expect("stalls");
+                    let Some(lpos) = stalls.listings.iter().position(|l| {
+                        (l.seller_role == seller_tok || l.seller_role == seller_match)
+                            && l.item.uid == uid
+                            && l.world == buyer_world
+                    }) else {
+                        return "msg Vật phẩm đã bán hoặc không tồn tại!\nfail not_found\n".to_string();
+                    };
+                    let price = stalls.listings[lpos].price;
+                    let seller_acct = stalls.listings[lpos].seller_acct.clone();
+                    let buyer_cash = accounts.get(&name).and_then(|a| a.role.as_ref()).map(|r| r.stats.cash).unwrap_or(0);
+                    if buyer_cash < price {
+                        return format!("msg Không đủ {price} lượng bạc để mua vật phẩm này!\nfail no_cash\n");
+                    }
+                    let listing = stalls.listings.remove(lpos);
+                    let iname = listing.item.name.clone();
+                    if let Some(buyer) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
+                        if buyer.stats.add_to_bag(listing.item.clone()).is_err() {
+                            stalls.listings.insert(lpos, listing);
+                            return "msg Hành trang đã đầy!\nfail bag_full\n".to_string();
+                        }
+                        buyer.stats.cash -= price;
+                        buyer.stats.ensure_grids_placed();
+                    }
+                    if seller_acct == name {
+                        if let Some(r) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) {
+                            r.stats.cash += price;
+                        }
+                    } else if let Some(s_role) = accounts.get_mut(&seller_acct).and_then(|a| a.role.as_mut()) {
+                        s_role.stats.cash += price;
+                        s_role.pending_msgs.push(format!("Sạp hàng đã bán [{iname}] thu về {price} lượng!"));
+                    }
+                    let buyer_out = {
+                        let buyer = accounts.get(&name).and_then(|a| a.role.as_ref()).unwrap();
+                        format!(
+                            "msg Đã mua [{iname}] với giá {price} lượng!\n{}{}\nok stall buy {uid}\n",
+                            buyer.stats.stat_line(&world.player_tables),
+                            buyer.stats.inv_lines()
+                        )
+                    };
+                    drop(stalls);
+                    drop(accounts);
+                    save_account_snapshot(world, &name);
+                    if seller_acct != name {
+                        save_account_snapshot(world, &seller_acct);
+                    }
+                    buyer_out
+                }
+                _ => "fail unknown_stall_op\n".to_string(),
+            }
+        }
+        "craft" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(op) = parts.next() else {
+                return "fail craft <upgrade|compound|distill|forge_purple|enchase|platina> ...\n".to_string();
+            };
+            let uids: Vec<u32> = parts.filter_map(|v| v.parse::<u32>().ok()).collect();
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            if role.stats.is_dead() {
+                return "fail player_dead\n".to_string();
+            }
+            let is_xj = |it: &ItemInstance| it.genre == 6 && it.detail == 147;
+            let is_blank_ore = |it: &ItemInstance| it.genre == 6 && (148..=153).contains(&it.detail);
+            let is_magic_ore = |it: &ItemInstance| it.genre == 6 && (199..=204).contains(&it.detail);
+            let alloc_uid = || world.next_uid.fetch_add(1, Ordering::Relaxed);
+
+            match op {
+                "upgrade" => {
+                    if uids.len() != 3 {
+                        return "msg Thợ Rèn: Cần đặt đúng 3 Huyền Tinh hoặc 3 Khoáng Thạch cùng cấp để thăng cấp!\nfail craft_args\n".to_string();
+                    }
+                    let mut picked = Vec::with_capacity(3);
+                    for u in &uids {
+                        let Some(pos) = role.stats.bag.iter().position(|it| it.uid == *u) else {
+                            return "fail no_item\n".to_string();
+                        };
+                        picked.push(pos);
+                    }
+                    if picked[0] == picked[1] || picked[1] == picked[2] || picked[0] == picked[2] {
+                        return "fail dup_item\n".to_string();
+                    }
+                    let a = role.stats.bag[picked[0]].clone();
+                    let b = role.stats.bag[picked[1]].clone();
+                    let c = role.stats.bag[picked[2]].clone();
+                    let cost = 5_000;
+                    if role.stats.cash < cost {
+                        return format!("msg Thợ Rèn: Cần {cost} lượng bạc để thăng cấp!\nfail no_cash\n");
+                    }
+                    if is_xj(&a) && is_xj(&b) && is_xj(&c) {
+                        let lv = a.level;
+                        if b.level != lv || c.level != lv {
+                            return "msg Thợ Rèn: 3 Huyền Tinh phải có cùng cấp độ!\nfail level_mismatch\n".to_string();
+                        }
+                        if lv >= 10 {
+                            return "msg Thợ Rèn: Huyền Tinh đã đạt cấp 10 tối đa!\nfail max_level\n".to_string();
+                        }
+                        let rate = if lv >= 7 { 60 } else if lv >= 5 { 75 } else if lv >= 3 { 90 } else { 100 };
+                        role.stats.cash -= cost;
+                        let roll = crate::combat::rng_percent(world.frames.load(Ordering::Relaxed) ^ (uids[0] as u64)) + 1;
+                        if roll <= rate {
+                            let mut idxs = picked;
+                            idxs.sort_unstable_by(|x, y| y.cmp(x));
+                            for idx in idxs {
+                                role.stats.bag.remove(idx);
+                            }
+                            let new_lv = lv + 1;
+                            let out_item = ItemInstance {
+                                uid: alloc_uid(),
+                                name: format!("Huyền Tinh Khoáng Thạch (Cấp {new_lv})"),
+                                genre: 6,
+                                count: 1,
+                                detail: 147,
+                                particular: 0,
+                                series: 0,
+                                level: new_lv,
+                                req_level: 1,
+                                req_sex: None,
+                                quality: 1,
+                                price: 1_000 * new_lv,
+                                icon: r"\spr\item\questkey\taskobj040.spr".to_string(),
+                                obj_idx: 41,
+                                min_dmg: 0,
+                                max_dmg: 0,
+                                defense: 0,
+                                durability: -1,
+                                max_durability: 0,
+                                width: 1,
+                                height: 1,
+                                grid_x: u8::MAX,
+                                grid_y: u8::MAX,
+                                grid_tab: 0,
+                                magic: Vec::new(),
+                                magic_times: Vec::new(),
+                            };
+                            let _ = role.stats.add_to_bag(out_item);
+                            role.stats.ensure_grids_placed();
+                            format!("msg Thăng cấp thành công [Huyền Tinh Cấp {new_lv}]!\n{}{}\nok craft upgrade\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                        } else {
+                            let drop_idx = picked[0];
+                            role.stats.bag.remove(drop_idx);
+                            role.stats.ensure_grids_placed();
+                            format!("msg Thăng cấp thất bại! Vỡ 1 Huyền Tinh, giữ lại 2 viên.\n{}{}\nok craft upgrade_fail\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                        }
+                    } else if is_magic_ore(&a) && is_magic_ore(&b) && is_magic_ore(&c) {
+                        let lv = a.level;
+                        if a.detail != b.detail || a.detail != c.detail || b.level != lv || c.level != lv {
+                            return "msg Thợ Rèn: 3 Khoáng Thạch phải cùng loại và cùng cấp!\nfail ore_mismatch\n".to_string();
+                        }
+                        if lv >= 10 {
+                            return "msg Thợ Rèn: Khoáng Thạch đã đạt cấp 10 tối đa!\nfail max_level\n".to_string();
+                        }
+                        role.stats.cash -= cost;
+                        let mut idxs = picked;
+                        idxs.sort_unstable_by(|x, y| y.cmp(x));
+                        for idx in idxs {
+                            role.stats.bag.remove(idx);
+                        }
+                        let new_lv = lv + 1;
+                        let out_item = ItemInstance {
+                            uid: alloc_uid(),
+                            name: format!("Khoáng Thạch Thuộc Tính (Cấp {new_lv})"),
+                            genre: 6,
+                            count: 1,
+                            detail: a.detail,
+                            particular: a.particular,
+                            series: a.series,
+                            level: new_lv,
+                            req_level: 1,
+                            req_sex: None,
+                            quality: 1,
+                            price: 1_500 * new_lv,
+                            icon: a.icon.clone(),
+                            obj_idx: a.obj_idx,
+                            min_dmg: 0,
+                            max_dmg: 0,
+                            defense: 0,
+                            durability: -1,
+                            max_durability: 0,
+                            width: 1,
+                            height: 1,
+                            grid_x: u8::MAX,
+                            grid_y: u8::MAX,
+                            grid_tab: 0,
+                            magic: Vec::new(),
+                            magic_times: Vec::new(),
+                        };
+                        let _ = role.stats.add_to_bag(out_item);
+                        role.stats.ensure_grids_placed();
+                        format!("msg Thăng cấp thành công [Khoáng Thạch Cấp {new_lv}]!\n{}{}\nok craft upgrade\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                    } else {
+                        "msg Thợ Rèn: Nguyên liệu không hợp lệ cho Thăng Cấp!\nfail bad_material\n".to_string()
+                    }
+                }
+                "compound" => {
+                    if uids.len() < 2 {
+                        return "msg Thợ Rèn: Cần ít nhất 2 Huyền Tinh để hợp thành!\nfail craft_args\n".to_string();
+                    }
+                    let cost = 1_000;
+                    if role.stats.cash < cost {
+                        return format!("msg Thợ Rèn: Cần {cost} lượng bạc để hợp thành!\nfail no_cash\n");
+                    }
+                    let mut idxs = Vec::new();
+                    let mut sum_lv = 0i32;
+                    let mut max_lv = 0i32;
+                    for u in &uids {
+                        let Some(pos) = role.stats.bag.iter().position(|it| it.uid == *u && is_xj(it)) else {
+                            return "msg Thợ Rèn: Tất cả vật phẩm Hợp Thành phải là Huyền Tinh!\nfail bad_material\n".to_string();
+                        };
+                        if idxs.contains(&pos) {
+                            return "fail dup_item\n".to_string();
+                        }
+                        let lv = role.stats.bag[pos].level.max(1);
+                        sum_lv += lv;
+                        max_lv = max_lv.max(lv);
+                        idxs.push(pos);
+                    }
+                    let mut target_lv = max_lv;
+                    if sum_lv >= max_lv * 2 && target_lv < 10 {
+                        target_lv += 1;
+                    }
+                    role.stats.cash -= cost;
+                    idxs.sort_unstable_by(|x, y| y.cmp(x));
+                    for idx in idxs {
+                        role.stats.bag.remove(idx);
+                    }
+                    let out_item = ItemInstance {
+                        uid: alloc_uid(),
+                        name: format!("Huyền Tinh Khoáng Thạch (Cấp {target_lv})"),
+                        genre: 6,
+                        count: 1,
+                        detail: 147,
+                        particular: 0,
+                        series: 0,
+                        level: target_lv,
+                        req_level: 1,
+                        req_sex: None,
+                        quality: 1,
+                        price: 1_000 * target_lv,
+                        icon: r"\spr\item\questkey\taskobj040.spr".to_string(),
+                        obj_idx: 41,
+                        min_dmg: 0,
+                        max_dmg: 0,
+                        defense: 0,
+                        durability: -1,
+                        max_durability: 0,
+                        width: 1,
+                        height: 1,
+                        grid_x: u8::MAX,
+                        grid_y: u8::MAX,
+                        grid_tab: 0,
+                        magic: Vec::new(),
+                        magic_times: Vec::new(),
+                    };
+                    let _ = role.stats.add_to_bag(out_item);
+                    role.stats.ensure_grids_placed();
+                    format!("msg Hợp thành thành công [Huyền Tinh Cấp {target_lv}]!\n{}{}\nok craft compound\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                }
+                "distill" => {
+                    if uids.len() < 3 {
+                        return "msg Thợ Rèn: Cần [Trang bị xanh + Huyền Tinh + Nguyên Khoáng] để bóc tách!\nfail craft_args\n".to_string();
+                    }
+                    let Some(p_eq) = role.stats.bag.iter().position(|it| it.uid == uids[0] && it.genre == 0 && it.quality == 1) else {
+                        return "msg Thợ Rèn: Vật phẩm đầu tiên phải là Trang bị xanh (quality=1)!\nfail bad_equip\n".to_string();
+                    };
+                    let Some(p_xj) = role.stats.bag.iter().position(|it| it.uid == uids[1] && is_xj(it)) else {
+                        return "msg Thợ Rèn: Vật phẩm thứ hai phải là Huyền Tinh!\nfail bad_xj\n".to_string();
+                    };
+                    let Some(p_ore) = role.stats.bag.iter().position(|it| it.uid == uids[2] && is_blank_ore(it)) else {
+                        return "msg Thợ Rèn: Vật phẩm thứ ba phải là Nguyên Khoáng (148..153)!\nfail bad_ore\n".to_string();
+                    };
+                    let slot_idx = (role.stats.bag[p_ore].detail - 148) as usize;
+                    let eq_series = role.stats.bag[p_eq].series;
+                    let ore_series = role.stats.bag[p_ore].series;
+                    if slot_idx % 2 == 1 && eq_series != ore_series {
+                        return "msg Thợ Rèn: Dòng ẩn (2, 4, 6) yêu cầu Nguyên Khoáng cùng ngũ hành trang bị!\nfail series_mismatch\n".to_string();
+                    }
+                    let Some(mline) = role.stats.bag[p_eq].magic.get(slot_idx).copied() else {
+                        return format!("msg Thợ Rèn: Trang bị không có thuộc tính ở dòng {}!\nfail no_attr\n", slot_idx + 1);
+                    };
+                    let cost = 5_000;
+                    if role.stats.cash < cost {
+                        return format!("msg Thợ Rèn: Cần {cost} lượng bạc để bóc tách!\nfail no_cash\n");
+                    }
+                    let ore_lv = role.stats.bag[p_xj].level.clamp(1, 10);
+                    role.stats.cash -= cost;
+                    let mut idxs = vec![p_eq, p_xj, p_ore];
+                    idxs.sort_unstable_by(|x, y| y.cmp(x));
+                    for idx in idxs {
+                        role.stats.bag.remove(idx);
+                    }
+                    let stone = ItemInstance {
+                        uid: alloc_uid(),
+                        name: format!("Khoáng Thạch Dòng {} (ID {} Cấp {ore_lv})", slot_idx + 1, mline.attr_id),
+                        genre: 6,
+                        count: 1,
+                        detail: 199 + slot_idx as u8,
+                        particular: (mline.attr_id & 0xff) as u8,
+                        series: eq_series,
+                        level: ore_lv,
+                        req_level: 1,
+                        req_sex: None,
+                        quality: 1,
+                        price: 2_000 * ore_lv,
+                        icon: r"\spr\item\questkey\taskobj041.spr".to_string(),
+                        obj_idx: 41,
+                        min_dmg: 0,
+                        max_dmg: 0,
+                        defense: 0,
+                        durability: -1,
+                        max_durability: 0,
+                        width: 1,
+                        height: 1,
+                        grid_x: u8::MAX,
+                        grid_y: u8::MAX,
+                        grid_tab: 0,
+                        magic: vec![mline],
+                        magic_times: Vec::new(),
+                    };
+                    let _ = role.stats.add_to_bag(stone);
+                    role.stats.ensure_grids_placed();
+                    format!("msg Bóc tách thành công dòng {} thành Khoáng Thạch Cấp {ore_lv}!\n{}{}\nok craft distill\n", slot_idx + 1, role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                }
+                "forge_purple" => {
+                    if uids.len() < 2 {
+                        return "msg Thợ Rèn: Cần [Trang bị + Huyền Tinh] để chế tạo phôi Đồ Tím!\nfail craft_args\n".to_string();
+                    }
+                    let Some(p_eq) = role.stats.bag.iter().position(|it| it.uid == uids[0] && it.genre == 0 && it.detail <= 9) else {
+                        return "msg Thợ Rèn: Vật phẩm đầu tiên phải là trang bị hợp lệ (detail <= 9)!\nfail bad_equip\n".to_string();
+                    };
+                    let Some(p_xj) = role.stats.bag.iter().position(|it| it.uid == uids[1] && is_xj(it)) else {
+                        return "msg Thợ Rèn: Vật phẩm thứ hai phải là Huyền Tinh!\nfail bad_xj\n".to_string();
+                    };
+                    let cost = 10_000;
+                    if role.stats.cash < cost {
+                        return format!("msg Thợ Rèn: Cần {cost} lượng bạc để chế tạo Đồ Tím!\nfail no_cash\n");
+                    }
+                    let xj_lv = role.stats.bag[p_xj].level.max(1);
+                    let sockets = if xj_lv >= 10 { 6 } else if xj_lv >= 9 { 5 } else if xj_lv >= 7 { 4 } else if xj_lv >= 4 { 3 } else { 2 };
+                    let mut forged = role.stats.bag[p_eq].clone();
+                    forged.uid = alloc_uid();
+                    forged.quality = 3; // Đồ Tím
+                    forged.name = format!("{} [Tím {} lỗ]", forged.name, sockets);
+                    forged.price = forged.price.max(1_000) * 3;
+                    if forged.max_durability > 0 {
+                        forged.durability = forged.max_durability;
+                    }
+                    if forged.magic.is_empty() {
+                        forged.magic.push(MagicLine { attr_id: 85, val: 60 + xj_lv * 15 });
+                    }
+                    role.stats.cash -= cost;
+                    let mut idxs = vec![p_eq, p_xj];
+                    idxs.sort_unstable_by(|x, y| y.cmp(x));
+                    for idx in idxs {
+                        role.stats.bag.remove(idx);
+                    }
+                    let _ = role.stats.add_to_bag(forged);
+                    role.stats.ensure_grids_placed();
+                    format!("msg Chế tạo thành công Trang Bị Tím ({sockets} lỗ khảm)!\n{}{}\nok craft forge_purple\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                }
+                "enchase" => {
+                    if uids.len() < 3 {
+                        return "msg Thợ Rèn: Cần [Trang bị Tím + Huyền Tinh + Khoáng Thạch] để khảm nạm!\nfail craft_args\n".to_string();
+                    }
+                    let Some(p_eq) = role.stats.bag.iter().position(|it| it.uid == uids[0] && it.genre == 0 && it.quality == 3) else {
+                        return "msg Thợ Rèn: Vật phẩm đầu tiên phải là Trang bị Tím (quality=3)!\nfail bad_equip\n".to_string();
+                    };
+                    let Some(p_xj) = role.stats.bag.iter().position(|it| it.uid == uids[1] && is_xj(it)) else {
+                        return "msg Thợ Rèn: Vật phẩm thứ hai phải là Huyền Tinh!\nfail bad_xj\n".to_string();
+                    };
+                    let Some(p_ore) = role.stats.bag.iter().position(|it| it.uid == uids[2] && is_magic_ore(it)) else {
+                        return "msg Thợ Rèn: Vật phẩm thứ ba phải là Khoáng Thạch Thuộc Tính (199..204)!\nfail bad_ore\n".to_string();
+                    };
+                    if role.stats.bag[p_eq].magic.len() >= 6 {
+                        return "msg Thợ Rèn: Trang bị Tím đã khảm đủ 6 dòng thuộc tính!\nfail full_slots\n".to_string();
+                    }
+                    let next_slot = role.stats.bag[p_eq].magic.len();
+                    if next_slot % 2 == 1 && role.stats.bag[p_eq].series != role.stats.bag[p_ore].series {
+                        return "msg Thợ Rèn: Dòng ẩn (2, 4, 6) yêu cầu Khoáng Thạch cùng ngũ hành trang bị!\nfail series_mismatch\n".to_string();
+                    }
+                    let cost = 10_000;
+                    if role.stats.cash < cost {
+                        return format!("msg Thợ Rèn: Cần {cost} lượng bạc để khảm nạm!\nfail no_cash\n");
+                    }
+                    let xj_lv = role.stats.bag[p_xj].level.clamp(1, 10);
+                    let ore_lv = role.stats.bag[p_ore].level.clamp(1, 10);
+                    let rate = (50 + xj_lv * 5).min(100);
+                    role.stats.cash -= cost;
+                    let roll = crate::combat::rng_percent(world.frames.load(Ordering::Relaxed) ^ (uids[2] as u64)) + 1;
+                    if roll <= rate {
+                        let attr_id = role.stats.bag[p_ore]
+                            .magic
+                            .first()
+                            .map(|m| m.attr_id)
+                            .unwrap_or(85);
+                        let val = role.stats.bag[p_ore]
+                            .magic
+                            .first()
+                            .map(|m| m.val)
+                            .unwrap_or(ore_lv * 12);
+                        role.stats.bag[p_eq].magic.push(MagicLine { attr_id, val });
+                        let mut idxs = vec![p_xj, p_ore];
+                        idxs.sort_unstable_by(|x, y| y.cmp(x));
+                        for idx in idxs {
+                            role.stats.bag.remove(idx);
+                        }
+                        role.stats.ensure_grids_placed();
+                        format!("msg Khảm nạm thành công dòng {} vào Trang Bị Tím!\n{}{}\nok craft enchase\n", next_slot + 1, role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                    } else {
+                        role.stats.bag.remove(p_xj);
+                        role.stats.ensure_grids_placed();
+                        format!("msg Khảm nạm thất bại! Vỡ 1 Huyền Tinh, giữ lại Trang Bị Tím & Khoáng Thạch.\n{}{}\nok craft enchase_fail\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                    }
+                }
+                "platina" => {
+                    if uids.len() < 2 {
+                        return "msg Thợ Rèn: Cần [Trang bị Hoàng Kim + Huyền Tinh] để thăng cấp Bạch Kim!\nfail craft_args\n".to_string();
+                    }
+                    let Some(p_eq) = role.stats.bag.iter().position(|it| it.uid == uids[0] && it.genre == 0 && it.quality == 2) else {
+                        return "msg Thợ Rèn: Vật phẩm đầu tiên phải là Trang bị Hoàng Kim (quality=2)!\nfail bad_equip\n".to_string();
+                    };
+                    let Some(p_xj) = role.stats.bag.iter().position(|it| it.uid == uids[1] && is_xj(it)) else {
+                        return "msg Thợ Rèn: Vật phẩm thứ hai phải là Huyền Tinh!\nfail bad_xj\n".to_string();
+                    };
+                    let cost = 50_000;
+                    if role.stats.cash < cost {
+                        return format!("msg Thợ Rèn: Cần {cost} lượng bạc để thăng cấp Bạch Kim!\nfail no_cash\n");
+                    }
+                    role.stats.cash -= cost;
+                    let mut plat = role.stats.bag[p_eq].clone();
+                    plat.quality = 4; // Đồ Bạch Kim
+                    plat.name = format!("{} [Bạch Kim]", plat.name);
+                    plat.min_dmg = ((plat.min_dmg as f32) * 1.25).round() as i32;
+                    plat.max_dmg = ((plat.max_dmg as f32) * 1.25).round() as i32;
+                    plat.defense = ((plat.defense as f32) * 1.25).round() as i32;
+                    plat.durability = -1;
+                    plat.max_durability = 1000;
+                    plat.magic.push(MagicLine { attr_id: 166, val: 1500 });
+                    role.stats.bag[p_eq] = plat;
+                    role.stats.bag.remove(p_xj);
+                    role.stats.ensure_grids_placed();
+                    format!("msg Chúc mừng! Thăng cấp thành công Trang Bị Bạch Kim!\n{}{}\nok craft platina\n", role.stats.stat_line(&world.player_tables), role.stats.inv_lines())
+                }
+                _ => "fail unknown_craft_op\n".to_string(),
+            }
         }
         "dropitem" => {
             let Some(name) = account.clone() else {

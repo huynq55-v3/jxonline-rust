@@ -253,3 +253,28 @@
 252	Phật Pháp Vô Biên	Cao cấp Nội công, khiến đối phương giảm khả năng xoay sở.
 253	Ngự Độc Thực Cốt	Cao cấp độc thuật, rút ngắn thời gian giãn cách trúng độc.
 254	Tam Muội Chân Hỏa	Cao cấp Tâm pháp, tăng hiệu quả Hoả sát.
+1055	Đại Lực Kim Cang Chưởng	Tuyệt kỹ 150x Thiếu Lâm Quyền: Chưởng lực cương mãnh chấn động tứ phương.
+1056	Vi Đà Hiến Xử	Tuyệt kỹ 150x Thiếu Lâm Côn: Thế côn quét ngang phá tan đội hình địch.
+1057	Tam Giới Quy Thiền	Tuyệt kỹ 150x Thiếu Lâm Đao: Đao khí Phật môn hội tụ, sát thương diện rộng.
+1058	Hào Hùng Trảm	Tuyệt kỹ 150x Thiên Vương Đao: Chém ra đao khí cuồng bạo kèm địa liệt.
+1059	Tung Hoành Bát Hoang	Tuyệt kỹ 150x Thiên Vương Chùy: Chùy kình bùng nổ chấn nát mặt đất.
+1060	Bá Vương Tạm Kim	Tuyệt kỹ 150x Thiên Vương Thương: Liên hoàn thương ảnh xuyên thủng giáp địch.
+1061	Kiếm Hoa Vãn Tinh	Tuyệt kỹ 150x Nga Mi Kiếm: Kiếm hoa tỏa sáng kết hợp hàn băng sát thương.
+1062	Băng Vũ Lạc Tinh	Tuyệt kỹ 150x Nga Mi Chưởng: Mưa băng giáng thế làm chậm và đóng băng kẻ địch.
+1114	Ngọc Tuyền Tâm Kinh	Tâm pháp hỗ trợ 150x Nga Mi: Hồi phục sinh lực và tăng kháng tính cho đồng đội.
+1063	Băng Tước Hoạt Kỳ	Tuyệt kỹ 150x Thúy Yên Đao: Băng tước bay lượn tung mưa băng diện rộng.
+1064	Băng Ngưng Hàn Yên	Tuyệt kỹ 150x Thúy Yên Song Đao: Hàn khí ngưng tụ đóng băng mục tiêu.
+1065	Thủy Anh Man Tú	Tuyệt kỹ 150x Thúy Yên Nội Công: Băng hoa nở rộ gây sát thương băng cực đại.
+1066	Hình Tiêu Cốt Lập	Tuyệt kỹ 150x Ngũ Độc Chưởng: Độc chưởng ăn mòn xương tủy, cộng dồn độc sát.
+1067	U Hồn Phệ Ảnh	Tuyệt kỹ 150x Ngũ Độc Đao: U hồn truy kích mục tiêu, gây độc sát liên hoàn.
+1069	Vô Ảnh Xuyên	Tuyệt kỹ 150x Đường Môn Phi Đao: Phi đao vô ảnh xuyên thấu nhiều mục tiêu.
+1070	Thiết Liên Tử Sát	Tuyệt kỹ 150x Đường Môn Tụ Tiễn: Mưa tên liên hoàn bao phủ chiến trường.
+1071	Càn Khôn Nhất Trịch	Tuyệt kỹ 150x Đường Môn Phi Tiêu: Phóng tiêu càn khôn bùng nổ sát thương lớn.
+1073	Thời Thặng Lục Long	Tuyệt kỹ 150x Cái Bang Chưởng: Lục long xuất thế thiêu đốt toàn bộ kẻ địch.
+1074	Bổng Huynh Lược Địa	Tuyệt kỹ 150x Cái Bang Bổng: Bổng ảnh quét đất kèm hỏa diễm cuồng bạo.
+1075	Giang Hải Nộ Lan	Tuyệt kỹ 150x Thiên Nhẫn Thương: Thương thế như sóng dữ cuốn phăng địch thủ.
+1076	Tật Hỏa Liêu Nguyên	Tuyệt kỹ 150x Thiên Nhẫn Ma Pháp: Lửa thiêng lan rộng thiêu rụi cả vùng.
+1078	Tạo Hóa Thái Thanh	Tuyệt kỹ 150x Võ Đang Quyền: Khí kình Thái Cực xoay chuyển càn khôn.
+1079	Kiếm Thùy Tinh Hà	Tuyệt kỹ 150x Võ Đang Kiếm: Triệu hồi tinh hà kiếm trận giáng xuống mục tiêu.
+1080	Cửu Thiên Cương Phong	Tuyệt kỹ 150x Côn Lôn Đao: Cương phong chín tầng trời cuốn bay kẻ địch.
+1081	Thiên Lôi Chấn Nhạc	Tuyệt kỹ 150x Côn Lôn Kiếm: Thiên lôi giáng thế gây choáng và sát thương lôi.

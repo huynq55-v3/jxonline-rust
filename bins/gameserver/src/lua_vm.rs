@@ -1230,6 +1230,7 @@ fn register_jx_api(st: &LuaState) {
         ("SetFightState", cb_set_fight_state),
         ("AddStation", cb_add_station),
         ("AddTermini", cb_noop_zero),
+        ("gsoldier_entance", cb_noop_zero),
         ("AddEventItem", cb_add_event_item),
         ("AddItem", cb_add_event_item),
         ("DelItem", cb_del_item),

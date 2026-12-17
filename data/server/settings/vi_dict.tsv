@@ -2084,7 +2084,7 @@ npc	茶摊三	Trà 3
 npc	茶摊二	Trà 2
 npc	茶馆老板	Chủ tiệm trà
 npc	草蟒	Trăn Cỏ
-npc	药店老板	Ông chủ dược điếm
+npc	药店老板	Chủ Tiệm Thuốc
 npc	药店老板一	Chủ dược điếm 1
 npc	药摊一	Dược 1
 npc	药摊三	Dược 3
@@ -2330,3 +2330,28 @@ npc	黑马	Hắc Mã
 npc	龚老太	Cung Lão Thái
 npc	龚阿牛	Cung A Ngưu
 npc	衙门差役	Nha Dịch
+skill	id:1055	Đại Lực Kim Cang Chưởng
+skill	id:1056	Vi Đà Hiến Xử
+skill	id:1057	Tam Giới Quy Thiền
+skill	id:1058	Hào Hùng Trảm
+skill	id:1059	Tung Hoành Bát Hoang
+skill	id:1060	Bá Vương Tạm Kim
+skill	id:1061	Kiếm Hoa Vãn Tinh
+skill	id:1062	Băng Vũ Lạc Tinh
+skill	id:1114	Ngọc Tuyền Tâm Kinh
+skill	id:1063	Băng Tước Hoạt Kỳ
+skill	id:1064	Băng Ngưng Hàn Yên
+skill	id:1065	Thủy Anh Man Tú
+skill	id:1066	Hình Tiêu Cốt Lập
+skill	id:1067	U Hồn Phệ Ảnh
+skill	id:1069	Vô Ảnh Xuyên
+skill	id:1070	Thiết Liên Tử Sát
+skill	id:1071	Càn Khôn Nhất Trịch
+skill	id:1073	Thời Thặng Lục Long
+skill	id:1074	Bổng Huynh Lược Địa
+skill	id:1075	Giang Hải Nộ Lan
+skill	id:1076	Tật Hỏa Liêu Nguyên
+skill	id:1078	Tạo Hóa Thái Thanh
+skill	id:1079	Kiếm Thùy Tinh Hà
+skill	id:1080	Cửu Thiên Cương Phong
+skill	id:1081	Thiên Lôi Chấn Nhạc

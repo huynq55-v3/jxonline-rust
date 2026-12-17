@@ -14,7 +14,9 @@ use crate::Form;
 use crate::Player;
 
 pub const GAME_FPS: f32 = 18.0;
-const SKILL_ROWS: usize = 25;
+pub const MAIN_SKILL_SLOTS: usize = 25;
+pub const TIER150_SKILL_SLOTS: usize = 5;
+const SKILL_ROWS: usize = MAIN_SKILL_SLOTS + TIER150_SKILL_SLOTS;
 pub const QUICK_KEY_COUNT: usize = 7;
 
 pub const QUICK_KEY_CODES: [KeyCode; QUICK_KEY_COUNT] = [
@@ -958,11 +960,44 @@ impl PlayerStats {
     /// Skills shown in the Võ công window: shows only the basic attack matching the equipped weapon (`1`, `2`, or `53`).
     pub fn visible_skills(&self) -> Vec<SkillEntry> {
         let active_basic = self.basic_skill_id();
-        self.skills
-            .iter()
-            .filter(|s| !matches!(s.id, 1 | 2 | 53) || s.id == active_basic)
-            .cloned()
-            .collect()
+        let mut standard = Vec::new();
+        let mut tier150 = Vec::new();
+        for s in &self.skills {
+            if matches!(s.id, 1 | 2 | 53) && s.id != active_basic {
+                continue;
+            }
+            if s.req_level >= 150 {
+                tier150.push(s.clone());
+            } else {
+                standard.push(s.clone());
+            }
+        }
+        standard.extend(tier150);
+        standard
+    }
+
+    /// Maps an F5 UI grid slot (`0..25` = 10x–120x main grid, `25..30` = dedicated Tuyệt kỹ 150x row) to its `SkillEntry`.
+    pub fn skill_at_slot(&self, slot: usize) -> Option<SkillEntry> {
+        let active_basic = self.basic_skill_id();
+        if slot < MAIN_SKILL_SLOTS {
+            self.skills
+                .iter()
+                .filter(|s| (!matches!(s.id, 1 | 2 | 53) || s.id == active_basic) && s.req_level < 150)
+                .nth(slot)
+                .cloned()
+        } else if slot < SKILL_ROWS {
+            self.skills
+                .iter()
+                .filter(|s| (!matches!(s.id, 1 | 2 | 53) || s.id == active_basic) && s.req_level >= 150)
+                .nth(slot - MAIN_SKILL_SLOTS)
+                .cloned()
+        } else {
+            None
+        }
+    }
+
+    pub fn has_tier150_skills(&self) -> bool {
+        self.skills.iter().any(|s| s.req_level >= 150)
     }
 
     /// Update weapon mode when inventory syncs; auto-switches basic attack between `53` (short melee), `1` (long melee), and `2` (ranged).
@@ -1283,6 +1318,9 @@ pub struct StatusTextTag(pub StatusField);
 
 #[derive(Component)]
 pub struct SkillRow(pub usize);
+
+#[derive(Component)]
+pub struct Tier150Section;
 
 #[derive(Component)]
 pub struct SkillRowIcon(pub usize);
@@ -2391,6 +2429,82 @@ fn spawn_status_panel(
     });
 }
 
+fn spawn_skill_tile(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(38.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(1.0),
+                display: Display::None,
+                ..default()
+            },
+            SkillRow(i),
+        ))
+        .with_children(|cell| {
+            cell.spawn((
+                Node {
+                    width: Val::Px(38.0),
+                    height: Val::Px(38.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(BG_TRACK),
+                BorderColor::all(BORDER_DIM),
+                HudBtn::new(PanelKind::Skills, HudBtnAction::SkillRowAction(i)),
+            ))
+            .with_children(|ic| {
+                ic.spawn((
+                    ImageNode::default(),
+                    Node {
+                        width: Val::Px(34.0),
+                        height: Val::Px(34.0),
+                        ..default()
+                    },
+                    SkillRowIcon(i),
+                ));
+                ic.spawn((
+                    Text::new(""),
+                    txt_nowrap(),
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0), ..default() },
+                    TextColor(TEXT_GOLD),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(2.0),
+                        top: Val::Px(0.0),
+                        ..default()
+                    },
+                    SkillRowText(i, SkillRowField::Sub),
+                ));
+                ic.spawn((
+                    Text::new(""),
+                    txt_nowrap(),
+                    TextFont { font: font.clone().into(), font_size: FontSize::Px(9.5), ..default() },
+                    TextColor(TEXT_JADE),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(2.0),
+                        bottom: Val::Px(0.0),
+                        ..default()
+                    },
+                    SkillRowText(i, SkillRowField::BtnLabel),
+                ));
+            });
+            cell.spawn((
+                Text::new(""),
+                txt_nowrap(),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                TextColor(Color::srgb_u8(218, 255, 165)),
+                SkillRowText(i, SkillRowField::Title),
+            ));
+        });
+}
+
 fn spawn_skills_panel(
     commands: &mut Commands,
     files: &Files,
@@ -2485,84 +2599,46 @@ fn spawn_skills_panel(
                     BorderColor::all(BORDER_DIM),
                 ))
                 .with_children(|grid| {
-                    for i in 0..SKILL_ROWS {
-                        grid.spawn((
-                            Node {
-                                width: Val::Px(38.0),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: Val::Px(1.0),
-                                display: Display::None,
-                                ..default()
-                            },
-                            SkillRow(i),
-                        ))
-                        .with_children(|cell| {
-                            // 38x38 clickable skill icon tile
-                            cell.spawn((
-                                Node {
-                                    width: Val::Px(38.0),
-                                    height: Val::Px(38.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(Val::Px(1.5)),
-                                    border_radius: BorderRadius::all(Val::Px(3.0)),
-                                    overflow: Overflow::clip(),
-                                    ..default()
-                                },
-                                BackgroundColor(BG_TRACK),
-                                BorderColor::all(BORDER_DIM),
-                                HudBtn::new(PanelKind::Skills, HudBtnAction::SkillRowAction(i)),
-                            ))
-                            .with_children(|ic| {
-                                ic.spawn((
-                                    ImageNode::default(),
-                                    Node {
-                                        width: Val::Px(34.0),
-                                        height: Val::Px(34.0),
-                                        ..default()
-                                    },
-                                    SkillRowIcon(i),
-                                ));
-                                // Top-left L / R / L+R active slot indicator
-                                ic.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0), ..default() },
-                                    TextColor(TEXT_GOLD),
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: Val::Px(2.0),
-                                        top: Val::Px(0.0),
-                                        ..default()
-                                    },
-                                    SkillRowText(i, SkillRowField::Sub),
-                                ));
-                                // Bottom-right hotkey (F2-F8) or '+' upgrade indicator
-                                ic.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(9.5), ..default() },
-                                    TextColor(TEXT_JADE),
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        right: Val::Px(2.0),
-                                        bottom: Val::Px(0.0),
-                                        ..default()
-                                    },
-                                    SkillRowText(i, SkillRowField::BtnLabel),
-                                ));
-                            });
-                            // Green skill level number directly beneath icon (UiSkillsFightSub.ini: Color=218,255,165)
-                            cell.spawn((
-                                Text::new(""),
-                                txt_nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                                TextColor(Color::srgb_u8(218, 255, 165)),
-                                SkillRowText(i, SkillRowField::Title),
-                            ));
-                        });
+                    for i in 0..MAIN_SKILL_SLOTS {
+                        spawn_skill_tile(grid, font, i);
                     }
+                });
+
+            // Dedicated Tuyệt kỹ 150x tier row (slots 25..30, visible when sect 150x skills are present)
+            panel
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::all(Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.10, 0.08, 0.04, 0.85)),
+                    BorderColor::all(BORDER_GOLD),
+                    Tier150Section,
+                ))
+                .with_children(|t150| {
+                    t150.spawn((
+                        Text::new("Tuyệt kỹ 150x"),
+                        txt_nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(TEXT_GOLD),
+                    ));
+                    t150.spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(6.0),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|row150| {
+                        for i in MAIN_SKILL_SLOTS..SKILL_ROWS {
+                            spawn_skill_tile(row150, font, i);
+                        }
+                    });
                 });
 
             // Compact footer tip
@@ -2657,7 +2733,7 @@ pub fn sync_button_states(
                 b.highlight = stats.attr_pts > 0;
             }
             HudBtnAction::SkillRowAction(idx) => {
-                if let Some(entry) = visible.get(idx) {
+                if let Some(entry) = stats.skill_at_slot(idx) {
                     let is_basic = matches!(entry.id, 1 | 2 | 53);
                     let in_slot = stats.left_skill == entry.id || stats.right_skill == Some(entry.id);
                     if is_basic {
@@ -2799,7 +2875,7 @@ pub fn update_ui_input(
                     hovered_skill_id = usable.get(idx).map(|s| s.id);
                 }
                 HudBtnAction::SkillRowAction(idx) => {
-                    hovered_skill_id = visible.get(idx).filter(|s| s.level >= 1).map(|s| s.id);
+                    hovered_skill_id = stats.skill_at_slot(idx).filter(|s| s.level >= 1).map(|s| s.id);
                 }
                 _ => {}
             }
@@ -2812,7 +2888,7 @@ pub fn update_ui_input(
 
         if hot && right_released {
             if let HudBtnAction::SkillRowAction(idx) = btn.action {
-                if let Some(entry) = visible.get(idx) {
+                if let Some(entry) = stats.skill_at_slot(idx) {
                     if entry.level >= 1 {
                         stats.right_skill = Some(entry.id);
                         audio.play_ui(UiSound::WndOpenClose);
@@ -2893,7 +2969,7 @@ pub fn update_ui_input(
                 }
                 HudBtnAction::AddStat(stat) => actions.add_stat = Some(stat),
                 HudBtnAction::SkillRowAction(idx) => {
-                    if let Some(entry) = visible.get(idx) {
+                    if let Some(entry) = stats.skill_at_slot(idx) {
                         let is_basic = matches!(entry.id, 1 | 2 | 53);
                         if is_basic {
                             stats.left_skill = entry.id;
@@ -3368,7 +3444,8 @@ pub fn sync_skills_panel(
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
     mut icon_cache: Local<HashMap<String, Handle<Image>>>,
-    mut rows: Query<(&SkillRow, &mut Node)>,
+    mut rows: Query<(&SkillRow, &mut Node), Without<Tier150Section>>,
+    mut tier150_q: Query<&mut Node, (With<Tier150Section>, Without<SkillRow>)>,
     mut row_icons: Query<(&SkillRowIcon, &mut ImageNode), Without<SkillRow>>,
     mut row_texts: Query<(&SkillRowText, &mut Text, &mut TextColor), Without<SkillRow>>,
     mut panel_texts: Query<(&SkillPanelText, &mut Text), (Without<SkillRow>, Without<SkillRowText>)>,
@@ -3377,10 +3454,16 @@ pub fn sync_skills_panel(
         return;
     }
 
-    let visible = stats.visible_skills();
+    let show_150 = stats.has_tier150_skills();
+    for mut t150 in &mut tier150_q {
+        let want = if show_150 { Display::Flex } else { Display::None };
+        if t150.display != want {
+            t150.display = want;
+        }
+    }
 
     for (row, mut node) in &mut rows {
-        node.display = if row.0 < visible.len() {
+        node.display = if stats.skill_at_slot(row.0).is_some() {
             Display::Flex
         } else {
             Display::None
@@ -3388,7 +3471,7 @@ pub fn sync_skills_panel(
     }
 
     for (icon, mut img) in &mut row_icons {
-        let Some(entry) = visible.get(icon.0) else { continue };
+        let Some(entry) = stats.skill_at_slot(icon.0) else { continue };
         let Some(meta) = catalog.0.get(&entry.id) else { continue };
         let h = load_icon(&files, &mut images, &mut icon_cache, &meta.icon)
             .or_else(|| load_icon(&files, &mut images, &mut icon_cache, r"\spr\Ui\技能图标\icon_sk_ty_ap.spr"));
@@ -3405,7 +3488,7 @@ pub fn sync_skills_panel(
     }
 
     for (rt, mut t, mut color) in &mut row_texts {
-        let Some(entry) = visible.get(rt.0) else { continue };
+        let Some(entry) = stats.skill_at_slot(rt.0) else { continue };
         let is_basic = matches!(entry.id, 1 | 2 | 53);
         let is_left = stats.left_skill == entry.id;
         let is_right = stats.right_skill == Some(entry.id);
@@ -3566,6 +3649,16 @@ mod tests {
         let vis_melee: Vec<u16> = st.visible_skills().iter().map(|s| s.id).collect();
         assert_eq!(vis_melee, vec![53, 45, 62, 210]);
         assert_eq!(st.left_skill, 53);
+
+        // 150x skills route into dedicated F5 row slots (25..30) without displacing 10x-120x slots
+        assert!(!st.has_tier150_skills());
+        assert!(st.skill_at_slot(MAIN_SKILL_SLOTS).is_none());
+        st.skills.push(SkillEntry { id: 1055, level: 20, max_level: 20, req_level: 150, skill_style: 1 });
+        st.skills.push(SkillEntry { id: 1056, level: 20, max_level: 20, req_level: 150, skill_style: 0 });
+        assert!(st.has_tier150_skills());
+        assert_eq!(st.skill_at_slot(0).map(|s| s.id), Some(53));
+        assert_eq!(st.skill_at_slot(MAIN_SKILL_SLOTS).map(|s| s.id), Some(1055));
+        assert_eq!(st.skill_at_slot(MAIN_SKILL_SLOTS + 1).map(|s| s.id), Some(1056));
     }
 
     #[test]
