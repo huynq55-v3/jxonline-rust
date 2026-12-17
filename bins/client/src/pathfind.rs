@@ -39,6 +39,7 @@ pub fn cell_center(cell: (i32, i32)) -> Vec2 {
 #[derive(Default, Clone)]
 pub struct ObstacleMap {
     pub regions: HashMap<(i32, i32), jx_data::Obstacles>,
+    pub halves: HashMap<(i32, i32), jx_data::ObstacleHalves>,
     pub blocked_overrides: HashSet<(i32, i32)>,
 }
 
@@ -46,6 +47,7 @@ impl ObstacleMap {
     /// Load only the section header + section 0 obstacle grid (`<= 2560` bytes) of every `Region_C.dat` under `dir`.
     pub fn load_dir(dir: &Path) -> Self {
         let mut regions = HashMap::new();
+        let mut halves = HashMap::new();
         let Ok(rows) = std::fs::read_dir(dir) else {
             return Self::default();
         };
@@ -95,12 +97,16 @@ impl ObstacleMap {
                     if let Some(obs) = jx_data::obstacles_of(&buf[..total]) {
                         regions.insert((rx, ry), obs);
                     }
+                    if let Some(h) = jx_data::obstacle_halves_of(&buf[..total]) {
+                        halves.insert((rx, ry), h);
+                    }
                 }
             }
         }
         info!("pathfind loaded {} region obstacle grids from {}", regions.len(), dir.display());
         Self {
             regions,
+            halves,
             blocked_overrides: HashSet::new(),
         }
     }
@@ -112,6 +118,42 @@ impl ObstacleMap {
         fallback: Option<&HashMap<(i32, i32), jx_data::Obstacles>>,
     ) -> bool {
         self.obstacle_kind_at(gx, gy, fallback) == jx_data::OBSTACLE_NULL
+    }
+
+    pub fn obstacle_kind_at_scene(
+        &self,
+        pos: Vec2,
+        fallback: Option<&HashMap<(i32, i32), jx_data::Obstacles>>,
+    ) -> u8 {
+        let sx = pos.x.floor() as i32;
+        let sy = pos.y.floor() as i32;
+        let gx = sx.div_euclid(32);
+        let gy = sy.div_euclid(32);
+        if self.blocked_overrides.contains(&(gx, gy)) {
+            return jx_data::OBSTACLE_NORMAL;
+        }
+        let ((rx, ry), cell) = jx_data::locate(sx, sy);
+        if let Some(grid) = self.regions.get(&(rx, ry)) {
+            return jx_data::obstacle_kind_at_point(
+                grid,
+                self.halves.get(&(rx, ry)).map(|h| h.as_ref()),
+                sx,
+                sy,
+                cell,
+            );
+        }
+        fallback
+            .and_then(|fb| fb.get(&(rx, ry)))
+            .map(|grid| jx_data::obstacle_kind(grid, cell))
+            .unwrap_or(jx_data::OBSTACLE_NORMAL)
+    }
+
+    pub fn is_walkable_scene(
+        &self,
+        pos: Vec2,
+        fallback: Option<&HashMap<(i32, i32), jx_data::Obstacles>>,
+    ) -> bool {
+        self.obstacle_kind_at_scene(pos, fallback) == jx_data::OBSTACLE_NULL
     }
 
     pub fn obstacle_kind_at(
@@ -162,7 +204,11 @@ impl ObstacleMap {
         for i in 1..=steps {
             let p = start + dir * (JUMP_STEP * i as f32);
             let c = scene_to_cell(p);
-            match self.obstacle_kind_at(c.0, c.1, fallback) {
+            let kind = match self.obstacle_kind_at_scene(p, fallback) {
+                jx_data::OBSTACLE_NULL => jx_data::OBSTACLE_NULL,
+                k => k.min(self.obstacle_kind_at(c.0, c.1, fallback)),
+            };
+            match kind {
                 jx_data::OBSTACLE_NULL => last_valid = Some(p),
                 jx_data::OBSTACLE_NORMAL | jx_data::OBSTACLE_FLY => break,
                 _ => {}
@@ -266,13 +312,19 @@ impl ObstacleMap {
         }
         if !self.is_walkable_cell(prev.0, prev.1, fallback)
             || !self.is_walkable_cell(end.0, end.1, fallback)
+            || !self.is_walkable_scene(a, fallback)
+            || !self.is_walkable_scene(b, fallback)
         {
             return false;
         }
         let steps = (dist / 6.0).ceil().max(1.0) as i32;
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
-            let cur = scene_to_cell(a.lerp(b, t));
+            let pt = a.lerp(b, t);
+            if !self.is_walkable_scene(pt, fallback) {
+                return false;
+            }
+            let cur = scene_to_cell(pt);
             if cur == prev {
                 continue;
             }

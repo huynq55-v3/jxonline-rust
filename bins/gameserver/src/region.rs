@@ -50,6 +50,8 @@ pub struct LoadedMap {
     pub spawn_y: i32,
     /// obstacle kinds per region, keyed by (region x, region y)
     pub obstacles: std::collections::HashMap<(i32, i32), jx_data::Obstacles>,
+    /// diagonal half-cell masks per region (`lType` bits 4..7), keyed by (region x, region y)
+    pub obstacle_halves: std::collections::HashMap<(i32, i32), jx_data::ObstacleHalves>,
     /// region coordinates that actually loaded a real `Region_S.dat` or `Region_C.dat` file
     pub real_regions: std::collections::HashSet<(i32, i32)>,
     /// server traps keyed by global cell `(gx, gy) = (x.div_euclid(32), y.div_euclid(32))` -> `uTrapId`
@@ -98,6 +100,7 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
     let mut objs = Vec::new();
     let mut cells = 0usize;
     let mut obstacles = std::collections::HashMap::new();
+    let mut obstacle_halves = std::collections::HashMap::new();
     let mut real_regions = std::collections::HashSet::new();
     let mut traps = std::collections::HashMap::new();
     let mut region_c_files: Vec<(std::path::PathBuf, i32, i32)> = Vec::new();
@@ -129,6 +132,9 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
                                         real_regions.insert((rx, ry));
                                         if let Some(grid) = jx_data::obstacles_of(&bytes) {
                                             obstacles.insert((rx, ry), grid);
+                                        }
+                                        if let Some(halves) = jx_data::obstacle_halves_of(&bytes) {
+                                            obstacle_halves.insert((rx, ry), halves);
                                         }
                                         collect_traps_in_region(&bytes, rx, ry, &mut traps);
                                     }
@@ -162,6 +168,9 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
                 if let Some(grid) = jx_data::obstacles_of(&bytes) {
                     obstacles.insert((rx, ry), grid);
                 }
+                if let Some(halves) = jx_data::obstacle_halves_of(&bytes) {
+                    obstacle_halves.insert((rx, ry), halves);
+                }
                 collect_traps_in_region(&bytes, rx, ry, &mut traps);
             }
         }
@@ -185,6 +194,9 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
                     real_regions.insert((rx, ry));
                     if let Some(grid) = jx_data::obstacles_of(&bytes) {
                         obstacles.insert((rx, ry), grid);
+                    }
+                    if let Some(halves) = jx_data::obstacle_halves_of(&bytes) {
+                        obstacle_halves.insert((rx, ry), halves);
                     }
                     collect_traps_in_region(&bytes, rx, ry, &mut traps);
                 }
@@ -215,6 +227,7 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
         spawn_x,
         spawn_y,
         obstacles,
+        obstacle_halves,
         real_regions,
         traps,
     })

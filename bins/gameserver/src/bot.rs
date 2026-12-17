@@ -347,6 +347,7 @@ fn spawn_bot(world: &World, mgr: &mut BotManager, world_id: i32, level_min: i32,
         &world.player_tables,
         &world.item_catalog,
         &world.obstacles,
+        &world.obstacle_halves,
         (world.spawn_world, world.spawn_x, world.spawn_y),
     );
     role.world = world_id;

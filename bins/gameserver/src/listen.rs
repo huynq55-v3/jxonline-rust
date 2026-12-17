@@ -256,6 +256,7 @@ impl Role {
         tables: &PlayerTables,
         catalog: &ItemCatalog,
         obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
+        obstacle_halves: &HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
         default_spawn: (i32, i32, i32),
     ) -> Self {
         let mut equipped = [const { None }; EQUIP_SLOT_COUNT];
@@ -342,7 +343,15 @@ impl Role {
         let pos_valid = (data.x != 0 || data.y != 0)
             && obstacles
                 .get(&(data.world, rx, ry))
-                .is_some_and(|g| !jx_data::is_blocked(g, cell));
+                .is_some_and(|g| {
+                    !jx_data::is_blocked_at_point(
+                        g,
+                        obstacle_halves.get(&(data.world, rx, ry)).map(|h| h.as_ref()),
+                        data.x,
+                        data.y,
+                        cell,
+                    )
+                });
         let (mut world_id, mut x, mut y) = if pos_valid {
             (data.world, data.x, data.y)
         } else {
@@ -487,6 +496,8 @@ pub(crate) struct World {
     pub(crate) next_uid: AtomicU32,
     /// (world, region x, region y) -> obstacle kinds
     pub(crate) obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles>,
+    /// (world, region x, region y) -> half-cell diagonal masks (`lType` bits 4..7)
+    pub(crate) obstacle_halves: HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
     /// Server-side player-like bots.
     pub(crate) bots: Mutex<crate::bot::BotManager>,
     /// Server-authoritative player/bot trade sessions.
@@ -540,7 +551,7 @@ impl World {
         } else {
             MIN_OUTDOOR_OPEN_CELLS
         };
-        find_nearest_open_walkable(&self.obstacles, w, x, y, min_cells, 64)
+        find_nearest_open_walkable(&self.obstacles, &self.obstacle_halves, w, x, y, min_cells, 64)
             .map(|(nx, ny)| (w, nx, ny))
     }
 
@@ -901,6 +912,14 @@ pub fn serve(
             .iter()
             .flat_map(|m| m.obstacles.iter().map(move |(k, g)| ((m.id, k.0, k.1), g.clone())))
             .collect(),
+        obstacle_halves: maps
+            .iter()
+            .flat_map(|m| {
+                m.obstacle_halves
+                    .iter()
+                    .map(move |(k, h)| ((m.id, k.0, k.1), h.clone()))
+            })
+            .collect(),
         traps,
         trap_scripts,
         safe_zones,
@@ -1158,11 +1177,23 @@ fn apply_npc_death_rewards(
             .item_catalog
             .roll_equip_drop_from_file(df, ev.npc_level, item_uid, seed ^ 0x9933);
         if let Some(item) = rolled_item {
-            let ((rx, ry), cell) = jx_data::locate(ev.npc_x + 28, ev.npc_y + 20);
+            let (dx_item, dy_item) = (ev.npc_x + 28, ev.npc_y + 20);
+            let ((rx, ry), cell) = jx_data::locate(dx_item, dy_item);
             let offset_ok = world
                 .obstacles
                 .get(&(ev.npc_world, rx, ry))
-                .is_some_and(|g| !jx_data::is_blocked(g, cell));
+                .is_some_and(|g| {
+                    !jx_data::is_blocked_at_point(
+                        g,
+                        world
+                            .obstacle_halves
+                            .get(&(ev.npc_world, rx, ry))
+                            .map(|h| h.as_ref()),
+                        dx_item,
+                        dy_item,
+                        cell,
+                    )
+                });
             let (ix, iy) = if offset_ok {
                 (ev.npc_x + 28, ev.npc_y + 20)
             } else {
@@ -1542,6 +1573,7 @@ struct RoleSnapshot {
 
 fn compute_jump_pos(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
+    obstacle_halves: &HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
     traps: &HashMap<(i32, i32, i32), u32>,
     toggle_gate_tids: &HashSet<u32>,
     world_id: i32,
@@ -1580,7 +1612,13 @@ fn compute_jump_pos(
         {
             break;
         }
-        match jx_data::obstacle_kind(grid, cell) {
+        match jx_data::obstacle_kind_at_point(
+            grid,
+            obstacle_halves.get(&(world_id, rx, ry)).map(|h| h.as_ref()),
+            sx,
+            sy,
+            cell,
+        ) {
             jx_data::OBSTACLE_NULL => last_valid = Some((sx, sy)),
             jx_data::OBSTACLE_NORMAL | jx_data::OBSTACLE_FLY => break,
             _ => {} // OBSTACLE_JUMP | OBSTACLE_JUMP_FLY: leap over
@@ -1592,14 +1630,21 @@ fn compute_jump_pos(
 
 fn is_walkable_pos(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
+    obstacle_halves: &HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
     world_id: i32,
     x: i32,
     y: i32,
 ) -> bool {
     let ((rx, ry), cell) = jx_data::locate(x, y);
-    obstacles
-        .get(&(world_id, rx, ry))
-        .is_some_and(|g| !jx_data::is_blocked(g, cell))
+    obstacles.get(&(world_id, rx, ry)).is_some_and(|g| {
+        !jx_data::is_blocked_at_point(
+            g,
+            obstacle_halves.get(&(world_id, rx, ry)).map(|h| h.as_ref()),
+            x,
+            y,
+            cell,
+        )
+    })
 }
 
 const MIN_OUTDOOR_OPEN_CELLS: usize = 64;
@@ -1608,12 +1653,13 @@ const MIN_OUTDOOR_OPEN_CELLS: usize = 64;
 /// so isolated obstacle pockets (such as `.wor` midpoint pockets) are rejected.
 fn is_open_walkable_pos(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
+    obstacle_halves: &HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
     world_id: i32,
     x: i32,
     y: i32,
     min_cells: usize,
 ) -> bool {
-    if !is_walkable_pos(obstacles, world_id, x, y) {
+    if !is_walkable_pos(obstacles, obstacle_halves, world_id, x, y) {
         return false;
     }
     if min_cells <= 1 {
@@ -1631,7 +1677,13 @@ fn is_open_walkable_pos(
             if visited.contains(&(nx, ny)) {
                 continue;
             }
-            if is_walkable_pos(obstacles, world_id, nx * 32 + 16, ny * 32 + 16) {
+            if is_walkable_pos(
+                obstacles,
+                obstacle_halves,
+                world_id,
+                nx * 32 + 16,
+                ny * 32 + 16,
+            ) {
                 visited.insert((nx, ny));
                 if visited.len() >= min_cells {
                     return true;
@@ -1645,13 +1697,14 @@ fn is_open_walkable_pos(
 
 fn find_nearest_open_walkable(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
+    obstacle_halves: &HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
     world_id: i32,
     x: i32,
     y: i32,
     min_cells: usize,
     max_radius: i32,
 ) -> Option<(i32, i32)> {
-    if is_open_walkable_pos(obstacles, world_id, x, y, min_cells) {
+    if is_open_walkable_pos(obstacles, obstacle_halves, world_id, x, y, min_cells) {
         return Some((x, y));
     }
     let gx = x.div_euclid(32);
@@ -1664,7 +1717,7 @@ fn find_nearest_open_walkable(
                 }
                 let cx = (gx + dx) * 32 + 16;
                 let cy = (gy + dy) * 32 + 16;
-                if is_open_walkable_pos(obstacles, world_id, cx, cy, min_cells) {
+                if is_open_walkable_pos(obstacles, obstacle_halves, world_id, cx, cy, min_cells) {
                     return Some((cx, cy));
                 }
             }
@@ -1675,6 +1728,7 @@ fn find_nearest_open_walkable(
 
 fn resolve_starter_spawn(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
+    obstacle_halves: &HashMap<(i32, i32, i32), jx_data::ObstacleHalves>,
     loaded_worlds: &HashMap<i32, (i32, i32)>,
     revive_positions: &HashMap<(i32, i32), (i32, i32)>,
     default_revive: &HashMap<i32, (i32, i32)>,
@@ -1683,7 +1737,14 @@ fn resolve_starter_spawn(
 ) -> (i32, i32, i32) {
     if target_world > 0 && loaded_worlds.contains_key(&target_world) {
         if let Some(&(rx, ry)) = default_revive.get(&target_world) {
-            if is_open_walkable_pos(obstacles, target_world, rx, ry, MIN_OUTDOOR_OPEN_CELLS) {
+            if is_open_walkable_pos(
+                obstacles,
+                obstacle_halves,
+                target_world,
+                rx,
+                ry,
+                MIN_OUTDOOR_OPEN_CELLS,
+            ) {
                 return (target_world, rx, ry);
             }
         }
@@ -1693,13 +1754,21 @@ fn resolve_starter_spawn(
             .collect();
         candidates.sort_by_key(|c| c.0);
         for (_, rx, ry) in candidates {
-            if is_open_walkable_pos(obstacles, target_world, rx, ry, MIN_OUTDOOR_OPEN_CELLS) {
+            if is_open_walkable_pos(
+                obstacles,
+                obstacle_halves,
+                target_world,
+                rx,
+                ry,
+                MIN_OUTDOOR_OPEN_CELLS,
+            ) {
                 return (target_world, rx, ry);
             }
         }
         if let Some(&(wx, wy)) = loaded_worlds.get(&target_world) {
             if let Some((nx, ny)) = find_nearest_open_walkable(
                 obstacles,
+                obstacle_halves,
                 target_world,
                 wx,
                 wy,
@@ -1734,7 +1803,14 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
                     MIN_OUTDOOR_OPEN_CELLS
                 };
                 let mut relocated = false;
-                if !is_open_walkable_pos(&world.obstacles, existing.world, existing.x, existing.y, min_cells) {
+                if !is_open_walkable_pos(
+                    &world.obstacles,
+                    &world.obstacle_halves,
+                    existing.world,
+                    existing.x,
+                    existing.y,
+                    min_cells,
+                ) {
                     let safe = world.resolve_revive_pos(
                         existing.stats.rev_pos.0,
                         existing.stats.rev_pos.1,
@@ -1997,6 +2073,7 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
                 let default_spawn = if data.x == 0 && data.y == 0 {
                     resolve_starter_spawn(
                         &world.obstacles,
+                        &world.obstacle_halves,
                         &world.loaded_worlds,
                         &world.revive_positions,
                         &world.default_revive,
@@ -2012,6 +2089,7 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
                     &world.player_tables,
                     &world.item_catalog,
                     &world.obstacles,
+                    &world.obstacle_halves,
                     default_spawn,
                 );
                 let vip_upgraded = apply_vip_if_needed(&mut r.stats);
@@ -2023,7 +2101,14 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
                 } else {
                     MIN_OUTDOOR_OPEN_CELLS
                 };
-                let rescued = if !is_open_walkable_pos(&world.obstacles, r.world, r.x, r.y, min_cells) {
+                let rescued = if !is_open_walkable_pos(
+                    &world.obstacles,
+                    &world.obstacle_halves,
+                    r.world,
+                    r.x,
+                    r.y,
+                    min_cells,
+                ) {
                     r.world = default_spawn.0;
                     r.x = default_spawn.1;
                     r.y = default_spawn.2;
@@ -2429,12 +2514,23 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                         req_state
                     };
                 // A region with no file is empty: treat it as blocked. Inside
-                // a loaded region only the cell's obstacle kind matters.
+                // a loaded region check both obstacle kind and half-cell lType at (x, y).
                 let ((rx, ry), cell) = jx_data::locate(x, y);
                 let free = world
                     .obstacles
                     .get(&(role.world, rx, ry))
-                    .is_some_and(|g| !jx_data::is_blocked(g, cell));
+                    .is_some_and(|g| {
+                        !jx_data::is_blocked_at_point(
+                            g,
+                            world
+                                .obstacle_halves
+                                .get(&(role.world, rx, ry))
+                                .map(|h| h.as_ref()),
+                            x,
+                            y,
+                            cell,
+                        )
+                    });
                 if !free || (x - role.x).abs() > 1200 || (y - role.y).abs() > 2400 {
                     return format!("fail blocked {} {}\n", role.x, role.y);
                 }
@@ -2698,6 +2794,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             }
             let Some((lx, ly)) = compute_jump_pos(
                 &world.obstacles,
+                &world.obstacle_halves,
                 &world.traps,
                 &world.toggle_gate_tids,
                 role.world,
@@ -5164,13 +5261,14 @@ mod tests {
         let toggle = HashSet::new();
 
         // Jump east across gx=5 from gx=3 -> lands past gx=5 at gx=7..8, stopped before wall gx=9
-        let land = compute_jump_pos(&obs, &traps, &toggle, 53, 3 * 32 + 16, 5 * 32 + 16, 12 * 32, 5 * 32 + 16)
+        let halves = HashMap::new();
+        let land = compute_jump_pos(&obs, &halves, &traps, &toggle, 53, 3 * 32 + 16, 5 * 32 + 16, 12 * 32, 5 * 32 + 16)
             .expect("should jump across OBSTACLE_JUMP_FLY fence");
         let lx_cell = land.0.div_euclid(32);
         assert!(lx_cell > 5 && lx_cell < 9, "landed at cell {lx_cell}, pos {land:?}");
 
         // Right next to solid wall at gx=8 aiming into gx=9 -> rejected
-        let blocked = compute_jump_pos(&obs, &traps, &toggle, 53, 8 * 32 + 24, 5 * 32 + 16, 10 * 32, 5 * 32 + 16);
+        let blocked = compute_jump_pos(&obs, &halves, &traps, &toggle, 53, 8 * 32 + 24, 5 * 32 + 16, 10 * 32, 5 * 32 + 16);
         assert!(blocked.is_none(), "expected blocked against normal wall, got {blocked:?}");
     }
 
@@ -5240,7 +5338,15 @@ mod tests {
 
         let data = role.to_role_data("huy");
         assert_eq!(data.life_max, base_hp);
-        let restored = Role::from_role_data(&data, &tables, &catalog, &obs, (53, 50432, 100864));
+        let halves_empty = HashMap::new();
+        let restored = Role::from_role_data(
+            &data,
+            &tables,
+            &catalog,
+            &obs,
+            &halves_empty,
+            (53, 50432, 100864),
+        );
         assert_eq!(restored.stats.life_max, base_hp + 25);
         assert_eq!(restored.stats.life, base_hp + 25);
         assert_eq!(restored.stats.defense(), role.stats.defense());
@@ -5253,12 +5359,16 @@ mod tests {
         let slots = crate::world::load_worlds(&root);
         let mut loaded_worlds = HashMap::new();
         let mut obstacles = HashMap::new();
+        let mut halves = HashMap::new();
         for wid in [20i32, 53, 99, 100, 101] {
             let Some(slot) = slots.iter().find(|s| s.id == wid) else { return };
             let Some(map) = crate::region::load_map(&root, slot) else { return };
             loaded_worlds.insert(wid, (map.spawn_x, map.spawn_y));
             for (k, g) in map.obstacles {
                 obstacles.insert((wid, k.0, k.1), g);
+            }
+            for (k, h) in map.obstacle_halves {
+                halves.insert((wid, k.0, k.1), h);
             }
         }
         let (revive_positions, default_revive) = load_revive_positions(&root);
@@ -5267,6 +5377,7 @@ mod tests {
         for wid in [53i32, 20, 99, 100, 101] {
             let sp = resolve_starter_spawn(
                 &obstacles,
+                &halves,
                 &loaded_worlds,
                 &revive_positions,
                 &default_revive,
@@ -5275,7 +5386,7 @@ mod tests {
             );
             assert_eq!(sp.0, wid);
             assert!(
-                is_walkable_pos(&obstacles, wid, sp.1, sp.2),
+                is_walkable_pos(&obstacles, &halves, wid, sp.1, sp.2),
                 "world {wid} spawn {sp:?} not walkable"
             );
         }
@@ -5283,6 +5394,7 @@ mod tests {
         // Unknown / unloaded world ID safely falls back to Ba Lăng Huyện (53)
         let sp_unk = resolve_starter_spawn(
             &obstacles,
+            &halves,
             &loaded_worlds,
             &revive_positions,
             &default_revive,
@@ -5337,6 +5449,7 @@ mod tests {
             1, 2, 11, 37, 121, 153, 162, 176, // 8 iconic cities/towns/maps
         ];
         let mut obstacles = HashMap::new();
+        let mut halves = HashMap::new();
         for wid in target_worlds {
             let slot = slots
                 .iter()
@@ -5346,6 +5459,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("failed to load world {wid}"));
             for (k, g) in map.obstacles {
                 obstacles.insert((wid, k.0, k.1), g);
+            }
+            for (k, h) in map.obstacle_halves {
+                halves.insert((wid, k.0, k.1), h);
             }
         }
         let (revive_positions, default_revive) = load_revive_positions(&root);
@@ -5362,7 +5478,7 @@ mod tests {
             assert!(!pts.is_empty(), "world {wid} has no revive points");
             for (rid, rx, ry) in pts {
                 assert!(
-                    is_open_walkable_pos(&obstacles, wid, rx, ry, MIN_OUTDOOR_OPEN_CELLS),
+                    is_open_walkable_pos(&obstacles, &halves, wid, rx, ry, MIN_OUTDOOR_OPEN_CELLS),
                     "world {wid} revive id={rid} ({rx}, {ry}) is blocked or inside isolated pocket"
                 );
             }
@@ -5371,10 +5487,10 @@ mod tests {
         // Exact Ngũ Độc Giáo (world 183) revive entries + trapped pocket detection
         assert_eq!(revive_positions.get(&(183, 70)), Some(&(55872, 85536)));
         assert_eq!(revive_positions.get(&(183, 71)), Some(&(47712, 101664)));
-        assert!(!is_walkable_pos(&obstacles, 183, 43264, 93696), "wor midpoint is blocked");
-        assert!(is_walkable_pos(&obstacles, 183, 43184, 93744), "pocket cell itself is walkable");
+        assert!(!is_walkable_pos(&obstacles, &halves, 183, 43264, 93696), "wor midpoint is blocked");
+        assert!(is_walkable_pos(&obstacles, &halves, 183, 43184, 93744), "pocket cell itself is walkable");
         assert!(
-            !is_open_walkable_pos(&obstacles, 183, 43184, 93744, MIN_OUTDOOR_OPEN_CELLS),
+            !is_open_walkable_pos(&obstacles, &halves, 183, 43184, 93744, MIN_OUTDOOR_OPEN_CELLS),
             "(43184, 93744) must be detected as a trapped isolated pocket"
         );
     }
@@ -5395,12 +5511,16 @@ mod tests {
         assert!(!map.traps.is_empty(), "world 195 has no traps");
 
         let mut obstacles = HashMap::new();
+        let mut halves = HashMap::new();
         for (k, g) in map.obstacles {
             obstacles.insert((195, k.0, k.1), g);
         }
+        for (k, h) in map.obstacle_halves {
+            halves.insert((195, k.0, k.1), h);
+        }
         // Arrival point from Long Tuyền Thôn: NewWorld(195, 682, 2863) -> pixels (21824, 91616)
         assert!(
-            is_open_walkable_pos(&obstacles, 195, 682 * 32, 2863 * 32, MIN_OUTDOOR_OPEN_CELLS),
+            is_open_walkable_pos(&obstacles, &halves, 195, 682 * 32, 2863 * 32, MIN_OUTDOOR_OPEN_CELLS),
             "world 195 entry (682, 2863) from Long Tuyền Thôn is blocked or trapped"
         );
     }
@@ -5412,11 +5532,13 @@ mod tests {
         let tables = PlayerTables::load(&root);
         let catalog = crate::item::ItemCatalog::load(&root);
         let obs = HashMap::new();
+        let halves = HashMap::new();
         let mut role = Role::from_role_data(
             &jx_role::starter_role_data("acc", "tester", 1, 0, 174),
             &tables,
             &catalog,
             &obs,
+            &halves,
             (174, 100 * 32 + 16, 100 * 32 + 16),
         );
         role.stats.fight_state = 0;

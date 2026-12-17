@@ -1,7 +1,11 @@
 //! Walkability from the first section of a combined Region_S/Region_C file.
 //! A region is 512 x 1024 scene points, 16 x 32 cells of 32 x 32 points.
-//! Each cell is a little-endian i32; the low nibble is the obstacle kind
-//! (0 = free). Stored as `[x][y]`, so index = x * 32 + y.
+//! Each cell is a little-endian i32:
+//! - low nibble (`& 0x0f`) is the obstacle kind (`0 = free`).
+//! - high nibble (`(v >> 4) & 0x0f`) is the half-cell diagonal mask (`lType` in
+//!   `KScenePlaceRegionC::GetObstacleInfo`), where `0` = full cell, `1 = LT`,
+//!   `2 = RT`, `3 = LB`, `4 = RB`.
+//! Stored as `[x][y]`, so index = x * 32 + y.
 
 pub const REGION_W: i32 = 512;
 pub const REGION_H: i32 = 1024;
@@ -11,11 +15,101 @@ pub const OBSTACLE_NORMAL: u8 = 1;
 pub const OBSTACLE_FLY: u8 = 2;
 pub const OBSTACLE_JUMP: u8 = 3;
 pub const OBSTACLE_JUMP_FLY: u8 = 4;
+
+pub const OBS_HALF_NONE: u8 = 0;
+pub const OBS_HALF_LT: u8 = 1;
+pub const OBS_HALF_RT: u8 = 2;
+pub const OBS_HALF_LB: u8 = 3;
+pub const OBS_HALF_RB: u8 = 4;
+
 const GRID_W: usize = 16;
 const GRID_H: usize = 32;
 
-/// Obstacle kinds per cell, 512 bytes.
+/// Obstacle kinds per cell (low nibble), 512 bytes.
 pub type Obstacles = Box<[u8; GRID_W * GRID_H]>;
+/// Diagonal half-cell obstacle mask per cell (bits 4..7), 512 bytes.
+pub type ObstacleHalves = Box<[u8; GRID_W * GRID_H]>;
+
+pub fn obstacle_halves_of(region: &[u8]) -> Option<ObstacleHalves> {
+    let n = u32::from_le_bytes(region.get(0..4)?.try_into().ok()?) as usize;
+    if n == 0 || n > 32 {
+        return None;
+    }
+    let table_end = 4 + n * 8;
+    if region.len() < table_end {
+        return None;
+    }
+    let off = u32::from_le_bytes(region.get(4..8)?.try_into().ok()?) as usize;
+    let len = u32::from_le_bytes(region.get(8..12)?.try_into().ok()?) as usize;
+    if len == 0 {
+        return Some(Box::new([0u8; GRID_W * GRID_H]));
+    }
+    if len != GRID_W * GRID_H * 4 {
+        return None;
+    }
+    let base = table_end + off;
+    let raw = region.get(base..base + len)?;
+    let mut out = Box::new([0u8; GRID_W * GRID_H]);
+    for (i, c) in raw.chunks_exact(4).enumerate() {
+        out[i] = (c[0] >> 4) & 0x0f;
+    }
+    Some(out)
+}
+
+/// Evaluate obstacle kind at exact scene point `(x, y)` mirroring
+/// `KScenePlaceRegionC::GetObstacleInfo` (`nMpsX`, `nMpsY` inside `0..32` cell).
+pub fn obstacle_kind_at_point(
+    grid: &Obstacles,
+    halves: Option<&[u8; GRID_W * GRID_H]>,
+    x: i32,
+    y: i32,
+    cell: usize,
+) -> u8 {
+    let mut kind = obstacle_kind(grid, cell);
+    if kind == OBSTACLE_NULL {
+        return OBSTACLE_NULL;
+    }
+    let Some(h) = halves else {
+        return kind;
+    };
+    let l_type = h.get(cell).copied().unwrap_or(OBS_HALF_NONE);
+    let mps_x = x.rem_euclid(REGION_W).rem_euclid(CELL);
+    let mps_y = y.rem_euclid(REGION_H).rem_euclid(CELL);
+    match l_type {
+        OBS_HALF_LT => {
+            if mps_x + mps_y > CELL {
+                kind = OBSTACLE_NULL;
+            }
+        }
+        OBS_HALF_RT => {
+            if mps_x < mps_y {
+                kind = OBSTACLE_NULL;
+            }
+        }
+        OBS_HALF_LB => {
+            if mps_x > mps_y {
+                kind = OBSTACLE_NULL;
+            }
+        }
+        OBS_HALF_RB => {
+            if mps_x + mps_y < CELL {
+                kind = OBSTACLE_NULL;
+            }
+        }
+        _ => {}
+    }
+    kind
+}
+
+pub fn is_blocked_at_point(
+    grid: &Obstacles,
+    halves: Option<&[u8; GRID_W * GRID_H]>,
+    x: i32,
+    y: i32,
+    cell: usize,
+) -> bool {
+    obstacle_kind_at_point(grid, halves, x, y, cell) != OBSTACLE_NULL
+}
 
 pub fn obstacles_of(region: &[u8]) -> Option<Obstacles> {
     let n = u32::from_le_bytes(region.get(0..4)?.try_into().ok()?) as usize;
