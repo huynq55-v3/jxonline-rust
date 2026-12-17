@@ -471,6 +471,10 @@ pub(crate) enum EventKind {
     VuotAi,
     PhongLangDo,
     SatThu,
+    CongThanh,
+    LienDau,
+    DemHuyHoang,
+    GiangSinh,
 }
 
 #[derive(Clone, Debug)]
@@ -562,6 +566,102 @@ impl Default for BotManager {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct BotMarketConfig {
+    pub enabled: bool,
+    pub max_stall_items: usize,
+    pub bot_buy_enabled: bool,
+    pub stall_tax_pct: i32,
+}
+
+impl Default for BotMarketConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_stall_items: 12,
+            bot_buy_enabled: true,
+            stall_tax_pct: 10,
+        }
+    }
+}
+
+impl BotMarketConfig {
+    pub fn load(root: &DataRoot) -> Self {
+        let mut cfg = Self::default();
+        if let Ok(txt) = root.read_text(r"\vt_sapthue.ini") {
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.enabled = ini.get_int("sap_thue", "enabled", 1) != 0;
+        }
+        if let Ok(txt) = root.read_text(r"\Config\vt_bot_market.ini") {
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.max_stall_items = ini.get_int("market", "max_stall_items", 12).clamp(1, 30) as usize;
+            cfg.bot_buy_enabled = ini.get_int("market", "bot_buy_enabled", 1) != 0;
+        }
+        cfg
+    }
+}
+
+pub(crate) fn seed_bot_stall_listings(bm: &BotManager, stalls: &mut StallRegistry) {
+    if !bm.enabled {
+        return;
+    }
+    let catalog_items: &[(&str, u8, u8, u8, i32, i32)] = &[
+        ("Huyền Tinh Cấp 7", 6, 147, 1, 7, 25_000),
+        ("Phôi Đồ Tím Lực Lượng", 0, 2, 3, 10, 40_000),
+        ("Phi Đao Băng Sát", 0, 1, 1, 8, 18_000),
+        ("Ngọc Bội Kháng Hỏa", 0, 9, 3, 9, 30_000),
+    ];
+    for (idx, b) in bm.bots.iter().filter(|b| b.role_kind == BotRoleKind::Merchant).enumerate() {
+        stalls.open_stalls.entry(b.name.clone()).or_insert_with(|| b.stall_title.clone());
+        let has_any = stalls.listings.iter().any(|l| l.seller_role == b.name);
+        if !has_any {
+            let (iname, genre, detail, quality, lv, price) = catalog_items[idx % catalog_items.len()];
+            let uid = 900_000u32 + b.id * 10 + (idx as u32) + 1;
+            stalls.listings.push(StallListing {
+                seller_role: b.name.clone(),
+                seller_acct: format!("__bot_{}", b.id),
+                world: b.world,
+                x: b.x,
+                y: b.y,
+                title: b.stall_title.clone(),
+                price,
+                item: ItemInstance {
+                    uid,
+                    name: iname.to_string(),
+                    genre,
+                    count: 1,
+                    detail,
+                    particular: 0,
+                    series: (idx % 5) as u8,
+                    level: lv,
+                    req_level: 1,
+                    req_sex: None,
+                    quality,
+                    price,
+                    icon: if genre == 6 {
+                        r"\spr\item\questkey\taskobj040.spr".to_string()
+                    } else {
+                        r"\spr\item\equip\ring\obj-ring01.spr".to_string()
+                    },
+                    obj_idx: 41,
+                    min_dmg: if detail == 1 { 45 } else { 0 },
+                    max_dmg: if detail == 1 { 75 } else { 0 },
+                    defense: if detail == 9 { 65 } else { 0 },
+                    durability: -1,
+                    max_durability: 0,
+                    width: 1,
+                    height: 1,
+                    grid_x: u8::MAX,
+                    grid_y: u8::MAX,
+                    grid_tab: 0,
+                    magic: Vec::new(),
+                    magic_times: Vec::new(),
+                },
+            });
+        }
+    }
+}
+
 impl BotManager {
     pub fn tick(&mut self, now: u64) {
         if !self.enabled || now.saturating_sub(self.bots.first().map(|b| b.last_tick).unwrap_or(0)) < 18 {
@@ -609,6 +709,10 @@ impl MissionManager {
             EventKind::VuotAi => 2,
             EventKind::PhongLangDo => 3,
             EventKind::SatThu => 4,
+            EventKind::CongThanh => 5,
+            EventKind::LienDau => 6,
+            EventKind::DemHuyHoang => 7,
+            EventKind::GiangSinh => 8,
         };
         self.missions.entry(key).or_insert_with(|| {
             let (boss_hp_max, active) = match kind {
@@ -616,6 +720,10 @@ impl MissionManager {
                 EventKind::VuotAi => (30_000, true),
                 EventKind::PhongLangDo => (40_000, true),
                 EventKind::SatThu => (25_000, true),
+                EventKind::CongThanh => (80_000, true),
+                EventKind::LienDau => (20_000, true),
+                EventKind::DemHuyHoang => (45_000, true),
+                EventKind::GiangSinh => (35_000, true),
             };
             MissionInstance {
                 kind,
@@ -1015,6 +1123,7 @@ pub fn serve(
     public_host: String,
 ) -> std::io::Result<()> {
     let (spawn_world, spawn_x, spawn_y) = spawn_of(maps);
+    let _bot_market_cfg = BotMarketConfig::load(&root);
     let templates = NpcTemplateTable::load(&root);
     let gold_templates = NpcGoldTemplateTable::load(&root);
     let item_catalog = ItemCatalog::load(&root);
@@ -1122,7 +1231,12 @@ pub fn serve(
         gold_templates,
         item_catalog,
         ground_items: Mutex::new(Vec::new()),
-        stalls: Mutex::new(StallRegistry::default()),
+        stalls: Mutex::new({
+            let mut sr = StallRegistry::default();
+            let bm = BotManager::default();
+            seed_bot_stall_listings(&bm, &mut sr);
+            sr
+        }),
         social: Mutex::new(SocialRegistry::default()),
         missions: Mutex::new(MissionManager::default()),
         bots: Mutex::new(BotManager::default()),
@@ -3682,13 +3796,17 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 return "fail login first\n".to_string();
             };
             let Some(ev_tok) = parts.next() else {
-                return "fail event <tongkim|vuotai|phonglangdo|satthu> <join|leave|fight|claim|status> [side]\n".to_string();
+                return "fail event <tongkim|vuotai|phonglangdo|satthu|congthanh|liendau|demhuyhoang|giangsinh> <join|leave|fight|claim|status> [side]\n".to_string();
             };
             let kind = match ev_tok.to_ascii_lowercase().as_str() {
                 "tongkim" | "tk" | "songjin" => EventKind::TongKim,
                 "vuotai" | "va" | "challenge" => EventKind::VuotAi,
                 "phonglangdo" | "pld" | "boat" => EventKind::PhongLangDo,
                 "satthu" | "st" | "killer" => EventKind::SatThu,
+                "congthanh" | "ct" | "siege" | "citywar" => EventKind::CongThanh,
+                "liendau" | "ld" | "league" => EventKind::LienDau,
+                "demhuyhoang" | "dhh" | "huyhoang" => EventKind::DemHuyHoang,
+                "giangsinh" | "gs" | "xmas" | "nguoituyet" => EventKind::GiangSinh,
                 _ => return "fail unknown_event\n".to_string(),
             };
             let action = parts.next().unwrap_or("status");
@@ -3709,6 +3827,10 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 EventKind::VuotAi => "Vượt Ải",
                 EventKind::PhongLangDo => "Phong Lăng Độ",
                 EventKind::SatThu => "Sát Thủ",
+                EventKind::CongThanh => "Công Thành Chiến",
+                EventKind::LienDau => "Liên Đấu Võ Lâm",
+                EventKind::DemHuyHoang => "Đêm Huy Hoàng",
+                EventKind::GiangSinh => "Sự Kiện Giáng Sinh",
             };
 
             match action {
@@ -3726,10 +3848,11 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                         });
                     }
                     role.stats.fight_state = 1;
-                    let side_str = if kind == EventKind::TongKim {
-                        if side == 1 { "Phe Tống" } else { "Phe Kim" }
-                    } else {
-                        "Đội tham chiến"
+                    let side_str = match kind {
+                        EventKind::TongKim => if side == 1 { "Phe Tống" } else { "Phe Kim" },
+                        EventKind::CongThanh => if side == 1 { "Công Thành" } else { "Thủ Thành" },
+                        EventKind::LienDau => if side == 1 { "Đội Chiến Đấu A" } else { "Đội Chiến Đấu B" },
+                        _ => "Đội tham chiến",
                     };
                     format!(
                         "msg Đã tham gia [{ev_label}] ({side_str}) — Đợt/Ải {}!\n{}ok event {ev_tok} join\n",
@@ -3760,6 +3883,10 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                         EventKind::VuotAi => 150 + (m.wave as i32) * 25,
                         EventKind::PhongLangDo => 120 + (m.wave as i32) * 20,
                         EventKind::SatThu => 200 + (m.wave as i32) * 30,
+                        EventKind::CongThanh => 180 + (m.wave as i32) * 35,
+                        EventKind::LienDau => 160 + (m.wave as i32) * 25,
+                        EventKind::DemHuyHoang => 140 + (m.wave as i32) * 30,
+                        EventKind::GiangSinh => 130 + (m.wave as i32) * 20,
                     };
                     p.kills += 1;
                     p.score += pts;
@@ -4105,7 +4232,10 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                         return "fail enter first\n".to_string();
                     };
                     let cur_world = role.world;
-                    let stalls = world.stalls.lock().expect("stalls");
+                    let mut stalls = world.stalls.lock().expect("stalls");
+                    if let Ok(bm) = world.bots.lock() {
+                        seed_bot_stall_listings(&bm, &mut stalls);
+                    }
                     let mut out = String::new();
                     for l in stalls.listings.iter().filter(|l| l.world == cur_world) {
                         let safe_seller = l.seller_role.replace(' ', "_");

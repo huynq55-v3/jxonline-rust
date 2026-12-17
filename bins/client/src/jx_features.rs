@@ -4113,15 +4113,23 @@ pub struct ForgeState {
     pub tab: usize, // 0=Thăng Cấp, 1=Hợp Thành, 2=Bóc Tách, 3=Phôi Tím, 4=Khảm Nạm, 5=Bạch Kim
     pub selected_uids: Vec<u32>,
     pub last_status: String,
+    pub rendered_key: (bool, usize, Vec<u32>, String, usize),
 }
 
 #[derive(Component)]
 pub struct ForgeModalRoot;
 
 #[derive(Component)]
+pub struct ForgeBagListContainer;
+
+#[derive(Component)]
+pub struct ForgeStatusText;
+
+#[derive(Component)]
 pub enum ForgeActionBtn {
     Tab(usize),
     ToggleUid(u32),
+    ClearSelection,
     Execute,
     Close,
 }
@@ -4131,9 +4139,9 @@ pub fn spawn_forge_modal(commands: &mut Commands, font: &Handle<Font>) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(220.0),
-                top: Val::Px(84.0),
-                width: Val::Px(520.0),
+                left: Val::Px(210.0),
+                top: Val::Px(76.0),
+                width: Val::Px(540.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
                 padding: UiRect::all(Val::Px(12.0)),
@@ -4214,19 +4222,54 @@ pub fn spawn_forge_modal(commands: &mut Commands, font: &Handle<Font>) {
             });
 
             p.spawn((
-                Text::new("Chọn nguyên liệu trong hành trang (F4) rồi bấm Thực Hiện:"),
-                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
+                Text::new("Chọn nguyên liệu trong hành trang bên dưới rồi bấm Luyện / Khảm Ngay:"),
+                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
                 TextColor(TEXT_JADE),
+                ForgeStatusText,
             ));
 
             p.spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    justify_content: JustifyContent::FlexEnd,
+                    max_height: Val::Px(220.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(4.0),
+                    padding: UiRect::all(Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    overflow: Overflow::clip_y(),
                     ..default()
                 },
-            ))
+                BackgroundColor(Color::srgba(0.04, 0.04, 0.04, 0.78)),
+                BorderColor::all(BORDER_DIM),
+                ForgeBagListContainer,
+            ));
+
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
             .with_children(|act| {
+                act.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN),
+                    BorderColor::all(BORDER_DIM),
+                    ForgeActionBtn::ClearSelection,
+                ))
+                .with_children(|cb| {
+                    cb.spawn((
+                        Text::new("Bỏ chọn"),
+                        nowrap(),
+                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+
                 act.spawn((
                     Node {
                         padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
@@ -4251,14 +4294,110 @@ pub fn spawn_forge_modal(commands: &mut Commands, font: &Handle<Font>) {
 
 pub fn sync_forge_modal(
     f: Res<Form>,
-    forge: Res<ForgeState>,
-    mut q: Query<&mut Node, With<ForgeModalRoot>>,
+    mut forge: ResMut<ForgeState>,
+    inv: Res<crate::inv_ui::InventoryState>,
+    font: Res<AssetServer>,
+    mut root_q: Query<&mut Node, (With<ForgeModalRoot>, Without<ForgeBagListContainer>)>,
+    mut list_q: Query<(Entity, &mut Node), (With<ForgeBagListContainer>, Without<ForgeModalRoot>)>,
+    mut status_q: Query<&mut Text, With<ForgeStatusText>>,
+    mut commands: Commands,
 ) {
     if !f.in_game {
         return;
     }
-    for mut n in &mut q {
-        n.display = if forge.open { Display::Flex } else { Display::None };
+    let want_disp = if forge.open { Display::Flex } else { Display::None };
+    for mut n in &mut root_q {
+        if n.display != want_disp {
+            n.display = want_disp;
+        }
+    }
+    if !forge.open {
+        return;
+    }
+
+    let hint = match forge.tab {
+        0 => "1.Thăng Cấp (5,000): Chọn 3 Huyền Tinh cùng cấp hoặc 3 Khoáng Thạch cùng loại/cấp",
+        1 => "2.Hợp Thành (1,000): Chọn >=2 Huyền Tinh để hợp thành cấp cao hơn",
+        2 => "3.Bóc Tách (5,000): Chọn [Trang bị xanh + Huyền Tinh + Nguyên Khoáng 148..153]",
+        3 => "4.Phôi Tím (10,000): Chọn [Trang bị + Huyền Tinh] để rèn phôi Đồ Tím",
+        4 => "5.Khảm Nạm (10,000): Chọn [Trang bị Tím + Huyền Tinh + Khoáng Thạch 199..204]",
+        _ => "6.Bạch Kim (50,000): Chọn [Trang bị Hoàng Kim + Huyền Tinh] để nâng Bạch Kim",
+    };
+    let status_line = if forge.last_status.is_empty() {
+        format!("{hint} | Đã chọn: {}", forge.selected_uids.len())
+    } else {
+        format!("{} | Đã chọn: {} | {}", hint, forge.selected_uids.len(), forge.last_status)
+    };
+    for mut st in &mut status_q {
+        st.0 = status_line.clone();
+    }
+
+    let key = (
+        forge.open,
+        forge.tab,
+        forge.selected_uids.clone(),
+        forge.last_status.clone(),
+        inv.bag.len(),
+    );
+    if forge.rendered_key == key {
+        return;
+    }
+    forge.rendered_key = key;
+
+    let f_handle: Handle<Font> = font.load("fonts/NotoSans-Regular.ttf");
+    for (list_ent, _) in &mut list_q {
+        commands.entity(list_ent).despawn_children();
+        let mut child_cmds = commands.entity(list_ent);
+        child_cmds.with_children(|cb| {
+            if inv.bag.is_empty() {
+                cb.spawn((
+                    Text::new("Hành trang trống — không có nguyên liệu để chọn."),
+                    TextFont { font: f_handle.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(TEXT_MAIN),
+                ));
+                return;
+            }
+            for item in inv.bag.iter().take(24) {
+                let is_sel = forge.selected_uids.contains(&item.uid);
+                let q_color = match item.quality {
+                    4 => Color::srgb_u8(240, 240, 240),
+                    3 => Color::srgb_u8(210, 90, 255),
+                    2 => Color::srgb_u8(255, 212, 48),
+                    1 => Color::srgb_u8(116, 199, 255),
+                    _ => TEXT_MAIN,
+                };
+                cb.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(if is_sel { BG_BTN_HI } else { BG_BTN }),
+                    BorderColor::all(if is_sel { BORDER_GOLD } else { BORDER_DIM }),
+                    ForgeActionBtn::ToggleUid(item.uid),
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(format!(
+                            "{} [{}] (Lv.{}, g{}:d{}:p{}) x{}",
+                            if is_sel { "[✓] " } else { "[ ] " },
+                            item.name,
+                            item.level,
+                            item.genre,
+                            item.detail,
+                            item.particular,
+                            item.count
+                        )),
+                        nowrap(),
+                        TextFont { font: f_handle.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(q_color),
+                    ));
+                });
+            }
+        });
     }
 }
 
@@ -4282,6 +4421,9 @@ pub fn handle_forge_modal_input(
                 ForgeActionBtn::Close => forge.open = false,
                 ForgeActionBtn::Tab(t) => {
                     forge.tab = t;
+                    forge.selected_uids.clear();
+                }
+                ForgeActionBtn::ClearSelection => {
                     forge.selected_uids.clear();
                 }
                 ForgeActionBtn::ToggleUid(uid) => {
@@ -4314,7 +4456,7 @@ pub fn handle_forge_modal_input(
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StallEntryView {
     pub seller: String,
     pub uid: u32,
@@ -4331,10 +4473,14 @@ pub struct StallState {
     pub listings: Vec<StallEntryView>,
     pub stall_title: String,
     pub price_input: i32,
+    pub rendered_key: (bool, usize, String),
 }
 
 #[derive(Component)]
 pub struct StallModalRoot;
+
+#[derive(Component)]
+pub struct StallListingsContainer;
 
 #[derive(Component)]
 pub enum StallActionBtn {
@@ -4350,9 +4496,9 @@ pub fn spawn_stall_modal(commands: &mut Commands, font: &Handle<Font>) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(220.0),
-                top: Val::Px(84.0),
-                width: Val::Px(460.0),
+                right: Val::Px(210.0),
+                top: Val::Px(76.0),
+                width: Val::Px(500.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
                 padding: UiRect::all(Val::Px(12.0)),
@@ -4435,7 +4581,23 @@ pub fn spawn_stall_modal(commands: &mut Commands, font: &Handle<Font>) {
             });
 
             p.spawn((
-                Text::new("Dùng lệnh /stall list <uid> <giá> để đăng bán vật phẩm trong hành trang."),
+                Node {
+                    width: Val::Percent(100.0),
+                    max_height: Val::Px(240.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(4.0),
+                    padding: UiRect::all(Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    overflow: Overflow::clip_y(),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.04, 0.04, 0.04, 0.78)),
+                BorderColor::all(BORDER_DIM),
+                StallListingsContainer,
+            ));
+
+            p.spawn((
+                Text::new("Dùng /stall list <uid> <giá> để bày bán | Bấm Mua để mua vật phẩm trên sạp."),
                 TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
                 TextColor(TEXT_JADE),
             ));
@@ -4444,14 +4606,100 @@ pub fn spawn_stall_modal(commands: &mut Commands, font: &Handle<Font>) {
 
 pub fn sync_stall_modal(
     f: Res<Form>,
-    stall: Res<StallState>,
-    mut q: Query<&mut Node, With<StallModalRoot>>,
+    mut stall: ResMut<StallState>,
+    font: Res<AssetServer>,
+    mut root_q: Query<&mut Node, (With<StallModalRoot>, Without<StallListingsContainer>)>,
+    mut list_q: Query<(Entity, &mut Node), (With<StallListingsContainer>, Without<StallModalRoot>)>,
+    mut commands: Commands,
 ) {
     if !f.in_game {
         return;
     }
-    for mut n in &mut q {
-        n.display = if stall.open { Display::Flex } else { Display::None };
+    let want_disp = if stall.open { Display::Flex } else { Display::None };
+    for mut n in &mut root_q {
+        if n.display != want_disp {
+            n.display = want_disp;
+        }
+    }
+    if !stall.open {
+        return;
+    }
+    let sig = stall
+        .listings
+        .iter()
+        .map(|l| format!("{}:{}:{}", l.seller, l.uid, l.price))
+        .collect::<Vec<_>>()
+        .join(",");
+    let key = (stall.open, stall.listings.len(), sig);
+    if stall.rendered_key == key {
+        return;
+    }
+    stall.rendered_key = key;
+
+    let f_handle: Handle<Font> = font.load("fonts/NotoSans-Regular.ttf");
+    for (list_ent, _) in &mut list_q {
+        commands.entity(list_ent).despawn_children();
+        let mut child_cmds = commands.entity(list_ent);
+        child_cmds.with_children(|cb| {
+            if stall.listings.is_empty() {
+                cb.spawn((
+                    Text::new("Chưa có sạp hàng nào mở trong khu vực này. Bấm 'Làm mới sạp' để cập nhật."),
+                    TextFont { font: f_handle.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(TEXT_MAIN),
+                ));
+                return;
+            }
+            for entry in &stall.listings {
+                let q_color = match entry.quality {
+                    4 => Color::srgb_u8(240, 240, 240),
+                    3 => Color::srgb_u8(210, 90, 255),
+                    2 => Color::srgb_u8(255, 212, 48),
+                    1 => Color::srgb_u8(116, 199, 255),
+                    _ => TEXT_MAIN,
+                };
+                cb.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN),
+                    BorderColor::all(BORDER_DIM),
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(format!(
+                            "[{}] {} x{} — {} lượng ({})",
+                            entry.seller, entry.item_name, entry.count, entry.price, entry.title
+                        )),
+                        nowrap(),
+                        TextFont { font: f_handle.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(q_color),
+                    ));
+                    row.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(BG_BTN_HI),
+                        BorderColor::all(BORDER_GOLD),
+                        StallActionBtn::Buy(entry.seller.clone(), entry.uid),
+                    ))
+                    .with_children(|bb| {
+                        bb.spawn((
+                            Text::new("Mua"),
+                            nowrap(),
+                            TextFont { font: f_handle.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+                            TextColor(TEXT_GOLD),
+                        ));
+                    });
+                });
+            }
+        });
     }
 }
 
@@ -4489,6 +4737,7 @@ pub fn handle_stall_modal_input(
                 }
                 StallActionBtn::Buy(seller, uid) => {
                     let _ = net.tx.send(format!("stall buy {seller} {uid}"));
+                    let _ = net.tx.send("stall browse".to_string());
                 }
             }
             break;

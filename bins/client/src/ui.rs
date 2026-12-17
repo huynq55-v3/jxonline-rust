@@ -382,3 +382,54 @@ impl VlUi3Reference {
         r
     }
 }
+
+/// VLOFFLINE `Client/vt_render.ini` settings (FPS & crowd cap).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VtRenderConfig {
+    pub max_fps: u32,
+    pub background_fps: u32,
+    pub minimized_fps: u32,
+    pub crowd_threshold: u32,
+    pub crowd_fps: u32,
+}
+
+impl Default for VtRenderConfig {
+    fn default() -> Self {
+        Self {
+            max_fps: 60,
+            background_fps: 20,
+            minimized_fps: 2,
+            crowd_threshold: 60,
+            crowd_fps: 30,
+        }
+    }
+}
+
+impl VtRenderConfig {
+    pub fn from_vt_render_file(path: &std::path::Path) -> Self {
+        let mut cfg = Self::default();
+        if let Ok(bytes) = std::fs::read(path) {
+            let txt = jx_data::decode_gbk(&bytes);
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.max_fps = ini.get_int("render", "max_fps", 60).clamp(1, 240) as u32;
+            cfg.background_fps = ini.get_int("render", "background_fps", 20).clamp(1, 240) as u32;
+            cfg.minimized_fps = ini.get_int("render", "minimized_fps", 2).clamp(1, 120) as u32;
+            cfg.crowd_threshold = ini.get_int("render", "giam_khi_dong", 60).max(0) as u32;
+            cfg.crowd_fps = ini.get_int("render", "fps_khi_dong", 30).clamp(1, 240) as u32;
+        }
+        cfg
+    }
+
+    pub fn effective_fps(&self, is_minimized: bool, is_focused: bool, visible_actors: u32) -> u32 {
+        if is_minimized {
+            return self.minimized_fps;
+        }
+        if !is_focused {
+            return self.background_fps;
+        }
+        if self.crowd_threshold > 0 && visible_actors >= self.crowd_threshold {
+            return self.crowd_fps.min(self.max_fps);
+        }
+        self.max_fps
+    }
+}

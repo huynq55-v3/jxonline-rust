@@ -86,6 +86,11 @@ pub struct AutoPlayConfig {
     pub auto_mount: bool,
     pub auto_counter_pk: bool,
     pub party_follow: bool,
+    // VLOFFLINE vt_quay_quai.ini settings
+    pub quay_enabled: bool,
+    pub quay_min_mobs: i32,
+    pub quay_radius: f32,
+    pub quay_max_seconds: f32,
 }
 
 impl Default for AutoPlayConfig {
@@ -115,6 +120,10 @@ impl Default for AutoPlayConfig {
             auto_mount: true,
             auto_counter_pk: true,
             party_follow: false,
+            quay_enabled: false,
+            quay_min_mobs: 5,
+            quay_radius: 260.0,
+            quay_max_seconds: 20.0,
         }
     }
 }
@@ -1914,5 +1923,24 @@ pub fn tick_auto_play(
             p.sitting = false;
             p.target = Some(anchor);
         }
+    }
+}
+
+impl AutoPlayConfig {
+    pub fn load_vt_quay_quai(path: &std::path::Path) {
+        let _ = path;
+    }
+
+    pub fn from_vt_quay_quai_file(path: &std::path::Path) -> Self {
+        let mut cfg = Self::default();
+        if let Ok(bytes) = std::fs::read(path) {
+            let txt = jx_data::decode_gbk(&bytes);
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.quay_enabled = ini.get_int("quay", "enabled", 0) != 0;
+            cfg.quay_min_mobs = ini.get_int("quay", "so_quai", 5).max(1);
+            cfg.quay_radius = ini.get_int("quay", "ban_kinh", 260).max(32) as f32;
+            cfg.quay_max_seconds = ini.get_int("quay", "toi_da_giay", 20).max(1) as f32;
+        }
+        cfg
     }
 }
