@@ -657,6 +657,84 @@ pub(crate) fn spawn_login_screen(
         )
     };
     let dark = Color::srgb_u8(22, 15, 9);
+    let cream_patch = Color::srgb_u8(248, 243, 224);
+    let btn_patch = Color::srgb_u8(238, 226, 192);
+    let footer_patch = Color::srgb_u8(9, 9, 11);
+
+    let patch = |r: Rect4, col: Color, z: f32| {
+        let mut pos = r.top_left();
+        pos.z = z;
+        (
+            Sprite::from_color(col, Vec2::new(r.w, r.h)),
+            bevy::sprite::Anchor::TOP_LEFT,
+            Transform::from_translation(pos),
+            LoginUi,
+        )
+    };
+
+    let vi_label = |label_txt: &str, r: Rect4, col: Color, size: f32, center_x: bool, z: f32| {
+        let mut pos = r.top_left();
+        if center_x {
+            pos.x += r.w * 0.5;
+            pos.y -= r.h * 0.5;
+            (
+                Text2d::new(label_txt),
+                TextFont { font: cjk_font.clone().into(), font_size: FontSize::Px(size), ..default() },
+                TextColor(col),
+                bevy::sprite::Anchor::CENTER,
+                Transform::from_translation(pos),
+                LoginUi,
+            )
+        } else {
+            pos.y -= r.h * 0.5;
+            pos.x += 4.0;
+            (
+                Text2d::new(label_txt),
+                TextFont { font: cjk_font.clone().into(), font_size: FontSize::Px(size), ..default() },
+                TextColor(col),
+                bevy::sprite::Anchor::CENTER_LEFT,
+                Transform::from_translation(pos),
+                LoginUi,
+            )
+        }
+    };
+
+    // Cover baked Chinese labels on the login dialog & footer and render Vietnamese text
+    let title_r = Rect4 { x: 342.0, y: 186.0, w: 116.0, h: 24.0 };
+    commands.spawn(patch(title_r, cream_patch, 2.0));
+    commands.spawn(vi_label("Xác Nhận Tài Khoản", title_r, dark, 13.5, true, 3.0));
+
+    let acc_lbl_r = Rect4 { x: 274.0, y: 235.0, w: 72.0, h: 20.0 };
+    commands.spawn(patch(acc_lbl_r, cream_patch, 2.0));
+    commands.spawn(vi_label("Tài khoản", acc_lbl_r, dark, 13.0, false, 3.0));
+
+    let pwd_lbl_r = Rect4 { x: 274.0, y: 275.0, w: 72.0, h: 20.0 };
+    commands.spawn(patch(pwd_lbl_r, cream_patch, 2.0));
+    commands.spawn(vi_label("Mật khẩu", pwd_lbl_r, dark, 13.0, false, 3.0));
+
+    let login_btn_r = Rect4 { x: 263.0, y: 325.0, w: 73.0, h: 24.0 };
+    commands.spawn(patch(login_btn_r, btn_patch, 2.0));
+    commands.spawn(vi_label("Xác nhận", login_btn_r, dark, 12.0, true, 3.0));
+
+    let rem_btn_r = Rect4 { x: 340.0, y: 325.0, w: 121.0, h: 24.0 };
+    commands.spawn(patch(rem_btn_r, btn_patch, 2.0));
+    commands.spawn(vi_label("Nhớ tài khoản", rem_btn_r, dark, 12.0, true, 3.0));
+
+    let cancel_btn_r = Rect4 { x: 465.0, y: 325.0, w: 74.0, h: 24.0 };
+    commands.spawn(patch(cancel_btn_r, btn_patch, 2.0));
+    commands.spawn(vi_label("Hủy", cancel_btn_r, dark, 12.0, true, 3.0));
+
+    let copy_r = Rect4 { x: 160.0, y: 568.0, w: 480.0, h: 24.0 };
+    commands.spawn(patch(copy_r, footer_patch, 2.0));
+    commands.spawn(vi_label(
+        "Bản quyền (C) 2003 Kingsoft Corporation - Tây Sơn Cư",
+        copy_r,
+        Color::srgb_u8(180, 180, 188),
+        12.0,
+        true,
+        3.0,
+    ));
+
     commands.spawn(text("", dark, layout.account, Label::Account, 5.0));
     commands.spawn(text("", dark, layout.password, Label::Password, 5.0));
     let st = Rect4 { x: 261.0, y: 365.0, w: 280.0, h: 20.0 };
