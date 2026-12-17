@@ -33,13 +33,24 @@ pub struct MapView {
     pub loaded: HashMap<(i32, i32), Entity>,
     pub missing: HashSet<(i32, i32)>,
     pub obstacles: HashMap<(i32, i32), jx_data::Obstacles>,
+    pub obstacle_halves: HashMap<(i32, i32), jx_data::ObstacleHalves>,
 }
 
 impl MapView {
     /// Can the player stand at this scene point? Unknown regions are solid.
     pub fn walkable(&self, x: f32, y: f32) -> bool {
-        let ((rx, ry), cell) = jx_data::locate(x as i32, y as i32);
-        self.obstacles.get(&(rx, ry)).is_some_and(|g| !jx_data::is_blocked(g, cell))
+        let sx = x as i32;
+        let sy = y as i32;
+        let ((rx, ry), cell) = jx_data::locate(sx, sy);
+        self.obstacles.get(&(rx, ry)).is_some_and(|g| {
+            !jx_data::is_blocked_at_point(
+                g,
+                self.obstacle_halves.get(&(rx, ry)).map(|h| h.as_ref()),
+                sx,
+                sy,
+                cell,
+            )
+        })
     }
 
     pub fn reset_for_warp(&mut self, commands: &mut Commands) {
@@ -49,6 +60,7 @@ impl MapView {
         }
         self.missing.clear();
         self.obstacles.clear();
+        self.obstacle_halves.clear();
         self.region_pixels.clear();
         self.region_ground_handles.clear();
         self.region_missing_cells.clear();
@@ -405,6 +417,7 @@ struct Prepared {
     covers: Vec<(CoverObj, Arc<Spr>)>,
     bios: Vec<(Bio, Arc<Spr>)>,
     obstacles: Option<jx_data::Obstacles>,
+    obstacle_halves: Option<jx_data::ObstacleHalves>,
 }
 
 fn prepare(files: &Files, path: &Path) -> Option<Prepared> {
@@ -427,6 +440,7 @@ fn prepare(files: &Files, path: &Path) -> Option<Prepared> {
         covers,
         bios,
         obstacles: jx_data::obstacles_of(&bytes),
+        obstacle_halves: jx_data::obstacle_halves_of(&bytes),
     })
 }
 
@@ -518,6 +532,9 @@ fn spawn_prepared(
 ) {
     if let Some(g) = p.obstacles {
         view.obstacles.insert(k, g);
+    }
+    if let Some(h) = p.obstacle_halves {
+        view.obstacle_halves.insert(k, h);
     }
     if !p.missing_cells.is_empty() {
         let neighbor_offsets = [

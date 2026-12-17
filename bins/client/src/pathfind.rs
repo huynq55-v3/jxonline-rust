@@ -312,8 +312,6 @@ impl ObstacleMap {
         }
         if !self.is_walkable_cell(prev.0, prev.1, fallback)
             || !self.is_walkable_cell(end.0, end.1, fallback)
-            || !self.is_walkable_scene(a, fallback)
-            || !self.is_walkable_scene(b, fallback)
         {
             return false;
         }
@@ -321,9 +319,6 @@ impl ObstacleMap {
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
             let pt = a.lerp(b, t);
-            if !self.is_walkable_scene(pt, fallback) {
-                return false;
-            }
             let cur = scene_to_cell(pt);
             if cur == prev {
                 continue;
@@ -765,6 +760,23 @@ mod tests {
         let path = map
             .find_path_with_budget(wudu_entry, rev65, None, 35_000)
             .expect("path from Wudu warp entry into Long Tuyen Thon");
+        assert!(!path.is_empty());
+    }
+
+    #[test]
+    fn wudu_trap_1916407654_area_pathfinds_cleanly_without_modifying_map_data() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client/maps/江南区/五毒教/五毒");
+        if !dir.is_dir() {
+            return;
+        }
+        let map = ObstacleMap::load_dir(&dir);
+        assert!(map.regions.contains_key(&(85, 92)), "expected region (85, 92) in 五毒");
+        // Free trap cell (13, 7) in region (85, 92): gx = 85*16 + 13 = 1373, gy = 92*32 + 7 = 2951
+        let trap_pt = cell_center((85 * 16 + 13, 92 * 32 + 7));
+        let start_pt = cell_center((85 * 16 + 14, 92 * 32 + 9));
+        let path = map
+            .find_path_with_budget(start_pt, trap_pt, None, 8_000)
+            .expect("path from nearby walkable cell to trap 1916407654 cell (13, 7)");
         assert!(!path.is_empty());
     }
 }
