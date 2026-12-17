@@ -464,6 +464,85 @@ pub(crate) struct GuildInfo {
     pub members: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EventKind {
+    #[default]
+    TongKim,
+    VuotAi,
+    PhongLangDo,
+    SatThu,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct EventParticipant {
+    pub role_name: String,
+    pub account_name: String,
+    pub side: u8, // 1 = Tong / Phe 1, 2 = Kim / Phe 2
+    pub score: i32,
+    pub kills: i32,
+    pub stage: u8,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MissionInstance {
+    pub kind: EventKind,
+    pub active: bool,
+    pub wave: u8,
+    pub start_tick: u64,
+    pub last_tick: u64,
+    pub participants: Vec<EventParticipant>,
+    pub boss_hp: i32,
+    pub boss_hp_max: i32,
+}
+
+#[derive(Default)]
+pub(crate) struct MissionManager {
+    pub missions: HashMap<u8, MissionInstance>, // key = EventKind discriminant
+}
+
+impl MissionManager {
+    pub fn get_or_init(&mut self, kind: EventKind, now: u64) -> &mut MissionInstance {
+        let key = match kind {
+            EventKind::TongKim => 1u8,
+            EventKind::VuotAi => 2,
+            EventKind::PhongLangDo => 3,
+            EventKind::SatThu => 4,
+        };
+        self.missions.entry(key).or_insert_with(|| {
+            let (boss_hp_max, active) = match kind {
+                EventKind::TongKim => (50_000, true),
+                EventKind::VuotAi => (30_000, true),
+                EventKind::PhongLangDo => (40_000, true),
+                EventKind::SatThu => (25_000, true),
+            };
+            MissionInstance {
+                kind,
+                active,
+                wave: 1,
+                start_tick: now,
+                last_tick: now,
+                participants: Vec::new(),
+                boss_hp: boss_hp_max,
+                boss_hp_max,
+            }
+        })
+    }
+
+    pub fn tick(&mut self, now: u64) {
+        for m in self.missions.values_mut() {
+            if !m.active {
+                continue;
+            }
+            if now.saturating_sub(m.last_tick) >= 180 {
+                m.last_tick = now;
+                if m.wave < 9 {
+                    m.wave += 1;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SocialRegistry {
     pub next_party_id: u32,
@@ -516,6 +595,7 @@ struct World {
     ground_items: Mutex<Vec<GroundItem>>,
     stalls: Mutex<StallRegistry>,
     social: Mutex<SocialRegistry>,
+    missions: Mutex<MissionManager>,
     next_uid: AtomicU32,
     /// (world, region x, region y) -> obstacle kinds
     obstacles: HashMap<(i32, i32, i32), jx_data::Obstacles>,
@@ -941,6 +1021,7 @@ pub fn serve(
         ground_items: Mutex::new(Vec::new()),
         stalls: Mutex::new(StallRegistry::default()),
         social: Mutex::new(SocialRegistry::default()),
+        missions: Mutex::new(MissionManager::default()),
         next_uid: AtomicU32::new(1),
     });
     let listener = TcpListener::bind(("0.0.0.0", port))?;
@@ -3438,7 +3519,140 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             save_account_snapshot(world, &name);
             reply
         }
-                                "party" => {
+                                        "event" | "mission" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let Some(ev_tok) = parts.next() else {
+                return "fail event <tongkim|vuotai|phonglangdo|satthu> <join|leave|fight|claim|status> [side]\n".to_string();
+            };
+            let kind = match ev_tok.to_ascii_lowercase().as_str() {
+                "tongkim" | "tk" | "songjin" => EventKind::TongKim,
+                "vuotai" | "va" | "challenge" => EventKind::VuotAi,
+                "phonglangdo" | "pld" | "boat" => EventKind::PhongLangDo,
+                "satthu" | "st" | "killer" => EventKind::SatThu,
+                _ => return "fail unknown_event\n".to_string(),
+            };
+            let action = parts.next().unwrap_or("status");
+            let side = parts.next().and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).clamp(1, 2);
+            let now = world.frames.load(Ordering::Relaxed);
+
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
+                return "fail enter first\n".to_string();
+            };
+            let rname = role.name.clone();
+            let mut mm = world.missions.lock().expect("missions");
+            mm.tick(now);
+            let m = mm.get_or_init(kind, now);
+            let ev_label = match kind {
+                EventKind::TongKim => "Chiến Trường Tống Kim",
+                EventKind::VuotAi => "Vượt Ải",
+                EventKind::PhongLangDo => "Phong Lăng Độ",
+                EventKind::SatThu => "Sát Thủ",
+            };
+
+            match action {
+                "join" => {
+                    if let Some(p) = m.participants.iter_mut().find(|p| p.role_name == rname) {
+                        p.side = side;
+                    } else {
+                        m.participants.push(EventParticipant {
+                            role_name: rname.clone(),
+                            account_name: name.clone(),
+                            side,
+                            score: 0,
+                            kills: 0,
+                            stage: 1,
+                        });
+                    }
+                    role.stats.fight_state = 1;
+                    let side_str = if kind == EventKind::TongKim {
+                        if side == 1 { "Phe Tống" } else { "Phe Kim" }
+                    } else {
+                        "Đội tham chiến"
+                    };
+                    format!(
+                        "msg Đã tham gia [{ev_label}] ({side_str}) — Đợt/Ải {}!\n{}ok event {ev_tok} join\n",
+                        m.wave,
+                        role.stats.stat_line(&world.player_tables)
+                    )
+                }
+                "leave" => {
+                    m.participants.retain(|p| p.role_name != rname);
+                    format!("msg Đã rời khỏi [{ev_label}].\nok event {ev_tok} leave\n")
+                }
+                "fight" | "kill" => {
+                    let p = if let Some(existing) = m.participants.iter_mut().find(|p| p.role_name == rname) {
+                        existing
+                    } else {
+                        m.participants.push(EventParticipant {
+                            role_name: rname.clone(),
+                            account_name: name.clone(),
+                            side,
+                            score: 0,
+                            kills: 0,
+                            stage: 1,
+                        });
+                        m.participants.last_mut().unwrap()
+                    };
+                    let pts = match kind {
+                        EventKind::TongKim => 100 + (m.wave as i32) * 20,
+                        EventKind::VuotAi => 150 + (m.wave as i32) * 25,
+                        EventKind::PhongLangDo => 120 + (m.wave as i32) * 20,
+                        EventKind::SatThu => 200 + (m.wave as i32) * 30,
+                    };
+                    p.kills += 1;
+                    p.score += pts;
+                    if p.kills % 5 == 0 && p.stage < 9 {
+                        p.stage += 1;
+                    }
+                    m.boss_hp = (m.boss_hp - pts * 15).max(0);
+                    let exp_reward = pts * 50;
+                    let _ = role.stats.add_combat_exp(exp_reward, role.stats.level.max(10), &world.player_tables);
+                    if m.boss_hp == 0 {
+                        m.boss_hp = m.boss_hp_max;
+                        if m.wave < 9 {
+                            m.wave += 1;
+                        }
+                    }
+                    format!(
+                        "msg [{ev_label}] Hạ gục mục tiêu (+{pts} điểm, +{exp_reward} EXP)! Tổng điểm: {} | Ải/Đợt: {}\n{}ok event {ev_tok} fight {}\n",
+                        p.score,
+                        m.wave,
+                        role.stats.stat_line(&world.player_tables),
+                        p.score
+                    )
+                }
+                "claim" | "reward" => {
+                    let Some(p) = m.participants.iter_mut().find(|p| p.role_name == rname) else {
+                        return format!("msg Bạn chưa tham gia [{ev_label}]!\nfail not_joined\n");
+                    };
+                    if p.score < 100 {
+                        return format!("msg Cần ít nhất 100 điểm [{ev_label}] để nhận thưởng (hiện có {}).\nfail low_score\n", p.score);
+                    }
+                    let bonus_cash = p.score * 50;
+                    let claimed_score = p.score;
+                    p.score = 0;
+                    role.stats.cash = role.stats.cash.saturating_add(bonus_cash);
+                    format!(
+                        "msg Nhận thưởng [{ev_label}] ({claimed_score} điểm) thành công: +{bonus_cash} lượng!\n{}ok event {ev_tok} claim {bonus_cash}\n",
+                        role.stats.stat_line(&world.player_tables)
+                    )
+                }
+                "status" | _ => {
+                    let my_score = m.participants.iter().find(|p| p.role_name == rname).map(|p| p.score).unwrap_or(0);
+                    format!(
+                        "msg [{ev_label}] Đợt/Ải: {} | Người tham gia: {} | Boss HP: {}/{} | Điểm của bạn: {my_score}\nok event {ev_tok} status {my_score}\n",
+                        m.wave,
+                        m.participants.len(),
+                        m.boss_hp,
+                        m.boss_hp_max
+                    )
+                }
+            }
+        }
+        "party" => {
             let Some(name) = account.clone() else {
                 return "fail login first\n".to_string();
             };
