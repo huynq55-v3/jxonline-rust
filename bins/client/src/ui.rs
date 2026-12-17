@@ -246,3 +246,139 @@ pub fn buttons(
         }
     }
 }
+
+/// VLOFFLINE `Client/Ui/Ui3/*.ini` reference layout coordinates (normalized to an 800x600 reference frame).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VlUi3Reference {
+    pub login_account_xy: (i32, i32),
+    pub login_password_xy: (i32, i32),
+    pub login_btn_xy: (i32, i32),
+    pub header_bar_xy: (i32, i32),
+    pub minimap_small_xy: (i32, i32),
+    pub bag_panel_xy: (i32, i32),
+    pub bag_grid_xy: (i32, i32),
+    pub bag_grid_dims: (u8, u8),
+    pub auto_panel_xy: (i32, i32),
+    pub datau_panel_xy: (i32, i32),
+    pub options_panel_xy: (i32, i32),
+    pub give_panel_xy: (i32, i32),
+    pub esc_panel_xy: (i32, i32),
+    pub parade_panel_xy: (i32, i32),
+    pub chat_pad_xy: (i32, i32),
+}
+
+impl Default for VlUi3Reference {
+    fn default() -> Self {
+        Self {
+            login_account_xy: (351, 238),
+            login_password_xy: (351, 278),
+            login_btn_xy: (261, 333),
+            header_bar_xy: (118, 0),
+            minimap_small_xy: (670, 0),
+            bag_panel_xy: (582, 20),
+            bag_grid_xy: (24, 72),
+            bag_grid_dims: (6, 10),
+            auto_panel_xy: (600, 148),
+            datau_panel_xy: (200, 150),
+            options_panel_xy: (297, 160),
+            give_panel_xy: (294, 116),
+            esc_panel_xy: (293, 199),
+            parade_panel_xy: (297, 80),
+            chat_pad_xy: (0, 330),
+        }
+    }
+}
+
+impl VlUi3Reference {
+    pub fn from_vl_ui3_dir(dir: &std::path::Path) -> Self {
+        let mut r = Self::default();
+        let read_ini = |name: &str| -> Option<jx_data::IniFile> {
+            let p = dir.join(name);
+            let bytes = std::fs::read(p).ok()?;
+            let txt = jx_data::decode_gbk(&bytes);
+            Some(jx_data::IniFile::parse(&txt))
+        };
+        if let Some(ini) = read_ini("UiLogin.ini") {
+            r.login_account_xy = (
+                ini.get_int("Account", "Left", r.login_account_xy.0),
+                ini.get_int("Account", "Top", r.login_account_xy.1),
+            );
+            r.login_password_xy = (
+                ini.get_int("Password", "Left", r.login_password_xy.0),
+                ini.get_int("Password", "Top", r.login_password_xy.1),
+            );
+            r.login_btn_xy = (
+                ini.get_int("Login", "Left", r.login_btn_xy.0),
+                ini.get_int("Login", "Top", r.login_btn_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiHeaderControlBar.ini") {
+            r.header_bar_xy = (
+                ini.get_int("Main", "Left", r.header_bar_xy.0),
+                ini.get_int("Main", "Top", r.header_bar_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiMiniMapSmall.ini") {
+            r.minimap_small_xy = (
+                ini.get_int("MiniMap", "Left", r.minimap_small_xy.0),
+                ini.get_int("MiniMap", "Top", r.minimap_small_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiItem.ini") {
+            r.bag_panel_xy = (
+                ini.get_int("Main", "Left", r.bag_panel_xy.0),
+                ini.get_int("Main", "Top", r.bag_panel_xy.1),
+            );
+            r.bag_grid_xy = (
+                ini.get_int("ItemBox", "Left", r.bag_grid_xy.0),
+                ini.get_int("ItemBox", "Top", r.bag_grid_xy.1),
+            );
+            let w = ini.get_int("ItemBox", "HUnits", r.bag_grid_dims.0 as i32).clamp(1, 12) as u8;
+            let h = ini.get_int("ItemBox", "VUnits", r.bag_grid_dims.1 as i32).clamp(1, 16) as u8;
+            r.bag_grid_dims = (w, h);
+        }
+        if let Some(ini) = read_ini("UiAutoPlayNew.ini") {
+            r.auto_panel_xy = (
+                ini.get_int("Main", "Left", r.auto_panel_xy.0),
+                ini.get_int("Main", "Top", r.auto_panel_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiDaTau.ini") {
+            r.datau_panel_xy = (
+                ini.get_int("Main", "Left", r.datau_panel_xy.0),
+                ini.get_int("Main", "Top", r.datau_panel_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiOptions.ini") {
+            r.options_panel_xy = (
+                ini.get_int("Main", "Left", r.options_panel_xy.0),
+                ini.get_int("Main", "Top", r.options_panel_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiGive.ini") {
+            r.give_panel_xy = (
+                ini.get_int("Main", "Left", r.give_panel_xy.0),
+                ini.get_int("Main", "Top", r.give_panel_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiESCDlg.ini") {
+            r.esc_panel_xy = (
+                ini.get_int("Main", "Left", r.esc_panel_xy.0),
+                ini.get_int("Main", "Top", r.esc_panel_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiParadeItem.ini") {
+            r.parade_panel_xy = (
+                ini.get_int("Male", "Left", r.parade_panel_xy.0),
+                ini.get_int("Male", "Top", r.parade_panel_xy.1),
+            );
+        }
+        if let Some(ini) = read_ini("UiMsgCentrePad.ini") {
+            r.chat_pad_xy = (
+                ini.get_int("Main", "Left", r.chat_pad_xy.0),
+                ini.get_int("Main", "Top", r.chat_pad_xy.1),
+            );
+        }
+        r
+    }
+}

@@ -79,6 +79,13 @@ pub struct AutoPlayConfig {
     pub stuck_t: f32,
     pub blacklist: HashMap<u32, f32>,
     pub warned_safe_zone: bool,
+    // VLOFFLINE vt_auto_plus.ini settings
+    pub combo_life: bool,
+    pub combo_stop_pct: i32,
+    pub buff_party: bool,
+    pub auto_mount: bool,
+    pub auto_counter_pk: bool,
+    pub party_follow: bool,
 }
 
 impl Default for AutoPlayConfig {
@@ -102,6 +109,12 @@ impl Default for AutoPlayConfig {
             stuck_t: 0.0,
             blacklist: HashMap::new(),
             warned_safe_zone: false,
+            combo_life: true,
+            combo_stop_pct: 90,
+            buff_party: true,
+            auto_mount: true,
+            auto_counter_pk: true,
+            party_follow: false,
         }
     }
 }

@@ -399,6 +399,19 @@ impl SkillDef {
             }
         }
 
+        // VLOFFLINE vt_green_skill_balance.ini: high_tier_damage_percent=140 for 90x & 150x combat skills
+        if d.req_level >= 80 && !d.is_passive() && !d.is_buff_or_heal() {
+            if phys_dmg > 0 {
+                phys_dmg = (phys_dmg * 140) / 100;
+            }
+            if elem_dmg > 0 {
+                elem_dmg = (elem_dmg * 140) / 100;
+            }
+            if poison_dmg > 0 {
+                poison_dmg = (poison_dmg * 140) / 100;
+            }
+        }
+
         EvaluatedSkillDamage {
             phys_dmg,
             elem_dmg,
@@ -602,48 +615,48 @@ impl PlayerTables {
 /// Canonical official VLTK 1 skill IDs for all 10 sects (matching `skills_table.lua` & F5 grid order).
 pub fn sect_skill_list(faction: &str) -> &'static [u16] {
     match faction {
-        // Thiếu Lâm (18 skills: 10x–120x + Khinh Công)
+        // Thiếu Lâm (10x–150x + Khinh Công)
         "少林派" | "shaolin" | "thieulam" => &[
-            14, 10, 8, 4, 6, 15, 16, 20, 271, 11, 19, 273, 21, 318, 319, 321, 709, 210,
+            14, 10, 8, 4, 6, 15, 16, 20, 271, 11, 19, 273, 21, 318, 319, 321, 709, 1055, 1056, 1057, 210,
         ],
-        // Thiên Vương (21 skills: 10x–120x + Khinh Công)
+        // Thiên Vương (10x–150x + Khinh Công)
         "天王帮" | "tianwang" | "thienvuong" => &[
-            34, 30, 29, 26, 23, 24, 33, 37, 35, 31, 40, 42, 32, 36, 41, 324, 322, 323, 325, 708, 210,
+            34, 30, 29, 26, 23, 24, 33, 37, 35, 31, 40, 42, 32, 36, 41, 324, 322, 323, 325, 708, 1058, 1059, 1060, 210,
         ],
-        // Đường Môn (20 skills — exact VLTK 1 F5 grid order: 10x..60x + 5-element traps + 90x + 120x + Khinh Công)
+        // Đường Môn (10x–150x + Khinh Công)
         "唐门" | "tangmen" | "duongmon" => &[
             45, 43, 347, 303, 50,
             47, 54, 343, 345, 349,
             249, 341, 58, 48, 351,
-            339, 342, 302, 710, 210,
+            339, 342, 302, 710, 1069, 1070, 1071, 210,
         ],
-        // Ngũ Độc (22 skills: 10x–120x + Khinh Công)
+        // Ngũ Độc (10x–150x + Khinh Công)
         "五毒教" | "wudu" | "ngudoc" => &[
-            63, 65, 62, 60, 67, 70, 66, 68, 384, 64, 69, 356, 73, 72, 71, 75, 74, 353, 355, 390, 711, 210,
+            63, 65, 62, 60, 67, 70, 66, 68, 384, 64, 69, 356, 73, 72, 71, 75, 74, 353, 355, 390, 711, 1066, 1067, 210,
         ],
-        // Nga Mi (19 skills: 10x–120x + Khinh Công)
+        // Nga Mi (10x–150x + Khinh Công)
         "峨嵋派" | "emei" | "ngami" => &[
-            85, 80, 77, 79, 93, 385, 82, 89, 86, 92, 88, 252, 91, 282, 328, 380, 332, 712, 210,
+            85, 80, 77, 79, 93, 385, 82, 89, 86, 92, 88, 252, 91, 282, 328, 380, 332, 712, 1061, 1062, 1114, 210,
         ],
-        // Thúy Yên (16 skills: 10x–120x + Khinh Công)
+        // Thúy Yên (10x–150x + Khinh Công)
         "翠烟门" | "cuiyan" | "thuyyen" => &[
-            99, 102, 95, 97, 269, 105, 113, 100, 109, 108, 114, 111, 336, 337, 713, 210,
+            99, 102, 95, 97, 269, 105, 113, 100, 109, 108, 114, 111, 336, 337, 713, 1063, 1064, 1065, 210,
         ],
-        // Cái Bang (16 skills: 10x–120x + Khinh Công)
+        // Cái Bang (10x–150x + Khinh Công)
         "丐帮" | "gaibang" | "caibang" => &[
-            122, 119, 116, 115, 129, 274, 124, 277, 128, 125, 130, 360, 357, 359, 714, 210,
+            122, 119, 116, 115, 129, 274, 124, 277, 128, 125, 130, 360, 357, 359, 714, 1073, 1074, 210,
         ],
-        // Thiên Nhẫn (19 skills: 10x–120x + Khinh Công)
+        // Thiên Nhẫn (10x–150x + Khinh Công)
         "天忍教" | "tianren" | "thiennhan" => &[
-            135, 145, 132, 131, 136, 137, 141, 138, 140, 364, 143, 142, 150, 148, 361, 362, 391, 715, 210,
+            135, 145, 132, 131, 136, 137, 141, 138, 140, 364, 143, 142, 150, 148, 361, 362, 391, 715, 1075, 1076, 210,
         ],
-        // Võ Đang (16 skills: 10x–120x + Khinh Công)
+        // Võ Đang (10x–150x + Khinh Công)
         "武当派" | "wudang" | "vodang" => &[
-            153, 155, 152, 151, 159, 164, 158, 160, 157, 165, 166, 267, 365, 368, 716, 210,
+            153, 155, 152, 151, 159, 164, 158, 160, 157, 165, 166, 267, 365, 368, 716, 1078, 1079, 210,
         ],
-        // Côn Lôn (23 skills: 10x–120x + Khinh Công)
+        // Côn Lôn (10x–150x + Khinh Công)
         "昆仑派" | "kunlun" | "conlon" => &[
-            169, 179, 167, 168, 392, 171, 174, 178, 172, 393, 173, 175, 181, 176, 90, 275, 182, 630, 372, 375, 394, 717, 210,
+            169, 179, 167, 168, 392, 171, 174, 178, 172, 393, 173, 175, 181, 176, 90, 275, 182, 630, 372, 375, 394, 717, 1080, 1081, 210,
         ],
         _ => &[210],
     }
@@ -2946,6 +2959,7 @@ mod tests {
             poison_ticks: 0,
             poison_dmg: 0,
             next_poison_tick: 0,
+            poison_layers: Vec::new(),
         };
 
         // High physical resistance (80%) penalizes outer physical skill while inner poison skill keeps full poison channel

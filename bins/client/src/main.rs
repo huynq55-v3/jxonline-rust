@@ -513,6 +513,9 @@ fn main() {
         .insert_resource(quest_ui::QuestJournalState::default())
         .insert_resource(jx_features::WorldMapState::default())
         .insert_resource(jx_features::ShopState::default())
+        .insert_resource(jx_features::ForgeState::default())
+        .insert_resource(jx_features::StallState::default())
+        .insert_resource(jx_features::ForgeState::default())
         .insert_resource(jx_features::ChatState::default())
         .insert_resource(p0_ui::P0State::default())
         .insert_resource(p0_ui::EliteAuraAssets::default())
@@ -1817,6 +1820,8 @@ fn audio_hotkeys(
     minimap: Res<minimap::MinimapState>,
     chat: Res<jx_features::ChatState>,
     p0: Res<p0_ui::P0State>,
+    mut forge: ResMut<jx_features::ForgeState>,
+    mut stall: ResMut<jx_features::StallState>,
     mut actions: ResMut<hud_ui::HudActions>,
     mut audio: ResMut<audio::Audio>,
 ) {
@@ -1824,6 +1829,12 @@ fn audio_hotkeys(
         return;
     }
     let allow_keys = !chat.typing && !minimap.blocks_keyboard() && !p0.blocks_keyboard();
+    if allow_keys && keys.just_pressed(KeyCode::KeyK) {
+        forge.open = !forge.open;
+    }
+    if allow_keys && keys.just_pressed(KeyCode::KeyP) {
+        stall.open = !stall.open;
+    }
     if (allow_keys && keys.just_pressed(KeyCode::KeyM)) || std::mem::take(&mut actions.toggle_mute) {
         audio.toggle_mute();
     }

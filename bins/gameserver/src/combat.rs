@@ -241,6 +241,7 @@ pub struct NpcInstance {
     pub poison_ticks: u8,
     pub poison_dmg: i32,
     pub next_poison_tick: u64,
+    pub poison_layers: Vec<(u8, i32, u64)>,
 }
 
 impl NpcInstance {
@@ -360,10 +361,86 @@ pub fn translate_npc_name_vi(root: &DataRoot, raw_name: &str) -> String {
     dict.get(trimmed).cloned().unwrap_or_else(|| trimmed.to_string())
 }
 
+#[derive(Clone, Debug)]
+pub struct CombatBalanceConfig {
+    pub tran_ngoai: i32,
+    pub tran_noi: i32,
+    pub poison_stack_enabled: bool,
+    pub poison_max_layers: usize,
+    pub poison_max_reduce_pct: i32,
+    pub vohinh_synergy_skill: u16,
+    pub no_split_ray_skills: Vec<u16>,
+    pub smooth_chill: bool,
+    pub do_hurt_enabled: bool,
+    pub high_tier_damage_percent: i32,
+    pub monster_damage_percent: i32,
+}
+
+impl Default for CombatBalanceConfig {
+    fn default() -> Self {
+        Self {
+            tran_ngoai: 255,
+            tran_noi: 255,
+            poison_stack_enabled: true,
+            poison_max_layers: 4,
+            poison_max_reduce_pct: 50,
+            vohinh_synergy_skill: 353,
+            no_split_ray_skills: vec![138, 141],
+            smooth_chill: true,
+            do_hurt_enabled: true,
+            high_tier_damage_percent: 140,
+            monster_damage_percent: 40,
+        }
+    }
+}
+
+impl CombatBalanceConfig {
+    pub fn load(root: &DataRoot) -> Self {
+        let mut cfg = Self::default();
+        if let Ok(txt) = root.read_text(r"\tocdodanh.ini") {
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.tran_ngoai = ini.get_int("tocdodanh", "tran_ngoai", 255).clamp(1, 501);
+            cfg.tran_noi = ini.get_int("tocdodanh", "tran_noi", 255).clamp(1, 501);
+        }
+        if let Ok(txt) = root.read_text(r"\settings\vt_combat.ini") {
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.poison_stack_enabled = ini.get_int("DocSat", "DonDoc", 1) != 0;
+            cfg.poison_max_layers = ini.get_int("DocSat", "MaxLop", 4).clamp(1, 8) as usize;
+            cfg.poison_max_reduce_pct = ini.get_int("DocSat", "MaxGiamThoiGian", 50).clamp(0, 90);
+            cfg.vohinh_synergy_skill = ini.get_int("DocSat", "VoHinhHoTroTheo", 353).max(0) as u16;
+            if let Some(raw) = ini.get("ChiaTia", "KhongChia") {
+                cfg.no_split_ray_skills = raw
+                    .split(',')
+                    .filter_map(|s| s.trim().parse::<u16>().ok())
+                    .collect();
+            }
+            cfg.smooth_chill = ini.get_int("BangSat", "ChamMuot", 1) != 0;
+            cfg.do_hurt_enabled = ini.get_int("ThoThuong", "Bat", 1) != 0;
+        }
+        if let Ok(txt) = root.read_text(r"\settings\vt_green_skill_balance.ini") {
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.high_tier_damage_percent = ini
+                .get_int("skills", "high_tier_damage_percent", 140)
+                .clamp(50, 300);
+        }
+        if let Ok(txt) = root.read_text(r"\settings\vt_monster_damage.ini") {
+            let ini = jx_data::IniFile::parse(&txt);
+            cfg.monster_damage_percent = ini
+                .get_int("monster_damage", "percent", 40)
+                .clamp(10, 200);
+        }
+        cfg
+    }
+}
+
 fn load_npc_names_vi(root: &DataRoot) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Ok(txt) = root.read_text(r"\settings\vi_dict.tsv") else {
-        return out;
+    let txt = match std::fs::read(root.root().join("settings/vi_dict.tsv")) {
+        Ok(bytes) => String::from_utf8(bytes).unwrap_or_else(|e| jx_data::decode_gbk(e.as_bytes())),
+        Err(_) => match root.read_text(r"\settings\vi_dict.tsv") {
+            Ok(t) => t,
+            Err(_) => return out,
+        },
     };
     for raw in txt.lines() {
         let line = raw.trim_end_matches('\r');
@@ -482,6 +559,7 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                 poison_ticks: 0,
                 poison_dmg: 0,
                 next_poison_tick: 0,
+                poison_layers: Vec::new(),
             });
             next_id += 1;
         }
@@ -624,6 +702,7 @@ pub fn tick_npcs(
                     npc.slow_until = 0;
                     npc.stun_until = 0;
                     npc.poison_ticks = 0;
+                    npc.poison_layers.clear();
                     npc.state = NpcState::Stand;
                     let seed = now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                     npc.rand_change_gold(seed, gold_templates);
@@ -644,11 +723,23 @@ pub fn tick_npcs(
             continue;
         }
 
-        // Five-Elements Poison DoT (Độc sát)
+        // Five-Elements Poison DoT (Độc sát — primary slot + up to MaxLop stacked layers)
+        let mut total_poison_raw = 0i32;
         if npc.poison_ticks > 0 && now >= npc.next_poison_tick {
             npc.poison_ticks -= 1;
             npc.next_poison_tick = now + 18;
-            let pdmg = npc.apply_resist(npc.poison_dmg, Some(crate::player::SkillElement::Poison));
+            total_poison_raw += npc.poison_dmg;
+        }
+        for layer in npc.poison_layers.iter_mut() {
+            if layer.0 > 0 && now >= layer.2 {
+                layer.0 -= 1;
+                layer.2 = now + 18;
+                total_poison_raw += layer.1;
+            }
+        }
+        npc.poison_layers.retain(|l| l.0 > 0);
+        if total_poison_raw > 0 {
+            let pdmg = npc.apply_resist(total_poison_raw, Some(crate::player::SkillElement::Poison));
             npc.hp = (npc.hp - pdmg).max(0);
             if let Some(ref acct) = npc.aggro.clone() {
                 if let Some(role) = accounts.get_mut(acct).and_then(|a| a.role.as_mut()) {
@@ -711,7 +802,8 @@ pub fn tick_npcs(
                     role.last_combat_tick = now;
                     let seed = now ^ ((npc.id as u64) << 16);
                     if check_hit_target(npc.ar, role.stats.defense(), seed) {
-                        let dmg = damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA);
+                        let raw_mdmg = damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA);
+                        let dmg = ((raw_mdmg * 40) / 100).max(1);
                         role.stats.life = (role.stats.life - dmg).max(0);
                         if role.stats.move_state == crate::player::MoveState::Sit {
                             role.stats.move_state = crate::player::MoveState::Stand;
@@ -885,7 +977,7 @@ mod tests {
                 npc.world
             );
         }
-        for want in ["Võ Sư", "Hươu Sao", "Đường Môn Thị Vệ", "Thiên Nhẫn Tử Sĩ"] {
+        for want in ["Võ Sư", "Hươu đốm", "Đường Môn Thị Vệ", "Thiên Nhẫn Tử Sĩ"] {
             assert!(npcs.iter().any(|n| n.name == want), "missing translated NPC {want}");
         }
         assert_eq!(translate_npc_name_vi(&root, "豺狼"), "Chó Sói");

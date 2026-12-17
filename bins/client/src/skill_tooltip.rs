@@ -880,13 +880,12 @@ pub fn sync_skill_tooltip(
         && !dialog.open
         && !dialog.dead
         && ui_pointer.allows(UiSurfaceKind::SkillsPanel);
-    let visible = stats.visible_skills();
     let phys_cursor = if active { ui_pointer.cursor_phys } else { None };
 
     let mut hovered_row: Option<usize> = None;
     for (row, cn, tf, mut border) in &mut rows {
         let hot = active
-            && row.0 < visible.len()
+            && stats.skill_at_slot(row.0).is_some()
             && cn.size.x > 0.0
             && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
         if hot {
@@ -898,7 +897,7 @@ pub fn sync_skill_tooltip(
         }
     }
 
-    let hovered_entry = hovered_row.and_then(|idx| visible.get(idx));
+    let hovered_entry = hovered_row.and_then(|idx| stats.skill_at_slot(idx));
     let show_panel = hovered_entry.is_some();
     for mut node in &mut tip_panel_q {
         let want = if show_panel {
