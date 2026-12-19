@@ -69,7 +69,7 @@ function tboss()
 	local name = GetName() 
 	 	if ( Uworld1000 == 100 ) or ( Uworld1000 == 110 ) then
 			nt_setTask(1000,110) --环节6start
-			Talk(11,"Uworld1000_high6"," A! Ngươi đến rồi!",name.."<#>:  Uhm! Chính tại hạ!","Muốn mua thứ gì?",name.."<#>:  Ta đến hỏi thăm tin tức.","Người của Ngũ Gia?",name.."<#>:  Đúng vậy.","Ta binh khí nào cũng có. Chiếu theo Ngũ hành mà chọn binh khí sẽ có thể kích hoạt các thuộc tính ẩn",name.."<#>:  Vậy sao!","Ngươi nhấn [I] để mở hành trang, tiếp theo nhấn [F3] để mở giao diện trang bị, ấn giữ chuột trái kéo thanh kiếm vào phần giao diện trang bị là có thể sử dụng",name.."<#>:  Cám ơn ông.","Đừng khách sáo! Bây giờ đi tìm chủ tạp hóa đi!")
+			Talk(11,"Uworld1000_high6"," A! Ngươi đến rồi!",name.."<#>:  Uhm! Chính tại hạ!","Muốn mua thứ gì?",name.."<#>:  Ta đến hỏi thăm tin tức.","Người của Ngũ Gia?",name.."<#>:  Đúng vậy.","Ta binh khí nào cũng có. Chiếu theo Ngũ hành mà chọn binh khí sẽ có thể kích hoạt các thuộc tính ẩn",name.."<#>:  Vậy sao!","Ngươi nhấn [I] để mở hành trang, tiếp theo nhấn [C] để mở giao diện trang bị, ấn giữ chuột trái kéo thanh kiếm vào phần giao diện trang bị là có thể sử dụng",name.."<#>:  Cám ơn ông.","Đừng khách sáo! Bây giờ đi tìm chủ tạp hóa đi!")
 		else
 			Talk(1,"","Ngươi nên mua binh khí phòng thân.")
 		end
@@ -261,7 +261,7 @@ end
 
 function Uworld1000_good4()
 	local name = GetName()  
-	Talk(9,"Uworld1000_changewuxing",name.."<#>:  ồ, hóa ra lại tiện lợi như vậy.","Ngươi có thể thử xem rồi hãy đến tìm ta.",name.."<#>:  Ta đã thử xong.","Nếu ngươi muốn tiến thêm một bước, cùng bạn bè kết thành huynh đệ chi giao thì có thể đến Nam Nhạc trấn tự miếu, tìm Tĩnh Đốc thiền sư!",name.."<#> Được! Ta nhớ rồi","Trên nẻo đường bôn tẩu Giang hồ, có nhiều bằng hữu tức là có nhiều sự trợ giúp","Được rồi, ta tặng ngươi 1 bảo kiếm có thuộc tính ẩn! và có 1 sợi dây chuyền có thuộc tính, trang bị chúng, ngươi sẽ thấy được hiệu nghiệm của Ngũ Hành: thuộc tính ẩn trên kiếm của ngươi sẽ được kích hoạt",name.."<#>:  Quả nhiên là huyền diệu!","Sau này muốn kích hoạt trang bị, ấn [I], thấy ở dưới xem ở dưới dòng màu vàng của dòng trang bị sẽ biết thuộc tính của trang bị. Bây giờ ngươi về đi, có gì không hiểu ấn [F1] ra xem, về phương diện nhiệm vụ thì nhấn [F11]")
+	Talk(9,"Uworld1000_changewuxing",name.."<#>:  ồ, hóa ra lại tiện lợi như vậy.","Ngươi có thể thử xem rồi hãy đến tìm ta.",name.."<#>:  Ta đã thử xong.","Nếu ngươi muốn tiến thêm một bước, cùng bạn bè kết thành huynh đệ chi giao thì có thể đến Nam Nhạc trấn tự miếu, tìm Tĩnh Đốc thiền sư!",name.."<#> Được! Ta nhớ rồi","Trên nẻo đường bôn tẩu Giang hồ, có nhiều bằng hữu tức là có nhiều sự trợ giúp","Được rồi, ta tặng ngươi 1 bảo kiếm có thuộc tính ẩn! và có 1 sợi dây chuyền có thuộc tính, trang bị chúng, ngươi sẽ thấy được hiệu nghiệm của Ngũ Hành: thuộc tính ẩn trên kiếm của ngươi sẽ được kích hoạt",name.."<#>:  Quả nhiên là huyền diệu!","Sau này muốn kích hoạt trang bị, ấn [I], thấy ở dưới xem ở dưới dòng màu vàng của dòng trang bị sẽ biết thuộc tính của trang bị. Bây giờ ngươi về đi, có gì không hiểu ấn [F1] ra xem, về phương diện nhiệm vụ thì nhấn [F12]")
 end
 
 function Uworld1000_changewuxing()
