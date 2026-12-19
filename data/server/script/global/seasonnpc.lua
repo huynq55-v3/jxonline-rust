@@ -246,7 +246,7 @@ end
 
 	if (tl_gettaskcourse() == 0) then
 		-- 如果还没有开始野叟的任务链的话
-		Say(" Vị này"..GetPlayerSex().."xem ra đã bôn ba giang hồ được một thời gian dài rồi nhỉ, có muốn tham gia khảo nghiệm nhiệm vụ liên tục của ta không?",3,"Được thôi! Ta không tin có nhiệm vụ nào làm khó dễ được ta/Task_Confirm","Ta muốn biết khảo nghiệm của ngươi nói có nội dung ra sao/Task_Info","Ta bận rồi, không rảnh ngồi tán gẫu với ông/Task_Exit");
+		Say(" Vị này "..GetPlayerSex().." xem ra đã bôn ba giang hồ được một thời gian dài rồi nhỉ, có muốn tham gia khảo nghiệm nhiệm vụ liên tục của ta không?",3,"Được thôi! Ta không tin có nhiệm vụ nào làm khó dễ được ta/Task_Confirm","Ta muốn biết khảo nghiệm của ngươi nói có nội dung ra sao/Task_Info","Ta bận rồi, không rảnh ngồi tán gẫu với ông/Task_Exit");
 	end
 	
 	if (tl_gettaskcourse() == 3) then
@@ -257,7 +257,7 @@ end
 		myCountLinks = tl_counttasklinknum(2)
 		myCountTimes = tl_counttasklinknum(1)
 		
-		Say(":<enter>Vị "..GetPlayerSex().."đã hoàn thành <color=yellow>"..myCountTimes.."<color>, nhiệm vụ này ngày hôm nay có thể thực hiện lại<color=yellow>"..(40 - GetTask(ID_TASKLINK_LIMITNUM)).."<color>, ngươi có muốn làm nữa không?",2,"Đương nhiên, mau cho ta biết nhiệm vụ tiếp theo là gì /Task_TaskProcess","Để ta nghỉ ngơi một lát đã! Ta bận rồi/Task_Wait");
+		Say(":<enter>Vị "..GetPlayerSex().." đã hoàn thành <color=yellow>"..myCountTimes.."<color>, nhiệm vụ này ngày hôm nay có thể thực hiện lại<color=yellow>"..(40 - GetTask(ID_TASKLINK_LIMITNUM)).."<color>, ngươi có muốn làm nữa không?",2,"Đương nhiên, mau cho ta biết nhiệm vụ tiếp theo là gì /Task_TaskProcess","Để ta nghỉ ngơi một lát đã! Ta bận rồi/Task_Wait");
 	elseif (tl_gettaskcourse() == 1) then
 		Task_MainDialog()
 	end
@@ -474,10 +474,10 @@ local myTaskGoods
 local ItemGenre,DetailType,ParticularType,Level,nSeries,Luck
 
 if ( nCount > 1 ) then
-	Say(" Vị này"..GetPlayerSex()..", Ngươi bỏ nhiều đồ vô như vậy xem tới ta hoa cả mắt, từ từ thôi nào!",0);
+	Say(" Vị này "..GetPlayerSex()..", Ngươi bỏ nhiều đồ vô như vậy xem tới ta hoa cả mắt, từ từ thôi nào!",0);
 	return 0
 elseif ( nCount == 0) then
-	Say(" Vị này"..GetPlayerSex()..", ngươi có thật đã bỏ vào thứ ta cần không? Không phải lão phu hoa mắt chứ?",0);
+	Say(" Vị này "..GetPlayerSex()..", ngươi có thật đã bỏ vào thứ ta cần không? Không phải lão phu hoa mắt chứ?",0);
 	return 0
 end
 
@@ -507,10 +507,10 @@ local magictype,p1,p2,p3
 local i,n,m = 0,0,0
 
 if ( nCount > 1 ) then
-	Say(" Vị này"..GetPlayerSex()..", Ngươi bỏ nhiều đồ vô như vậy xem tới ta hoa cả mắt, từ từ thôi nào!",0);
+	Say(" Vị này "..GetPlayerSex()..", Ngươi bỏ nhiều đồ vô như vậy xem tới ta hoa cả mắt, từ từ thôi nào!",0);
 	return 0
 elseif ( nCount == 0) then
-	Say(" Vị này"..GetPlayerSex()..", ngươi có thật đã bỏ vào thứ ta cần không? Không phải lão phu hoa mắt chứ?",0);
+	Say(" Vị này "..GetPlayerSex()..", ngươi có thật đã bỏ vào thứ ta cần không? Không phải lão phu hoa mắt chứ?",0);
 	return 0
 end
 
@@ -544,10 +544,10 @@ local magictype,p1,p2,p3
 local i,n,m = 0,0,0
 
 if ( nCount > 1 ) then
-	Say(" Vị này"..GetPlayerSex()..", Ngươi bỏ nhiều đồ vô như vậy xem tới ta hoa cả mắt, từ từ thôi nào!",0);
+	Say(" Vị này "..GetPlayerSex()..", Ngươi bỏ nhiều đồ vô như vậy xem tới ta hoa cả mắt, từ từ thôi nào!",0);
 	return 0
 elseif ( nCount == 0) then
-	Say(" Vị này"..GetPlayerSex()..", ngươi có thật đã bỏ vào thứ ta cần không? Không phải lão phu hoa mắt chứ?",0);
+	Say(" Vị này "..GetPlayerSex()..", ngươi có thật đã bỏ vào thứ ta cần không? Không phải lão phu hoa mắt chứ?",0);
 	return 0
 end
 
@@ -608,7 +608,7 @@ function Task_Accept_06()
 		Task_GiveAward()
 		return 1
 	else
-		Say(" Hahaha! Vị này"..GetPlayerSex()..", ta tuy bất tài, những cũng hiểu được chữ tín trên giang hồ, ngươi còn chưa thu thập đủ mảnh sơn Hà Xã Tắc mà ta yêu cầu sao có thể đến lãnh thưởng đây?",0);
+		Say(" Hahaha! Vị này "..GetPlayerSex()..", ta tuy bất tài, những cũng hiểu được chữ tín trên giang hồ, ngươi còn chưa thu thập đủ mảnh sơn Hà Xã Tắc mà ta yêu cầu sao có thể đến lãnh thưởng đây?",0);
 		return 0
 	end
 
@@ -755,7 +755,7 @@ end
 
 
 function Task_Punish()
-	Say(" Vị này"..GetPlayerSex().."Có phải gấp lắm không, khảo nghiệm của ta sắp xếp khó đến như vậy ư? Lần sau đến vậy!",0);
+	Say(" Vị này "..GetPlayerSex().." Có phải gấp lắm không, khảo nghiệm của ta sắp xếp khó đến như vậy ư? Lần sau đến vậy!",0);
 	return 0
 end
 
@@ -823,7 +823,7 @@ function Task_GiveAward()
 	tl_print(ShowText[2])
 	tl_print(ShowText[3])
 	
-	Prise( "Ngươi vất vả quá, xin mời vị "..GetPlayerSex().."Chọn món mình thích đi!",ShowText[1],ShowText[2],ShowText[3] );
+	Prise( "Ngươi vất vả quá, xin mời vị "..GetPlayerSex().." Chọn món mình thích đi!",ShowText[1],ShowText[2],ShowText[3] );
 	
 	--tl_print ("发奖完毕！！！！！");
 

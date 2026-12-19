@@ -3,7 +3,7 @@ Include("\\script\\lib\\basic.lua");
 local nOpenLevel = 7
 function platina_main()
 	local aryDescribe = {
-	"<dec><npc>Trước kia, ta từng giúp quan phủ dùng các <color=yellow>mảnh Bổ Thiên Thạch<color> để chế tạo ra thần binh lợi khí. Nếu như <sex>có thể tìm ra<color=yellow>mảnh Bổ Thiên Thạch<color> này, ta có thể giúp ngươi chế tạo trang bị Bạch Kim, nhất định không thể thiếu vật liệu này.",
+	"<dec><npc>Trước kia, ta từng giúp quan phủ dùng các <color=yellow>mảnh Bổ Thiên Thạch<color> để chế tạo ra thần binh lợi khí. Nếu như <sex> có thể tìm ra<color=yellow>mảnh Bổ Thiên Thạch<color> này, ta có thể giúp ngươi chế tạo trang bị Bạch Kim, nhất định không thể thiếu vật liệu này.",
 	"Ta muốn thăng cấp cho trang bị Bạch Kim này/upgrade_paltinaequip",
 	"Ta muốn chế tạo trang bị Hoàng Kim thành trang bị Bạch Kim/upgrade_goldformplatina",
 	"Cách thu thập mảnh Bổ Thiên Thạch/about_aerolite",
