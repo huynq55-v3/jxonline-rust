@@ -59,3 +59,30 @@ Xích Thố	0	10	5	\spr\item\equip\horse\horse011.spr	40	2	3	追风逐电，赤�
 Tuyệt ảnh	0	10	5	\spr\item\equip\horse\horse005.spr	40	2	3	Tuyệt thế danh mã, sung mãn bá khí, Tào Tháo đã từng cỡi. 	5	500000	8	0	111	80%	80%	93	1000	1000	85	200	200	150	500	500										36	80										
 Đích Lô	0	10	5	\spr\item\equip\horse\horse008.spr	40	2	3	Tuyệt thế danh mã, truy phong đuổi vũ, ngày đi nghìn dặm. 	5	500000	9	0	111	80%	80%	93	1000	1000	85	300	300	150	300	300										36	80										
 Chiếu Dạ Ngọc Sư Tử	0	10	5	\spr\item\equip\horse\horse012.spr	40	2	3	Là loại "Thần câu" có sức mạnh phi thường, cỡi mây đạp gió. 	5	500000	10	0	111	100%	100%	93	1000	1000	85	200	200	150	200	200										36	80										
+Bôn Tiêu	0	10	6	\spr\item\equip\horse\horse010.spr	40	2	3	Một trong tám con danh câu của Chu Mục Vương	5	250000	10	0	111	100%	100%	93	1000	1000	85	500	500	150	500	500	233	500	500							36	120
+Phiên Vũ	0	10	7	\spr\item\equip\horse\horse012.spr	40	2	3	Một trong tám con danh câu của Chu Mục Vương	5	250000	10	0	111	100%	100%	93	1000	1000	85	500	500	150	500	500	114	10	10	233	500	500	241	10	10	36	150
+Phi Vân	0	10	8	\spr\item\equip\horse\horse003.spr	40	2	3	Một trong tám con tuấn mã của Chu Mục Vương, cưỡi mây đạp gió	5	50000	10	0	111	100%	100%	93	1000	1000	85	400	400	150	200	200										36	100
+Xích Long Câu	0	10	9	\spr\item\equip\horse\horse008.spr	40	2	3	Một trong những thần mã đi mây về gió	6	250000	10	0	111	100%	100%	93	1200	1200	85	700	700	150	700	700	114	10	10	233	700	700	241	10	10	36	130	0	0
+Tuyệt Địa	0	10	10	\spr\item\equip\horse\horse009.spr	40	2	3	Một trong bát tuấn của Chu Mục Vương, chân không chạm đất	5	250000	10	0	111	100%	100%	93	1000	1000	85	500	500	150	500	500	114	10	10							36	150
+Du Huy	0	10	11	\spr\item\equip\horse\horse002.spr	40	2	3	Một trong bát tuấn của Chu Mục Vương, màu sắc sặc sỡ	5	250000	10	0	111	100%	100%	93	1200	1200	85	800	800	150	800	800	114	10	10	88	8	8				36	130	0	0
+Đằng Vũ	0	10	12	\spr\item\equip\horse\horse008.spr	40	2	3	Một trong bát tuấn của Chu Mục Vương, đi mây về gió	5	250000	10	0	111	100%	100%	93	1000	1000	85	500	500	150	500	500	114	10	10							36	150
+Siêu Quang	0	10	13	\spr\item\equip\horse\horse003.spr	40	2	3	Một trong bát tuấn của Chu Mục Vương, thoắt ẩn thoắt hiện	5	250000	10	0	111	120%	120%	93	1500	1500	85	1000	1000	150	1000	1000	114	15	15	233	1000	1000	241	15	15	36	140	0	0
+Kim Tinh Hổ Vương	0	10	14	\spr\item\equip\horse\horse003.spr	40	2	3	Chúa sơn lâm	5	500000	10	0	111	100%	100%	93	1000	1000	85	500	500	150	500	500	114	10	10							36	150
+Hỏa Tinh Kim Hổ Vương	0	10	15	\spr\item\equip\horse\horse003.spr	40	2	3	Hổ vương toàn thân vàng óng, đổi mắt như hai đốm lửa	5	500000	10	0	111	100%	100%	93	1000	1000	85	1000	1000	233	1000	1000	150	500	500	114	5	5	241	5	5	36	150
+Kim Tinh Bạch Hổ Vương	0	10	16	\spr\item\equip\horse\horse003.spr	40	2	3	Bạch hổ vương có đôi mắt ánh vàng	5	500000	10	0	111	100%	100%	93	1200	1200	85	1200	1200	233	1200	1200	150	500	500	114	15	15	241	15	15	36	150
+Long Tinh Hắc Hổ Vương	0	10	17	\spr\item\equip\horse\horse003.spr	40	2	3	Uy phong lẫm liệt, chỉ có bậc vương giả mới đủ năng lực cưỡi	5	500000	10	0	111	110%	110%	93	1500	1500	85	1500	1500	233	1500	1500	150	700	700	114	20	20	241	20	20	36	120	0	0
+Hãn Huyết Long Câu	0	10	18	\spr\item\equip\horse\horse008.spr	40	2	3	Uy phong lẫm liệt, chỉ có bậc vương giả mới đủ năng lực cưỡi	5	500000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Phong Vân Bạch Mã	0	10	19	\spr\item\equip\horse\horse012.spr	40	2	3	Phong Vân Bạch Mã	5	99999	10	0	111	100%	100%	93	1000	1000	85	700	700	150	700	700	114	10	10	233	700	700	241	10	10	36	150	0	0
+Phong Vân Chiến Mã	0	10	20	\spr\item\equip\horse\horse012.spr	40	2	3	Phong Vân Chiến Mã	5	99999	10	0	111	110%	110%	93	1000	1000	85	1000	1000	150	1000	1000	114	15	15	233	1000	1000	241	15	15	36	150	0	0
+Phong Vân Thần Mã	0	10	21	\spr\item\equip\horse\horse012.spr	40	2	3	Phong Vân Thần Mã	5	500000	10	0	111	120%	120%	93	1500	1500	85	1500	1500	150	1000	1000	114	15	15	233	1500	1500	241	15	15	36	150	0	0
+Sư Tử	0	10	22	\spr\item\equip\horse\horse003.spr	40	2	3	Sư tử	5	500000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Lạc Đà	0	10	23	\spr\item\equip\horse\horse003.spr	40	2	3	Lạc đà	5	500000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Dương Đà	0	10	24	\spr\item\equip\horse\horse003.spr	40	2	3	Dương Đà	5	500000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Tuần Lộc	0	10	25	\spr\item\equip\horse\horse003.spr	40	2	3	Tuần Lộc	5	500000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	15	15							36	150
+Dương Sa	0	10	26	\spr\item\equip\horse\horse003.spr	40	2	3	Trong truyền thuyết, ngựa thần ở Tây vực phi đến đâu là móng vuốt của nó làm bụi bay mù trời, từ đó có tên này	0	5000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Ngự Phong	0	10	27	\spr\item\equip\horse\horse003.spr	40	2	3	Phong khởi lâu lan thất vạn lý, hồ già noãn trướng lưỡng trọng thiên	0	5000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Truy Điện	0	10	28	\spr\item\equip\horse\horse003.spr	40	2	3	Điện quang thiểm, đề linh hưởng, lôi thanh chấn, thiên lý dĩ thành thân hậu mộng	0	5000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Lưu Tinh	0	10	29	\spr\item\equip\horse\horse003.spr	40	2	3	Trong truyền thuyết, ngựa thần ở Tây vực phi nhanh như lưu tinh, từ đó có tên này	0	5000	10	0	111	120%	120%	93	1500	1500	233	1500	1500	150	700	700	241	20	20							36	150
+Phiên Vũ	0	10	30	\spr\item\equip\horse\horse012.spr	40	2	3	Một trong tám con danh câu của Chu Mục Vương	5	500000	10	0	111	100%	100%	243	20	20	233	500	500	150	500	500	241	10	10							36	150
+Xích Long Câu	0	10	31	\spr\item\equip\horse\horse008.spr	40	2	3	Một trong những thần mã đi mây về gió	6	500000	10	0	111	100%	100%	243	20	20	233	700	700	150	700	700	241	10	10							36	130	0	0
+Siêu Quang	0	10	32	\spr\item\equip\horse\horse003.spr	40	2	3	Một trong bát tuấn của Chu Mục Vương, thoắt ẩn thoắt hiện	5	500000	10	0	111	100%	100%	243	20	20	233	500	500	150	500	500	241	10	10							36	150

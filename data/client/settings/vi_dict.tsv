@@ -1505,7 +1505,7 @@ map	雪豹洞八层	Tuyết Báo động tầng 8
 map	雪豹洞六层	Tuyết Báo động tầng 6
 map	雪豹洞四层	Tuyết Báo động tầng 4
 map	雪豹洞迷宫	Tuyết Báo động tầng 8
-map	青城山	Thanh Thành sơn
+map	青城山	Thanh Thành Sơn
 map	青蜈寨	Thanh Ngô trại
 map	青螺岛	Thanh Loa đảo
 map	青螺岛山洞	Thanh Loa đảo sơn động
@@ -2344,3 +2344,5 @@ npc	叛贼头目	Phản Đồ Đầu Mục
 npc	战斗_wul30_叛贼头目	Phản Đồ Đầu Mục
 map	193	Vũ Di Sơn
 map	id:193	Vũ Di Sơn
+map	21	Thanh Thành Sơn
+map	id:21	Thanh Thành Sơn
