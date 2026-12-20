@@ -3,6 +3,7 @@
 
 function main(sel)
 
+SetFightState(1)
 NewWorld(14, 1589, 3217);
 
 AddTermini(28)

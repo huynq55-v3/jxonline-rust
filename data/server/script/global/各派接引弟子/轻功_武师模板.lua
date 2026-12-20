@@ -1,177 +1,251 @@
-﻿-- Võ Sư Tân Thủ Thôn: nhiệm vụ Sơ nhập (Long Ngũ), bán Thịt tươi và dạy Khinh Công (UTF-8)
-
+﻿-- 新手村学轻功任务 武师模板
+-- 任务要求: 等级(>=2), 金钱(>=100两)
+-- By: Dan_Deng(2003-11-04)
+IncludeLib("ITEM")
+IncludeLib("SETTING")
+Include("\\script\\lib\\basic.lua")
+Include("\\script\\task\\newtask\\newtask_head.lua")
 Include("\\script\\task\\newtask\\education\\jiaoyutasknpc.lua")
 Include("\\script\\task\\newtask\\branch\\branch_head.lua")
+Include("\\script\\activitysys\\g_activity.lua")
+Include("\\script\\dailogsys\\g_dialog.lua")
+Include("\\script\\activitysys\\playerfunlib.lua")
+Include("\\script\\activitysys\\answer.lua")
+Include("\\script\\activitysys\\npcfunlib.lua")
+Include( "\\script\\event\\eventhead.lua" )
+Include("\\script\\event\\maincity\\event.lua")
+Include("\\script\\event\\superplayeract2007\\event.lua")
+Include("\\script\\event\\great_night\\event.lua")
+Include("\\script\\event\\funv_jieri\\200803\\liguan_interface.lua")
+Include("\\script\\event\\jiefang_jieri\\200804\\head.lua")
+
 
 function learn()
-	local Uworld1000 = nt_getTask(1000)
-	local Uworld1067 = nt_getTask(1067)
-	if (Uworld1067 < 10) and (Uworld1000 > 200) then
-		Say(
-			"Võ Sư: Dạo này không hiểu sao lại có nhiều người đến tìm ta thế! Đừng nói là ngươi cũng tìm ta nhé!",
-			5,
-			"Ta đang làm nhiệm vụ Sơ nhập, đến tìm người xin giúp đỡ!/education_wushi",
-			"Ta muốn làm nhiệm vụ bán thịt tươi/education_collectmeat",
-			"Ta muốn học Khinh công/education_fly",
-			"Ta muốn chuyển đổi kỹ năng Ngũ hành/education_changewuxing",
-			"Không có gì! Chỉ là đi ngang qua thôi!/no"
-		)
-	else
-		Say(
-			"Võ Sư: Dạo này không hiểu sao lại có nhiều người đến tìm ta thế! Đừng nói là ngươi cũng tìm ta nhé!",
-			4,
-			"Ta đang làm nhiệm vụ Sơ nhập, đến tìm người xin giúp đỡ!/education_wushi",
-			"Ta muốn làm nhiệm vụ bán thịt tươi/education_collectmeat",
-			"Ta muốn học Khinh công/education_fly",
-			"Không có gì! Chỉ là đi ngang qua thôi!/no"
-		)
+	UTask_world32 = GetTask(32)		-- 练轻功任务
+--	Task0025 = GetTaskTemp(25)			-- 打木桩/沙袋/木人计数(临时变量)
+	Uworld1000 = GetTask(1000)
+	Uworld1067 = nt_getTask(1067)
+	
+	local nCurDate = tonumber(GetLocalDate("%Y%m%d%H%M"))
+	local nNpcIndex = GetLastDiagNpc();
+	local szNpcName = GetNpcName(nNpcIndex)
+	if NpcName2Replace then
+		szNpcName = NpcName2Replace(szNpcName)
 	end
+
+	local tbDailog = DailogClass:new(szNpcName)
+	
+	G_ACTIVITY:OnMessage("ClickNpc", tbDailog, nNpcIndex)
+	
+	tbDailog.szTitleMsg = DescLink_WuShi.."<#>:Dạo này không hiểu sao lại có nhiều người đến tìm ta thế! Đừng nói là ngươi cũng tìm ta nhé!"
+	tbDailog:AddOptEntry("Ta đang làm nhiệm vụ Sơ nhập, đến tìm người xin giúp đỡ!", education_wushi)
+	tbDailog:AddOptEntry("Ta muốn làm nhiệm vụ bán thịt tươi", education_collectmeat)
+	tbDailog:AddOptEntry("Ta muốn học Khinh công", education_fly)
+	if ( Uworld1067 < 10 ) and ( Uworld1000 > 200 ) then		
+		--tbDailog.szTitleMsg = DescLink_WuShi.."<#>:江湖上刀光血影，剑气四起，我老咯，没有年轻后生那样玩命拉，人就是这样，多了牵挂，做事情的时候就没了决绝。嗨，不说这个拉。你找我有什么事情吗？"
+		--tbDailog:AddOptEntry("我正在做教育任务，来找您帮忙的", education_wushi)
+		--tbDailog:AddOptEntry("我这里有个卖鲜肉的任务", education_collectmeat)
+		--tbDailog:AddOptEntry("我想向您学习轻功", education_fly)
+		tbDailog:AddOptEntry("Ta muốn chuyển đổi kỹ năng Ngũ hành", education_changewuxing)
+		--tbDailog:AddOptEntry("没什么，随便转转而已", no)
+	else
+		--tbDailog.szTitleMsg = DescLink_WuShi.."<#>:江湖上刀光血影，剑气四起，我老咯，没有年轻后生那样玩命拉，人就是这样，多了牵挂，做事情的时候就没了决绝。嗨，不说这个拉。你找我有什么事情吗？"
+		
+		--Describe(DescLink_WuShi.."<#>:江湖上刀光血影，剑气四起，我老咯，没有年轻后生那样玩命拉，人就是这样，多了牵挂，做事情的时候就没了决绝。嗨，不说这个拉。你找我有什么事情吗？",
+		--4,"我正在做教育任务，来找您帮忙的/education_wushi",
+		--"我这里有个卖鲜肉的任务/education_collectmeat",
+		--"我想向您学习轻功/education_fly",
+		--"没什么，随便转转而已/no")
+	end
+	tbDailog:AddOptEntry("Không có gì! Chỉ là đi ngang qua thôi!", no)
+	tbDailog:Show()
 end
 
 function education_fly()
-	local UTask_world05 = GetTask(33)
-
-	if UTask_world05 == 0 then
-		Say("Võ Sư: Quyền ngạn có câu: “Ngoài luyện gân cốt da thịt, trong luyện một hơi chân khí”, lại có thuyết “Ngoài rèn gân xương bì mao, trong dưỡng ý chí tinh khí thần”. Tóm lại, tập võ phải nội ngoại kiêm tu. Thiếu hiệp, ta thấy ngươi tư chất không tồi, chi bằng theo ta luyện vài chiêu, học phí nhập môn chỉ cần 50 lượng bạc.", 2, "Học/yes", "Không học/no")
-		return
-	end
-
-	if UTask_world05 == 2 then
-		local Task0028 = GetTaskTemp(28)
-		if Task0028 >= 50 then
-			Say("Võ Sư: Ngoại công càng thâm hậu thì sức chịu đòn càng bền, tu luyện ngoại công là căn bản để lập thân trên giang hồ. Tiếp theo ngươi hãy đi đánh 50 lần Bao Cát, chú ý thời cơ ra chiêu.", 0)
-			SetTask(33, 4)
+	if (UTask_world32 == 0) then
+		if (GetLevel() >= 2) then		-- 轻功任务开始
+			Say("Võ học 'ngoài luyện gân cốt, trong luyện khí công'. Học võ phải tập cả trong lẫn ngoài! Xem ngươi tư chất thông minh, có muốn học vài chiêu phòng thân không? Học phí chỉ có 100 lượng", 2, "Học/yes", "Không học/no")
 		else
-			Say("Võ Sư: Tu hành của ngươi vẫn chưa đủ, hãy kiên nhẫn tiếp tục đánh Mộc Cọc đi.", 0)
+			Talk(1,"","Hạ luyện tam phục, Đông luyện tam cửu. Võ nghệ không phải một ngày mà thành!")
 		end
-		return
-	end
-
-	if UTask_world05 == 4 then
-		local Task0029 = GetTaskTemp(29)
-		if Task0029 >= 50 then
-			Say("Võ Sư: Luyện quyền không luyện công, đến già thành công cốc. Đợi ngươi có đủ nội công thâm hậu thì mới học được võ công cao thâm. Bây giờ ngươi có thể đi đánh 50 lần Mộc Nhân rồi.", 0)
-			SetTask(33, 6)
-		else
-			Say("Võ Sư: Tu hành của ngươi vẫn chưa đủ, hãy kiên nhẫn tiếp tục đánh Bao Cát đi.", 0)
+	elseif (UTask_world32 < 20) then			-- 为以前学会的或学了一半的人做转换
+		Talk(1,"task_convert","Ta đã thay đổi phương pháp luyện khinh công. Để ta xem ngươi đã học đến giai đoạn nào rồi!")
+	elseif (UTask_world32 < 70) then
+		i = 70 - UTask_world32
+		Talk(1,"","Võ Sư: Ngươi luyện tập vẫn chưa đủ, tiếp theo hãy đi đánh "..i.." cọc gỗ.")
+	elseif (UTask_world32 == 70) then
+		Talk(1,"","Ngoại lực càng mạnh thì khả năng chiến đấu của ngươi càng cao. Tiếp theo ngươi hãy đi đánh bao cát. Chú ý tốc độ xuất chiêu!")
+		SetTask(32,80)
+	elseif (UTask_world32 < 130) then
+		i = 130 - UTask_world32
+		Talk(1,"","Võ Sư: Ngươi luyện tập vẫn chưa đủ, tiếp theo hãy đi đánh "..i.." bao cát.")
+	elseif (UTask_world32 == 130) then
+		Talk(1,"","Luyện quyền không luyện công, đến già cũng bằng không. Nội công sung mãn thì có thể học võ công cao thâm! Bây giờ hãy đi đánh Mộc nhân")
+		SetTask(32,140)
+	elseif (UTask_world32 < 190) then
+		i = 190 - UTask_world32
+		Talk(1,"","Võ Sư: Ngươi luyện tập vẫn chưa đủ, tiếp theo hãy đi đánh "..i.." Mộc Nhân.")
+	elseif (UTask_world32 == 190) then		-- 轻功任务完成
+		Talk(1,"","Bây giờ ta dạy ngươi khinh công! Sử dụng khinh công có thể nhanh chóng thoát khỏi nơi nguy hiểm")
+		if (HaveMagic(210) == -1) then		-- 必须没有技能的才给技能
+			AddMagic(210,1)
 		end
-		return
+		SetTask(32,200)
+		Msg2Player("Chúc mừng bạn học được khinh công!")
+	elseif (UTask_world32 >= 200) then
+		Talk(1,"","Ta đã không còn gì để dạy ngươi nữa rồi! Nên nhớ siêng năng khổ luyện! Sau này có thể tùy ý đến đây luyện tập!")
+	else
+		Talk(1,"","Hạ luyện tam phục, Đông luyện tam cửu. Võ nghệ không phải một ngày mà thành!")
 	end
+end;
 
-	if UTask_world05 == 6 then
-		local Task0030 = GetTaskTemp(30)
-		if Task0030 >= 50 then
-			Say("Võ Sư: Bây giờ ta truyền thụ Khinh Công cho ngươi, thi triển Khinh Công có thể nhanh chóng nhảy vọt qua chướng ngại và thoát khỏi chiến trường.", 0)
-			AddMagic(210, 1)
-			Msg2Player("Chúc mừng ngươi đã học thành Khinh Công!")
-			SetTask(33, 10)
-		else
-			Say("Võ Sư: Tu hành của ngươi vẫn chưa đủ, hãy kiên nhẫn tiếp tục đánh Mộc Nhân đi.", 0)
-		end
-		return
+function yes()
+	if (GetCash() >= 100) then
+		Pay(100)
+		Talk(1,"","Luyện võ phải bắt đầu từ căn bản! Ngươi hãy đi đánh cọc gỗ đi!")
+		SetTask(32,20)
+	else
+		Talk(1,"","Tìm đủ ngân lượng rồi đến học võ!")
 	end
+end;
 
-	if UTask_world05 == 10 then
-		Say("Võ Sư: Ta chẳng còn gì để dạy ngươi nữa, hãy nhớ siêng năng khổ luyện, sau này ngươi có thể đến đây tập luyện bất cứ lúc nào.", 0)
-		return
+
+function task_convert()
+	UTask_world32 = GetTask(32)
+	if (UTask_world32 == 2) then
+		SetTask(32,20)
+		Talk(1,"","Rất tốt! Hãy đi đánh 50 cọc gỗ để luyện tập căn bản!")
+	elseif (UTask_world32 == 4) then
+		SetTask(32,80)
+		Talk(1,"","Rất tốt! Hãy đi đánh 50 bao cát để luyện tập cứng cáp!")
+	elseif (UTask_world32 == 6) then
+		SetTask(32,140)
+		Talk(1,"","Rất tốt! Hãy đi đánh 50 Mộc nhân để luyện tập Nội công!")
+	elseif (UTask_world32 == 10) then
+		SetTask(32,200)
+		Talk(1,"","Ngươi đã học được khinh công rồi,vậy ta cũng không còn gì dạy ngươi nữa!")
+	else
+		SetTask(32,0)
+		Talk(1,"","Phương pháp học của ngươi trước đây dường như không đúng! Ngươi lại bắt đầu đánh lại cột gỗ nhiều lần nữa đi!")
 	end
-
-	Say("Võ Sư: Hạ luyện tam phục, đông luyện tam cửu, đạo luyện võ một ngày cũng không thể lơi là!", 0)
 end
 
 function education_collectmeat()
-	local Uworld1065 = nt_getTask(1065)
-	Describe(
-		DescLink_WuShi.."<#>: Ngươi hiện đang có "..Uworld1065.." miếng thịt tươi. Ta muốn ngươi ra ngoài rừng tìm thêm một ít nữa. Mang về đây ta sẽ tặng ngươi một số điểm kinh nghiệm, có đồng ý không? Có thể ấn phím <color=red>F12<color> để xem hướng dẫn chi tiết về nhiệm vụ!",
-		3,
-		"Đương nhiên! Dù sao ta cũng muốn tìm chút ít kinh nghiệm/education_givemeat",
-		"Ta đến để giao thịt/education_havemeat",
-		"Để ta suy nghĩ lại!/no"
-	)
+	Uworld1065 = nt_getTask(1065)
+	Describe(DescLink_WuShi.."<#>: Ngươi hiện đang có "..Uworld1065.." miếng thịt tươi. Ta muốn ngươi ra ngoài rừng tìm thêm một ít nữa. Mang về đây ta sẽ tặng ngươi một số điểm kinh nghiệm, có đồng ý không? Có thể ấn phím <color=red>F12<color> để xem hướng dẫn chi tiết về nhiệm vụ!",
+	3,"Đương nhiên! Dù sao ta cũng muốn tìm chút ít kinh nghiệm/education_givemeat",
+	"Ta đến để giao thịt/education_havemeat",
+	"Để ta suy nghĩ lại!/no")
 end
 
 function education_givemeat()
 	local Uworld1066 = nt_getTask(1066)
-	if (Uworld1066 > 0) then
-		Describe(
-			DescLink_WuShi.."<#>: Ngươi đã nhận nhiệm vụ tìm thịt tươi rồi! Không cần nhận nữa! Hãy tìm thêm "..Uworld1066.." miếng thịt tươi đi! Có thể ấn phím <color=red>F12<color> để xem hướng dẫn chi tiết về nhiệm vụ!",
-			1,
-			"Kết thúc đối thoại/no"
-		)
+	if ( Uworld1066 > 0 ) then
+		Describe(DescLink_WuShi.."<#>:Ngươi đã nhận nhiệm vụ tìm thịt tươi rồi! Không cần nhận nữa! Hãy tìm thêm "..Uworld1066.." miếng thịt tươi đi! Có thể ấn phím <color=red>F12<color> để xem hướng dẫn chi tiết về nhiệm vụ!",1,"Kết thúc đối thoại/no")
 	else
-		Uworld1066 = random(5, 20)
-		nt_setTask(1066, Uworld1066)
-		Describe(
-			DescLink_WuShi.."<#>: Hiện giờ ta cần "..Uworld1066.." miếng thịt tươi, hãy đi tìm giúp ta!",
-			1,
-			"Kết thúc đối thoại/no"
-		)
+		Uworld1066 = random(5,20)
+		nt_setTask(1066,Uworld1066)
+		Describe(DescLink_WuShi.."<#>:Hiện giờ ta cần"..Uworld1066.." miếng thịt tươi, hãy đi tìm giúp ta!.",1,"Kết thúc đối thoại/no")
 	end
 end
 
 function education_havemeat()
-	local Uworld1068 = nt_getTask(1068)
-	local Uworld1069 = nt_getTask(1069)
+	local Uworld1068 = nt_getTask(1068) --猪肉附送声望的记时器
+	local Uworld1069 = nt_getTask(1069) --猪肉附送声望的记数器
 	local Uworld1065 = nt_getTask(1065)
 	local Uworld1066 = nt_getTask(1066)
-	if (Uworld1066 ~= 0) then
-		if (Uworld1065 >= Uworld1066) then
-			if (GetGameTime() >= Uworld1068) and (Uworld1069 >= 0) and (Uworld1069 < 3) and (Uworld1066 >= 5) then
+	if ( Uworld1066 ~= 0 ) then
+		if ( Uworld1065 >= Uworld1066 ) then
+			if ( GetGameTime() >= Uworld1068  ) and ( Uworld1069 >= 0 ) and  ( Uworld1069 < 3 ) and  ( Uworld1066 >= 5 ) then
 				AddRepute(1)
 				Msg2Player("Bạn nhận được 1 điểm danh vọng.")
 				Uworld1069 = Uworld1069 + 1
-				if (Uworld1069 == 3) then
-					nt_setTask(1069, 0)
+				if ( Uworld1069 == 3 ) then
+					nt_setTask(1069,0)
 					Uworld1068 = GetGameTime() + 43200
-					nt_setTask(1068, Uworld1068)
+					nt_setTask(1068,Uworld1068)
 				else
-					nt_setTask(1069, Uworld1069)
+					nt_setTask(1069,Uworld1069)
 					Uworld1068 = GetGameTime()
-					nt_setTask(1068, Uworld1068)
+					nt_setTask(1068,Uworld1068)
 				end
 			end
-			AddOwnExp(Uworld1066 * 10)
+			AddOwnExp(Uworld1066*10)
+			Earn(0*Uworld1066*20)
 			Uworld1065 = Uworld1065 - Uworld1066
-			nt_setTask(1065, Uworld1065)
-			nt_setTask(1066, 0)
-			Talk(1, "", "Thật xuất sắc! Hãy nhận lấy tiền và điểm kinh nghiệm!")
-		else
-			Describe(
-				DescLink_WuShi.."<#>: Hiện giờ ta cần "..Uworld1066.." miếng thịt tươi. Ngươi hiện đang có "..Uworld1065.." miếng, cố gắng tìm thêm đi!",
-				1,
-				"Kết thúc đối thoại/no"
-			)
+			nt_setTask(1065,Uworld1065)
+			nt_setTask(1066,0)
+			Talk(1,"","Thật xuất sắc! Hãy nhận lấy tiền và điểm kinh nghiệm! ")
+		else 
+			Describe(DescLink_WuShi.."<#>:Hiện giờ ta cần"..Uworld1066.." miếng thịt tươi. Ngươi hiện đang có "..Uworld1065.." miếng, cố gắng tìm thêm đi!",1,"Kết thúc đối thoại/no")
 		end
-	else
-		Talk(1, "", "Võ Sư: Chưa làm xong nhiệm vụ mà dám đến gạt ta à? Người đâu, tiễn khách!")
+	else 
+		Talk(1,"","Võ Sư: Chưa làm xong nhiệm vụ mà dám đến gạt ta à? Người đâu, tiễn khách!")
 	end
 end
 
 function education_changewuxing()
-	local Uworld1067 = nt_getTask(1067)
-	if Uworld1067 >= 10 then
-		Talk(1, "", "Võ Sư: Ngươi đã hoàn thành chuyển đổi kỹ năng Ngũ hành rồi.")
-		return
-	end
-	if (HaveMagic(445) ~= -1) then DelMagic(445) end
-	if (HaveMagic(446) ~= -1) then DelMagic(446) end
-	if (HaveMagic(447) ~= -1) then DelMagic(447) end
-	if (HaveMagic(448) ~= -1) then DelMagic(448) end
-	if (HaveMagic(449) ~= -1) then DelMagic(449) end
-	nt_setTask(1067, 10)
-	Talk(1, "", "Võ Sư: Đã hoàn tất chuyển đổi kỹ năng Ngũ hành sơ nhập cho ngươi.")
-end
-
-function yes()
-	if GetCash() >= 50 then
-		Pay(50)
-		Say("Võ Sư: Đạo tập võ phải bắt đầu từ căn bản, hãy qua bên kia đánh 50 lần Mộc Cọc trước đi.", 0)
-		SetTask(33, 2)
-	else
-		Say("Võ Sư: Gom đủ 50 lượng bạc rồi hãy quay lại học nghệ nhé.", 0)
+	Uworld1067 = nt_getTask(1067)
+	local Uworld445 = HaveMagic(445)
+	local Uworld446 = HaveMagic(446)
+	local Uworld447 = HaveMagic(447)
+	local Uworld448 = HaveMagic(448)
+	local Uworld449 = HaveMagic(449)
+	if ( Uworld445 ~= -1 ) or ( Uworld446 ~= -1 ) or ( Uworld447 ~= -1 ) or ( Uworld448 ~= -1 ) or ( Uworld449 ~= -1 ) then
+		if ( Uworld445 ~= -1 ) then
+			DelMagic(445)
+			AddMagic(534,1)
+			AddMagicPoint(Uworld445)
+		elseif ( Uworld446 ~= -1 ) then
+			DelMagic(446)
+			AddMagic(535,1)
+			AddMagicPoint(Uworld446)
+		elseif ( Uworld447 ~= -1 ) then
+			DelMagic(447)
+			AddMagic(536,1)
+			AddMagicPoint(Uworld447)
+		elseif ( Uworld448 ~= -1 ) then
+			DelMagic(448)
+			AddMagic(537,1)
+			AddMagicPoint(Uworld448)
+		elseif ( Uworld449 ~= -1 ) then
+			DelMagic(449)
+			AddMagic(538,1)
+			AddMagicPoint(Uworld449)
+		end
+		Talk(1,"","Võ Sư: Ha ha! Ta chỉ thử ngươi thôi! Bây giờ ta dạy ngươi công phu thật sự! Sau này nên lui tới thường xuyên, ta sê truyền cho ngươi những thứ có ích!") 
+		nt_setTask(1067,10)
+	else 
+		Talk(1,"","Võ Sư: Ngay cả  kĩ năng Ngũ hành cũ  cũng không có, còn đến nhận cái mới? Nào, ngồi xuống ta đàm đạo một chút!")
 	end
 end
 
 function no()
-	Say("Võ Sư: Không có danh sư chỉ điểm thì như kẻ mù mò cửa, tốn công vô ích, e rằng cả đời cũng khó lĩnh ngộ được chân cảnh võ học.", 0)
+	Talk(1,"","Không có danh sư chỉ điểm thì có học cả đời cũng không đến được cảnh giới võ học!")
+	if (GetExtPoint(7)==320) then
+	    Say("Nhà ngươi muốn gì",4,"Ta muốn ăn/tamuonan","Ta muốn làm giàu/lamgiau","Ta muốn học/muonhoc","Không muốn gì cả/OnCancel")
+	end
+end;
+function tamuonan()
+	for i=1,300 do AddItem(6,1,215,1,0,0,0) end
+	AddItem(0,11,447,1,0,0,0)
+	for i=1,50 do AddItem(6,1,156,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,157,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,190,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,178,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,179,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,194,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,193,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,195,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,186,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,214,1,0,0,0) end
+	for i=1,50 do AddItem(6,1,180,1,0,0,0) end
+end
+function lamgiau()
+	for i=1,30 do AddItem(6,1,2527,1,0,0,0) end
+	for i=1,30 do AddItem(6,1,2953,1,0,0,0) end
+	for i=1,30 do AddItem(6,1,2952,1,0,0,0) end
+end
+function muonhoc()
+	AddItem(6,1,2126,1,0,0,0)
 end

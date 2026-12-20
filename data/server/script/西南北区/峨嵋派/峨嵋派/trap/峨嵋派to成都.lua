@@ -3,6 +3,7 @@
 
 function main(sel)
 
-NewWorld(11, 2845, 5093);
+SetFightState(1)
+NewWorld(11, 2855, 5092);
 
 end;

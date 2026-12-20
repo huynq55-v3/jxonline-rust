@@ -1,7 +1,9 @@
-﻿-- Mộc Cọc luyện Khinh Công (template dùng chung cho cả 5 Tân Thủ Thôn, UTF-8)
+--两湖区 巴陵县 木桩死亡 新手村练级任务(不可重复的任务)
+-- Update: Dan_Deng(2003-08-09)
 
 function learn()
-	if GetTask(33) == 2 then
-		SetTaskTemp(28, GetTaskTemp(28) + 1)
+	UTask_world32 = GetTask(32)
+	if (UTask_world32 >= 20) and (UTask_world32 < 70) then
+		SetTask(32,GetTask(32)+1)
 	end
-end
+end;
