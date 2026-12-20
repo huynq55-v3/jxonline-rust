@@ -376,35 +376,19 @@ CITY_OPTIONS =
 	{"Đi đảo Tẩy Tủy",				GotoClearSkillMap},		-- 7
 	{"Đi đến nơi làm nhiệm vụ Dã Tẩu",		tl_moveToTaskMap},		-- 8
 	{"Đi nơi đặc biệt làm Nhiệm vụ Tín Sứ ",	messenger_wagoner},     -- 9
-	--"去无名谷",				GotoAnonymVale"			--10
-	{"Xin hãy đưa ta đến Chiến Long Động",		OnGoToNewLiangShuiDong},-- 10
-	--{"Đi Thí Luyện Cốc",				goto_shijiangu},		-- 11
-	{"Đi ác Lang Cốc",				_GoELangGu},
 }
 
 -- 城市车夫通用脚本
 -- 注意：攻城战未使用此函数的脚本 [script\missions\citywar_city\zhongzhuan_map\chefu.lua]
-function CityStationCommon(szMsg)	
-	local nNpcIndex = GetLastDiagNpc();
-	local szNpcName = GetNpcName(nNpcIndex)
-	if NpcName2Replace then
-		szNpcName = NpcName2Replace(szNpcName)
-	end
-
-	local tbDailog = DailogClass:new(szNpcName)
-	
-	G_ACTIVITY:OnMessage("ClickNpc", tbDailog)
-	tbDailog.szTitleMsg = szMsg
-
-	--弹出对话框
-	for i = 1, getn(CITY_OPTIONS) do
-		local tb = CITY_OPTIONS[i]
-		-- 调用 aryCondition 内的 checkState 过程，检查此对话选项是否符合条件
-		if aryCondition[i].checkState() == 1 then
-			tbDailog:AddOptEntry(tb[1], tb[2])
+function CityStationCommon(szMsg)
+	local tbOpts = {}
+	for i = 1, getn(szStationOp) do
+		if aryCondition[i] and aryCondition[i].checkState() == 1 then
+			tinsert(tbOpts, szStationOp[i])
 		end
 	end
-	tbDailog:Show()
+	tinsert(tbOpts, szStationOp_Cancel)
+	Say(szMsg, getn(tbOpts), tbOpts)
 end;
 
 -- 新手村车夫通用脚本 (注意：南岳镇不是新手村，不调此函数)
