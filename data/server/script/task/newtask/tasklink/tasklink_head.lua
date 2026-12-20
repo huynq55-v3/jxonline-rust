@@ -1022,7 +1022,7 @@ function GetPlayerSex()
 local mySex -- 用以显示人物性别的字符
 
 	if (GetSex() == 0) then
-		mySex = "Công tử "
+		mySex = "Công tử"
 	else
 		mySex = "Nữ hiệp"
 	end
