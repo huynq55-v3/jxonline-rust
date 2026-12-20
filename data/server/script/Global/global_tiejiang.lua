@@ -45,9 +45,9 @@ function tiejiang_city(...)
 	
 	tbDailog.szTitleMsg = gsub(tbDailog.szTitleMsg, "<dec>", "")
 	tbDailog:AddOptEntry("Giao dịch", yes);
-	--tbDailog:AddOptEntry("C鯽 h祅g tinh l鵦", energy_sale);
+	--tbDailog:AddOptEntry("Cửa hàng tinh lực", energy_sale);
 	tbDailog:AddOptEntry("Vật phẩm đúc", onFoundry);
-	--tbDailog:AddOptEntry("V藅 ph萴 kh秏 n筸", jewel_yes);
+	--tbDailog:AddOptEntry("Vật phẩm khảm nạm", jewel_yes);
 	tbDailog:AddOptEntry("Xử lý <trang bị đã bị hỏng>", deal_brokenequip);
 	tbDailog:AddOptEntry("Ta đến nhận nhiệm vụ Sơ nhập", education_tiejiang);	
 	--tbDailog:AddOptEntry("Nhân tiện ghé qua thôi", no, {});
@@ -60,7 +60,7 @@ function tiejiang_village(...)
 		--szDialog,		--铁匠的说话，在各城市铁匠处
 		"Giao dịch/yes",
 		
-		--Change request 04/06/2011, Tính năng chế tạo trang bị bạch kim - Modified by DinhHQ - 20110605
+		--Change request 04/06/2011, đóng chế tạo trang bị bạch kim - Modified by DinhHQ - 20110605
 		"Vật phẩm đúc/onFoundry",
 		
 		"Ta đến nhận nhiệm vụ Sơ nhập/tboss",
