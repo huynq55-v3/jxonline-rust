@@ -1,4 +1,4 @@
-function GetSkillLevelData(levelname, data, level)
+﻿function GetSkillLevelData(levelname, data, level)
 
 if (levelname == "fireenhance_p") then
 return Getfireenhance_p(level)
