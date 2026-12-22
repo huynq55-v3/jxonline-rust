@@ -405,8 +405,11 @@ pub(crate) struct RemotePlayers {
     pub(crate) dead: std::collections::HashSet<u32>,
     pending_moves: Vec<(u32, Vec2, String, i32, usize)>,
     pending_jumps: Vec<(u32, JumpMotion, usize)>,
-    pending_casts: Vec<(u32, String, usize, u16, f32, Vec2, Vec2)>,
+    pending_casts: Vec<(u32, String, usize, u16, f32, Vec2, Vec2, bool)>,
     pending_mhit: Vec<(u16, Vec2)>,
+    pending_missile_sync: Vec<jx_features::MissileSync>,
+    /// Skills that the server sends missile by missile.
+    synced_skills: HashSet<u16>,
     pending_leaves: Vec<u32>,
 }
 
@@ -923,6 +926,8 @@ fn spawn_net_reader(
                         || l.starts_with("pcurse ")
                         || l.starts_with("pcast ")
                         || l.starts_with("mhit ")
+                        || l.starts_with("msl ")
+                        || l.starts_with("mend ")
                         || l.starts_with("ppk ")
                         || l.starts_with("pstatus ")
                         || l.starts_with("pk_revenge ")
@@ -1326,6 +1331,13 @@ fn network(
             }
             continue;
         }
+        if let Some(sync) = jx_features::MissileSync::parse(&parts) {
+            if let jx_features::MissileSync::Start { skill_id, .. } = sync {
+                remote_players.synced_skills.insert(skill_id);
+            }
+            remote_players.pending_missile_sync.push(sync);
+            continue;
+        }
         if parts.first() == Some(&"pcast") && parts.len() >= 10 {
             let id = parts[1].parse::<u32>().unwrap_or(0);
             let act = parts[2].to_string();
@@ -1344,6 +1356,7 @@ fn network(
                 dur_ms as f32 / 1000.0,
                 Vec2::new(sx, sy),
                 Vec2::new(tx, ty),
+                parts.get(10) == Some(&"m"),
             ));
             continue;
         }
@@ -1597,6 +1610,8 @@ fn network(
             && !msg.starts_with("pcurse ")
             && !msg.starts_with("pcast ")
             && !msg.starts_with("mhit ")
+            && !msg.starts_with("msl ")
+            && !msg.starts_with("mend ")
             && !msg.starts_with("ppk ")
             && !msg.starts_with("pstatus ")
             && !msg.starts_with("pleave ")
@@ -4313,9 +4328,12 @@ fn show_npcs(
                     if let Some(res) = tables.res_type(tpl) {
                         audio.play_npc_action(res, NpcAction::Hurt);
                     }
-                    actions
-                        .pending_hit_impacts
-                        .push((last_attack_skill, Vec2::new(nx as f32, ny as f32)));
+                    // For these skills the `mhit` line names the missile that hit.
+                    if !remote.synced_skills.contains(&last_attack_skill) {
+                        actions
+                            .pending_hit_impacts
+                            .push((last_attack_skill, Vec2::new(nx as f32, ny as f32)));
+                    }
                     let (col, px) = if dmg >= 400 {
                         (Color::srgb(1.0, 0.42, 0.12), 21)
                     } else {
@@ -4951,9 +4969,10 @@ fn sync_remote_players(
     for (sid, pos) in std::mem::take(&mut remote.pending_mhit) {
         actions.pending_hit_impacts.push((sid, pos));
     }
+    actions.synced_missiles.append(&mut remote.pending_missile_sync);
     let casts = std::mem::take(&mut remote.pending_casts);
     let my_id = fnv1a_acct(&f.account);
-    for (id, act_str, dir, skill_id, dur, src, dst) in casts {
+    for (id, act_str, dir, skill_id, dur, src, dst, synced) in casts {
         let meta_opt = catalog.0.get(&skill_id);
         if id == my_id {
             if let Ok(mut p) = player_q.single_mut() {
@@ -5036,6 +5055,10 @@ fn sync_remote_players(
             }
         }
         if act_str != "hurt" && skill_id > 0 {
+            if synced {
+                actions.synced_missiles.push(jx_features::MissileSync::Cast { skill_id, from: src });
+                continue;
+            }
             actions.pending_missiles.push((skill_id, src, dst));
         }
     }

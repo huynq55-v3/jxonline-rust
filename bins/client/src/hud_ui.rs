@@ -1259,6 +1259,7 @@ pub struct HudActions {
     pub use_potion: Option<u8>,
     pub pending_missiles: Vec<(u16, Vec2, Vec2)>,
     pub pending_hit_impacts: Vec<(u16, Vec2)>,
+    pub synced_missiles: Vec<crate::jx_features::MissileSync>,
     pub pending_buffs: Vec<u16>,
     pub cast_skill: Option<u16>,
     pub add_stat: Option<&'static str>,

@@ -2373,6 +2373,7 @@ fn spawn_skill_missiles(
     let collid_radius = (sdef.missle_collid_range.max(1) as f64 * 0.5 * 32.0).max(24.0);
     let dmg_radius = (sdef.missle_dmg_range.max(1) as f64 * 0.5 * 32.0).max(collid_radius);
     let dmg_interval = sdef.missle_dmg_interval;
+    let mut lines = String::new();
     let mut missiles = world.missiles.lock().expect("missiles");
     for i in 0..count {
         let mseed = seed ^ (i as u64).wrapping_mul(0x9E37_79B9);
@@ -2512,7 +2513,21 @@ fn spawn_skill_missiles(
             eval_dmg: eval_dmg.clone(),
             prev_temps,
         });
+        if is_synced_missile_skill(skill_id) {
+            let (vx, vy) = (ca * speed, sa * speed);
+            lines.push_str(&format!("msl {skill_id} {sx:.1} {sy:.1} {vx:.3} {vy:.3} {start_life_time} {base_life}\n"));
+        }
     }
+    drop(missiles);
+    if !lines.is_empty() {
+        push_to_world_others(world, "", world_id, &lines);
+    }
+}
+
+/// Skills whose missiles the client draws from `msl` / `mend` lines, not from its own rules:
+/// Thúy Yên 336 and 337 and the child skills that they cast from level 11.
+fn is_synced_missile_skill(skill_id: u16) -> bool {
+    matches!(skill_id, 336 | 337 | 338 | 382)
 }
 
 /// Spawns radial ring (`MisslesForm == 3`, `KSkill::CastCircle`) active missiles
@@ -3120,6 +3135,9 @@ fn tick_missiles(world: &World, now: u64) {
                 }
             }
 
+            if (vanished || landed) && m.life_left > 0 && is_synced_missile_skill(m.skill_id) {
+                hit_fx.push((m.world_id, format!("mend {} {mx} {my}\n", m.skill_id)));
+            }
             if vanished || landed || m.life_left == 0 {
                 queue_event(
                     &mut events,
@@ -6605,7 +6623,11 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     flush_pending(role, &world.player_tables, &mut out);
                     out.push_str(&format!("ok attack {npc_id}\n"));
                     drop(accounts);
-                    if let Some((pw, pline)) = pending_cast_push {
+                    if let Some((pw, mut pline)) = pending_cast_push {
+                        if is_synced_missile_skill(skill_id) {
+                            // The missiles follow as `msl` lines.
+                            pline = format!("{} m\n", pline.trim_end());
+                        }
                         push_to_world_others(world, "", pw, &pline);
                     }
                     spawn_skill_missiles(
@@ -10494,6 +10516,8 @@ fail admin_card_denied
     /// What an attack of a Thúy Yên role did, frame by frame. Frame 0 is the first tick after the cast.
     #[derive(Default)]
     struct CuiyanFight {
+        /// What the client gets.
+        lines: Vec<String>,
         /// (frame, NPC) for each loss of life.
         hits: Vec<(u64, u32)>,
         /// Every missile that was alive: (skill, level, number of missiles of one tick at most).
@@ -10530,6 +10554,9 @@ fail admin_card_denied
             })
             .collect();
         world.frames.store(1000, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        world.push_txs.lock().unwrap().insert(1, tx);
+        world.accounts.lock().unwrap().get_mut("cy").unwrap().active_session = Some(1);
         let out = command(&format!("attack 1 {skill}"), &mut Some("cy".to_string()), 1, &world);
         assert!(out.contains("ok attack 1"), "{out}");
         let mut fight = CuiyanFight::default();
@@ -10552,6 +10579,7 @@ fail admin_card_denied
             fight.hits.extend(before.iter().zip(&after).filter(|(b, a)| a.1 < b.1).map(|(b, _)| (frame, b.0)));
             before = after;
         }
+        fight.lines = rx.try_iter().flat_map(|c| c.lines().map(str::to_string).collect::<Vec<_>>()).collect();
         Some(fight)
     }
 
@@ -10565,6 +10593,23 @@ fail admin_card_denied
             let expected = if casts { vec![(child, level)] } else { vec![] };
             assert_eq!(children, expected, "skill {skill} level {level}");
         }
+    }
+
+    #[test]
+    fn cuiyan_9x_skills_send_their_missiles_to_the_client() {
+        let count = |skill: u16, level: i32, npcs: &[(i32, i32)]| {
+            let fight = cuiyan_fight(skill, level, npcs, 80)?;
+            let of = |start: &str| fight.lines.iter().filter(|l| l.starts_with(start)).count();
+            assert!(fight.lines.iter().any(|l| l.starts_with("pcast ") && l.ends_with(" m")), "{:?}", fight.lines);
+            Some((of("msl 336 "), of("mend 336 "), of("msl 382 "), of("msl 337 "), of("msl 338 ")))
+        };
+        let near = [(150, 0)];
+        let Some(level_10) = count(336, 10, &near) else { return };
+        assert_eq!(level_10, (2, 1, 0, 0, 0));
+        assert_eq!(count(336, 11, &near), Some((2, 1, 1, 0, 0)), "the missile that hits ends and casts 382");
+        assert_eq!(count(336, 20, &[(150, 0), (150, 60), (150, -60)]), Some((5, 3, 3, 0, 0)));
+        assert_eq!(count(337, 10, &near), Some((0, 0, 0, 1, 0)));
+        assert_eq!(count(337, 11, &near), Some((0, 0, 0, 1, 6)), "337 flies through and leaves 338 on its way");
     }
 
     #[test]
