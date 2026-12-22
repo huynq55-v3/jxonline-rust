@@ -271,6 +271,8 @@ void KNpcAttribModify::MixPoisonDamage(KMagicAttrib *pDes, KMagicAttrib *pSrc) {
 - `KMissle::CheckCollision` (`0x0808ca60`): chỉ xét va chạm khi độ cao `1..=20`. Độ cao `<= 0` là chạm đất: `AutoExplode` gây sát thương một lần rồi đạn biến mất.
 - `KMissle::OnFly` (`0x0808d8e0`): khi `Zacc != 0`, mỗi khung `height += zspeed`, `z = height >> 10`, `zspeed -= Zacc`.
 - `KSkill::CastZone` (`0x08107340`): `ChildSkillNum = N > 1` tạo lưới `N x N` viên, cách nhau một ô 32 px, bắt đầu từ `ref - N * 32 / 2`.
+- `KSkill::CastSpread` (`0x08105f00`): `Param1` tính theo 1/64 vòng tròn, viên `i` lệch `(i - N / 2) * Param1`.
+- `MisslesForm = 6` (`AtTarget`) cũng đi qua `CastZone`, nên 105 tạo 16 viên.
 - `KSkill::OnStartEvent` (`0x08107780`): gọi `Cast` của `StartSkillId` với đúng tham số mục tiêu của skill cha. `EventSkillLevel == -1` thì dùng cấp của skill cha.
 - `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`): với nội công, `addphysicsmagic_v` chỉ được cộng khi skill có sát thương vật lý (`nValue[0] > 0`).
 - `KNpc::SetStateSkillEffect` (`0x080a11b0`): cùng skill và cùng cấp chỉ đặt lại thời gian. `KNpc::ProcessState` (`0x0809f6f0`) cộng `m_CurrentLifeReplenish` mỗi 10 khung **trước khi** trừ thời gian trạng thái, nên trạng thái `n` khung có mặt trong `n + 1` lần xét (`replenish.rs`, #131).
