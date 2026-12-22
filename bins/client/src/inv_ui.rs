@@ -1742,6 +1742,27 @@ mod tests {
         assert_eq!(red(0, Some(InvSlotRef::Equip(2))), [false, true], "the mouse comes first");
         assert_eq!(red(0, Some(InvSlotRef::Bag(0))), [true, false], "the mouse comes first");
         assert_eq!(red(1, None), [false, false]);
+
+        // The border is the same in the slot and in the bag, also under the mouse.
+        for quality in 0..=3 {
+            let expected = {
+                let mut inv = world.resource_mut::<InventoryState>();
+                inv.bag[0].quality = quality;
+                inv.equipped[2].as_mut().unwrap().quality = quality;
+                item_glow(&inv.bag[0])
+            };
+            assert_eq!(expected.is_some(), quality >= 2);
+            for hovered in [None, Some(InvSlotRef::Equip(2)), Some(InvSlotRef::Bag(0))] {
+                world.resource_mut::<InventoryState>().hovered = hovered;
+                world.run_system_once(sync_inventory_ui).expect("draw the windows");
+                assert_eq!([worn, in_bag].map(|e| world.get::<ItemFace>(e).unwrap().glow), [expected; 2]);
+            }
+        }
+
+        world.resource_mut::<InventoryState>().equipped[2] = None;
+        world.resource_mut::<InventoryState>().hovered = Some(InvSlotRef::Equip(2));
+        world.run_system_once(sync_inventory_ui).expect("draw the windows");
+        assert_eq!(*world.get::<ItemFace>(worn).unwrap(), ItemFace::default(), "an empty slot shows nothing");
     }
 
     #[test]

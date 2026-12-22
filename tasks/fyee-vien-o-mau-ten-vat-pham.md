@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 2
 parent: sh4n
@@ -63,12 +63,12 @@ Bảng màu tại `0x4c0028`, mỗi loại 48 byte:
 
 ## Hoàn thành khi
 
-- [ ] Vệt sáng chạy cùng tốc độ trên đồ 1x1, 2x3 và 1x3, có test.
-- [ ] Ô trang bị và hành trang có cùng viền, kể cả khi trỏ chuột, có test.
-- [ ] Đồ trắng và xanh không có khung.
-- [ ] Nền ô và màu tên đúng các bảng trên, có test.
-- [ ] Đã xem trên client đang chạy.
-- [ ] `RE.md` có các địa chỉ trên.
+- [x] Vệt sáng chạy cùng tốc độ trên đồ 1x1, 2x3 và 1x3, có test.
+- [x] Ô trang bị và hành trang có cùng viền, kể cả khi trỏ chuột, có test.
+- [x] Đồ trắng và xanh không có khung.
+- [x] Nền ô và màu tên đúng các bảng trên, có test.
+- [x] Đã xem trên client đang chạy.
+- [x] `RE.md` có các địa chỉ trên.
 
 ## Ngoài phạm vi
 
