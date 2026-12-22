@@ -10,24 +10,63 @@ use crate::listen::World;
 use crate::lua_vm::{self, EnchaseEnv, EnchaseType, ScriptPlayerView, MAX_EXTRA, RESULT_UNKNOWN};
 use crate::player::CharacterStats;
 
-/// `enchase <type> <uid,uid,...> [<extra uid,...>]`: places in the order of the window.
-/// Answers `enchase_result <type> <code> <uid of the new item or 0>`.
-pub(crate) fn request<'a>(world: &World, account: &str, mut args: impl Iterator<Item = &'a str>) -> String {
-    let parse = |list: &str| -> Option<Vec<u32>> { list.split(',').map(|v| v.parse().ok()).collect() };
+/// Action, main items in the order of the window, extra items.
+type Request = (EnchaseType, Vec<u32>, Vec<u32>);
+
+fn parse<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Request, String> {
+    let list = |v: &str| -> Option<Vec<u32>> { v.split(',').map(|v| v.parse().ok()).collect() };
     let kind = args.next().and_then(|v| v.parse().ok()).and_then(EnchaseType::from_id);
-    let main = args.next().and_then(parse);
-    let extra = args.next().map_or(Some(Vec::new()), parse);
+    let main = args.next().and_then(list);
+    let extra = args.next().map_or(Some(Vec::new()), list);
     let (Some(kind), Some(main), Some(extra)) = (kind, main, extra) else {
-        return "fail enchase <type> <uid,...> [<uid,...>]\n".into();
+        return Err("fail enchase <type> <uid,...> [<uid,...>]\n".into());
     };
     if main.len() > 3 || extra.len() > MAX_EXTRA {
-        return "fail enchase_too_many\n".into();
+        return Err("fail enchase_too_many\n".into());
     }
     let mut seen = HashSet::new();
     if !main.iter().chain(&extra).all(|uid| seen.insert(*uid)) {
-        return "fail enchase_same_item\n".into();
+        return Err("fail enchase_same_item\n".into());
     }
-    run(world, account, kind, &main, &extra, None)
+    Ok((kind, main, extra))
+}
+
+/// `enchase <type> <uid,uid,...> [<extra uid,...>]`: places in the order of the window.
+/// Answers `enchase_result <type> <code> <uid of the new item or 0>`.
+pub(crate) fn request<'a>(world: &World, account: &str, args: impl Iterator<Item = &'a str>) -> String {
+    match parse(args) {
+        Ok((kind, main, extra)) => run(world, account, kind, &main, &extra, None),
+        Err(e) => e,
+    }
+}
+
+/// `enchase_preview` with the same arguments: the chances as `msg` lines. Nothing changes.
+/// Materials that do not fit give the same `enchase_result` code as the action.
+pub(crate) fn preview<'a>(world: &World, account: &str, args: impl Iterator<Item = &'a str>) -> String {
+    let (kind, main, extra) = match parse(args) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    let mut view = match player_view(world, account) {
+        Ok(view) => view,
+        Err(e) => return e,
+    };
+    let (Some(main), Some(extra)) = (find(&view.stats, &main), find(&view.stats, &extra)) else {
+        return "fail no_item\n".into();
+    };
+    let root = world.root.lock().expect("root");
+    match lua_vm::preview_enchase(env(world, &root), kind, main, extra, &mut view) {
+        Ok((0, lines)) => lines.iter().map(|l| format!("msg {l}\n")).collect::<String>() + "ok enchase_preview\n",
+        Ok((code, _)) => format!("enchase_result {} {code} 0\nok enchase_preview\n", kind as u8),
+        Err(e) => {
+            eprintln!("enchase_preview: {e}");
+            "fail enchase_script\n".into()
+        }
+    }
+}
+
+fn find(stats: &CharacterStats, uids: &[u32]) -> Option<Vec<ItemInstance>> {
+    uids.iter().map(|uid| stats.bag.iter().find(|i| i.uid == *uid).cloned()).collect()
 }
 
 fn run(
@@ -45,10 +84,7 @@ fn run(
         Ok(view) => view,
         Err(e) => return e,
     };
-    let find = |uids: &[u32]| -> Option<Vec<ItemInstance>> {
-        uids.iter().map(|uid| view.stats.bag.iter().find(|i| i.uid == *uid).cloned()).collect()
-    };
-    let (Some(main), Some(extra)) = (find(main), find(extra)) else {
+    let (Some(main), Some(extra)) = (find(&view.stats, main), find(&view.stats, extra)) else {
         return "fail no_item\n".into();
     };
     let used: Vec<ItemInstance> = main.iter().chain(&extra).cloned().collect();

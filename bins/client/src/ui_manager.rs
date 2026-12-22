@@ -34,8 +34,9 @@ impl UiLayer {
     pub const DOCK_LEFT: i32 = 25;
     pub const DOCK_RIGHT: i32 = 26;
     pub const DOCK_RIGHT_AUX: i32 = 27;
-    /// The front one of the four movable windows (`window_drag`).
-    pub const DOCK_FRONT: i32 = 28;
+    pub const DOCK_UPPER: i32 = 28;
+    /// The front one of the movable windows (`window_drag`).
+    pub const DOCK_FRONT: i32 = 29;
     pub const RANK: i32 = 30;
     pub const POPUP: i32 = 35;
     pub const MODAL_MAP: i32 = 50;
@@ -65,6 +66,7 @@ pub enum UiSurfaceKind {
     InventoryPanel,
     SkillsPanel,
     StoreBoxPanel,
+    EnchasePanel,
     SkillPicker,
     WorldMapModal,
     ShopModal,
@@ -440,6 +442,7 @@ pub struct ExclusivityPrev {
     inventory: bool,
     skills: bool,
     storebox: bool,
+    enchase: bool,
     shop: bool,
     world_map: bool,
     minimap_expanded: bool,
@@ -504,7 +507,9 @@ pub fn enforce_window_exclusivity(mut p: ExclusivityParams, mut prev: Local<Excl
     let inv_opened = p.ui_state.inventory_open && !prev.inventory;
     let box_opened = p.p0.box_open && !prev.storebox;
 
-    if box_opened {
+    let enchase_opened = p.p0.enchase.open && !prev.enchase;
+
+    if box_opened || enchase_opened {
         p.ui_state.inventory_open = true;
         p.ui_state.skills_open = false;
     } else if skills_opened {
@@ -526,6 +531,7 @@ pub fn enforce_window_exclusivity(mut p: ExclusivityParams, mut prev: Local<Excl
     let mm_opened = p.minimap.expanded && !prev.minimap_expanded;
 
     if shop_opened {
+        p.p0.enchase.close();
         p.wm.open = false;
         p.minimap.expanded = false;
         p.ui_state.skill_picker = None;
@@ -567,6 +573,7 @@ pub fn enforce_window_exclusivity(mut p: ExclusivityParams, mut prev: Local<Excl
         inventory: p.ui_state.inventory_open,
         skills: p.ui_state.skills_open,
         storebox: p.p0.box_open,
+        enchase: p.p0.enchase.open,
         shop: p.shop.open,
         world_map: p.wm.open,
         minimap_expanded: p.minimap.expanded,
@@ -601,6 +608,7 @@ fn close_windows_in_game(p: &mut EscapeParams) -> bool {
         || p.ui_state.skills_open
         || p.ui_state.skill_picker.is_some()
         || p.p0.box_open
+        || p.p0.enchase.open
         || p.p0.auto.settings_open
         || p.p0.datau.open
         || p.shop.open
@@ -619,6 +627,7 @@ fn close_windows_in_game(p: &mut EscapeParams) -> bool {
         let _ = p.net.tx.send("box_close".into());
         p.p0.close_box();
     }
+    p.p0.enchase.close();
     // A held item is only marked on the client: it is still in the bag or the chest.
     p.inv.held = None;
     p.ui_state.status_open = false;

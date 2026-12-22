@@ -180,6 +180,7 @@ pub struct P0State {
     pub hovered_box_btn: Option<BoxBtn>,
     pub split: Option<SplitPrompt>,
     pub datau: DaTauState,
+    pub enchase: crate::enchase_ui::EnchaseState,
     pub ui_dirty: bool,
     pub bar_sig: (bool, bool),
 }
@@ -217,6 +218,9 @@ impl P0State {
     }
 
     pub fn handle_server_line(&mut self, msg: &str) -> bool {
+        if self.enchase.handle_server_line(msg) {
+            return true;
+        }
         if msg == "box_open" {
             self.box_open = true;
             self.incoming_box.clear();

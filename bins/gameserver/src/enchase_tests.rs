@@ -334,3 +334,45 @@ fn ores_do_not_stack_and_tell_their_attribute() {
     assert!(text.contains("Tăng sát thương vật lý hệ Ngoại công") && text.contains("<color=yellow>3"), "{text}");
     assert_eq!(describe(&s.world, ACCT, Some(&s.plain(2, 0).to_string())), "fail itemdesc none\n");
 }
+
+#[test]
+fn the_preview_gives_the_chances_of_the_script_and_takes_nothing() {
+    let s = shop!();
+    s.with(|st| st.cash = 0);
+    let show = |kind: EnchaseType, main: &[u32]| {
+        let list = main.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        let before = s.with(|st| (st.bag.clone(), st.cash));
+        let reply = preview(&s.world, ACCT, format!("{} {list}", kind as u8).split(' '));
+        assert!(s.with(|st| (st.bag.clone(), st.cash)) == before, "{reply}");
+        reply
+    };
+    let stones: Vec<u32> = (0..3).map(|_| s.ore(147, 1, 0, 0)).collect();
+    let reply = show(EnchaseType::UpgradeStone, &stones);
+    assert!(reply.contains("phí 5000 lượng, thành công 33.33%") && reply.contains("msg Cấp 2: 33.33%"), "{reply}");
+
+    let reply = show(EnchaseType::Refine, &[s.plain(3, 0), s.plain(4, 1), s.plain(9, 2)]);
+    for want in ["phí 1000 lượng, thành công 100.00%", "Cấp 1: 2.58%", "Cấp 2: 49.02%", "Cấp 3: 45.98%", "Cấp 4: 2.42%"] {
+        assert!(reply.contains(want), "{want}: {reply}");
+    }
+    let reply = show(EnchaseType::Forge, &[s.plain(2, 3), s.ore(147, 3, 0, 0)]);
+    assert!(reply.contains("Số ô khảm 2: 68.72%") && reply.contains("ok enchase_preview"), "{reply}");
+
+    let attr = s.world.item_catalog.make_card_ores(5, 1, || s.uid())[0].ma_levels[0];
+    let reply = show(EnchaseType::Enchase, &[s.blank(5, 1), s.ore(147, 10, 0, 0), s.ore(200, 10, 1, attr)]);
+    assert!(reply.contains("Dòng thuộc tính cấp 10: "), "{reply}");
+
+    let reply = show(EnchaseType::UpgradeStone, &stones[..2]);
+    assert_eq!(reply, "enchase_result 1 4 0\nok enchase_preview\n");
+}
+
+#[test]
+fn the_blacksmith_opens_the_window() {
+    let s = shop!();
+    let view = &mut player_view(&s.world, ACCT).unwrap();
+    let root = s.world.root.lock().unwrap();
+    let smith = "\\script\\中原北区\\汴京\\汴京\\npc\\汴京_铁匠1对话.lua";
+    let mut call = |func: &str| lua_vm::run_script(&root, &s.world.player_tables, &s.world.loaded_worlds, smith, func, view);
+    let menu = call("onFoundry").unwrap();
+    assert!(matches!(&menu.dialog, Some(lua_vm::LuaDialog::Select { options, .. }) if options.iter().any(|o| o.1 == "onFoundryItem")));
+    assert!(call("onFoundryItem").unwrap().open_enchase);
+}

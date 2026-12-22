@@ -207,12 +207,7 @@ pub fn run_enchase(
     if let Err(code) = EnchaseRules::load(env.root)?.check(kind, &main, &extra) {
         return Ok(none(code));
     }
-    let list = env.root.read_text(r"\settings\item\compoundscript.txt").map_err(|e| e.to_string())?;
-    let script = parse_tab_rows(&list)
-        .into_iter()
-        .find(|r| r[0].parse() == Ok(kind as i32))
-        .and_then(|r| r.into_iter().nth(1))
-        .ok_or("compoundscript.txt has no script for this action")?;
+    let script = action_script(env.root, kind)?;
 
     let (n_main, n_all) = (main.len(), main.len() + extra.len());
     let cash = player.stats.cash;
@@ -239,6 +234,99 @@ pub fn run_enchase(
     }
     let removed = bench.items.iter().zip(&bench.removed).take(n_all).filter(|(_, gone)| **gone).map(|(i, _)| i.uid).collect();
     Ok(EnchaseOutcome { code, result, removed, paid, messages, log: bench.log })
+}
+
+/// The script of an action in `compoundscript.txt`.
+fn action_script(root: &DataRoot, kind: EnchaseType) -> Result<String, String> {
+    let list = root.read_text(r"\settings\item\compoundscript.txt").map_err(|e| e.to_string())?;
+    parse_tab_rows(&list)
+        .into_iter()
+        .find(|r| r[0].parse() == Ok(kind as i32))
+        .and_then(|r| r.into_iter().nth(1))
+        .ok_or_else(|| "compoundscript.txt has no script for this action".into())
+}
+
+/// Runs in place of the last step of a script: the chances that the script computed go to the
+/// player, and nothing is taken. The `previewProb` of the 6.0 scripts returns at once.
+/// `random` gives 0, so a script always takes the branch of a success.
+const PREVIEW_HOOKS: &str = r#"
+Pay = function() return 1 end
+SetGlbValue = function() end
+local final, trans, probs = finalCompound, TransItemVal, nil
+TransItemVal = function(sum, vals)
+    local i, p, total = trans(sum, vals)
+    probs = p
+    return i, p, total
+end
+writeCompoundLog = function(main, extra, sum, info, val, prob)
+    if probs == nil then probs = { prob } end
+end
+local kinds = {
+    level = { "Cấp", function(info) return info[7] end },
+    slots = { "Số ô khảm", function(info)
+        local n = 0
+        for i = 1, 6 do if info[10][i] ~= 0 then n = n + 1 end end
+        return n
+    end },
+    line = { "Dòng thuộc tính cấp", function(info)
+        local path = makeItemFilePath(g_nEquipVer, FILE_MAGIC_VAL)
+        return tonumber(TabFile_GetCell(path, info[10][g_nEnchasePos] + 1, "LEVEL", 0))
+    end },
+}
+finalCompound = function(main, extra, sum, infos, vals)
+    local count = getn(infos)
+    final(main, extra, sum, infos, vals)
+    local label, key = kinds[PREVIEW_UNIT][1], kinds[PREVIEW_UNIT][2]
+    local order, chance, all = {}, {}, 0
+    for i = 1, count do
+        local p = math.max(0, math.min(1, probs[i] or 0))
+        local k = key(infos[i])
+        if chance[k] == nil then table.insert(order, k); chance[k] = 0 end
+        chance[k] = chance[k] + p
+        all = all + p
+    end
+    Msg2Player(format("Xem tỷ lệ: phí %d lượng, thành công %.2f%%. Chưa trừ tiền và nguyên liệu.", COMPOUND_COST, all * 100))
+    for i = 1, getn(order) do
+        if chance[order[i]] >= 0.00005 then
+            Msg2Player(format("%s %d: %.2f%%", label, order[i], chance[order[i]] * 100))
+        end
+    end
+    return -1, RESULT_SUCCEED
+end
+"#;
+
+/// The result code and the chances of each outcome as messages. Nothing changes.
+pub fn preview_enchase(
+    env: EnchaseEnv<'_>,
+    kind: EnchaseType,
+    main: Vec<ItemInstance>,
+    extra: Vec<ItemInstance>,
+    player: &mut ScriptPlayerView,
+) -> Result<(i32, Vec<String>), String> {
+    if let Err(code) = EnchaseRules::load(env.root)?.check(kind, &main, &extra) {
+        return Ok((code, Vec::new()));
+    }
+    let script = action_script(env.root, kind)?;
+    let (n_main, n_all) = (main.len(), main.len() + extra.len());
+    let items = main.into_iter().chain(extra).collect();
+    let mut ctx = bench_ctx(env, player, Bench::new(env.catalog, env.next_uid, items, Some(0.0)))?;
+    let st = bench_vm(Some(0.0))?;
+    let unit = match kind {
+        EnchaseType::Forge => "slots",
+        EnchaseType::Enchase => "line",
+        _ => "level",
+    };
+    // `with_function` loads the script first, so the hooks replace its functions.
+    with_function(&st, &mut ctx, &script, "Compound", |_, _| {
+        st.exec_chunk("preview", &format!("PREVIEW_UNIT = '{unit}'\n{PREVIEW_HOOKS}"))
+    })?;
+    let ret = call(&st, &mut ctx, &script, "Compound", 2, |lib, l| unsafe {
+        push_list(lib, l, 1..=n_main as i64);
+        push_list(lib, l, n_main as i64 + 1..=n_all as i64);
+        (lib.pushinteger)(l, 0);
+        3
+    })?;
+    Ok((ret[1] as i32, std::mem::take(&mut ctx.outcome.messages)))
 }
 
 /// `GetDesc(item)` of the item's own script: the lines under the name in the tooltip.

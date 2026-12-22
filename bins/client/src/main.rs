@@ -35,6 +35,7 @@ mod skill_ui;
 mod status_ui;
 mod shop_layout;
 mod store_box_layout;
+mod enchase_ui;
 mod store_box_ui;
 mod ui;
 mod ui_manager;
@@ -709,7 +710,7 @@ fn main() {
                         jx_features::update_shop_confirm_ui,
                         jx_features::update_world_map,
                         p0_ui::handle_p0_buttons_and_keys,
-                        store_box_ui::update_store_box,
+                        (store_box_ui::update_store_box, enchase_ui::update_enchase.run_if(resource_exists::<enchase_ui::EnchaseLayout>)).chain(),
                         quest_ui::update_quest_input,
                         inv_ui::update_inventory_ui,
                         (skill_ui::update_skill_ui, hud_ui::sync_button_states).chain(),
@@ -747,6 +748,7 @@ fn main() {
                         skill_tooltip::sync_skill_tooltip,
                         inv_ui::sync_inventory_ui,
                         store_box_ui::sync_store_box,
+                        enchase_ui::sync_enchase.run_if(resource_exists::<enchase_ui::EnchaseLayout>),
                         item_hover::sync_carried_item,
                         item_hover::sync_item_hover,
                     )
@@ -900,6 +902,8 @@ fn spawn_net_reader(
                         || l.starts_with("box_cash ")
                         || l.starts_with("box_item ")
                         || l == "box_end"
+                        || l.starts_with("enchase_")
+                        || l.starts_with("itemdesc ")
                         || l == "datau_open"
                         || l.starts_with("datau ")
                         || l.starts_with("chat ")
@@ -1672,6 +1676,7 @@ fn network(
                     | ["ok", "cast"]
                     | ["ok", "box_open"]
                     | ["ok", "box_close"]
+                    | ["ok", "enchase" | "enchase_preview" | "itemdesc"]
                     | ["ok", "box_put"]
                     | ["ok", "box_take"]
                     | ["ok", "box_move"]
@@ -1822,6 +1827,7 @@ fn network(
                 // The server says why in a message of its own.
                 "fail no_team" | "fail no_faction" | "fail channel_closed" | "fail no_space" | "fail bag_no_space"
                 | "fail box_no_space" => "",
+                "fail enchase_script" | "fail enchase_changed" => "",
                 "fail wrong_weapon" | "fail horse_limit" | "fail no_horse" | "fail aura_skill" => "",
                 "fail not_attack_skill" => "Khinh công không dùng để tấn công — hãy nhấn Chuột phải hoặc Space để nhảy!",
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
@@ -1938,6 +1944,7 @@ fn enter_game(
     }
     inv_ui::spawn_inventory_panel(&mut commands, &files, &mut images, open_inv || show_tip);
     store_box_ui::spawn_store_box(&mut commands, &files, &mut images);
+    enchase_ui::spawn_enchase_ui(&mut commands, &files, &mut images);
     item_hover::spawn_item_hover(&mut commands);
     skill_tooltip::spawn_skill_tooltip(&mut commands);
     minimap::spawn_minimap_ui(&mut commands, &files, &mut images);

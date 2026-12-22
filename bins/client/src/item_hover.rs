@@ -571,7 +571,9 @@ pub struct HoverSources<'w, 's> {
 impl HoverSources<'_, '_> {
     fn describe(&self, item: &ClientItem, worn: Option<usize>) -> ItemTip {
         let trading = self.shop.open && worn.is_none();
-        let lines = item_lines(item, self.stories.of(item), worn, &self.stats, trading);
+        let mut lines = item_lines(item, self.stories.of(item), worn, &self.stats, trading);
+        let desc = self.p0.enchase.desc(item.uid).unwrap_or_default();
+        lines.extend(desc.iter().map(|(text, color)| line(text.clone(), *color)));
         ItemTip { icon: item.icon.clone(), cells: item.dims(), lines: wrap_lines(lines) }
     }
 
@@ -606,6 +608,10 @@ impl HoverSources<'_, '_> {
                     return Some((HoverTarget::Shop(shop_id, idx), tip));
                 }
             }
+        }
+        if self.pointer.allows(UiSurfaceKind::EnchasePanel) {
+            let uid = self.p0.enchase.hovered_uid()?;
+            return of_item(self.inv.bag.iter().find(|it| it.uid == uid)?);
         }
         if self.p0.box_open && self.pointer.allows(UiSurfaceKind::StoreBoxPanel) {
             let uid = self.p0.hovered_box_uid?;

@@ -717,3 +717,16 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 - Bản gốc tạo lại đồ tím từ số ngẫu nhiên cũ nên chỉ số gốc và các dòng cũ không đổi. Rust chép các giá trị đó sang.
 - Giới hạn giá trị mỗi ngày (`GetGlbValue` 32-34) giữ trong bộ nhớ của server.
 - Công tắc `AllowCheTaoDoTim` nằm trong file cấu hình riêng của server 6.0. Rust đặt giá trị 1.
+
+## Phần 14 - Cửa sổ khảm nạm (`Game.exe` của VLOFFLINE, `9hqy`)
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `LuaFoundryItem` (`FoundryItem()`), `jx_linux_y` | `0x08128450` | Báo client mở cửa sổ. Thợ rèn gọi qua `onFoundryItem` | `lua_vm.rs` (`cb_foundry_item`), dòng `enchase_open` |
+| Nạp 5 trang | `0x47a350`-`0x47b850` | `分页图谱` (Nâng cấp), `分页合成` (Tinh luyện), `分页提取` (Lấy), `分页打造` (Chế tạo), `分页镶嵌` (Khảm nạm). `UiCompoundItem_*.ini` không được dùng | `enchase_ui.rs` (`Page::load`) |
+| Menu của thẻ Tinh luyện | `0x47c600` | Ba mục: luyện Huyền Tinh (thao tác 0), nâng Huyền Tinh (1), nâng khoáng thạch (2) | `enchase_ui.rs` (`MENU`) |
+| Xem tỷ lệ | `0x47d100` | Gửi `preview%d`; server trả phí và tỉ lệ bằng tin chat, không trừ gì | `enchase_preview`, `lua_vm/enchase.rs` (`preview_enchase`) |
+
+- Trong script 6.0, `previewProb` trả về ngay nên không có số liệu. Rust chạy chính `Compound`, thay bước cuối `finalCompound` bằng phần đọc tỉ lệ mà script đã tính.
+- Thẻ Nâng cấp của VLOFFLINE nâng cấp trang bị, là hệ thống đời sau. Ở đây thẻ này nâng 3 Huyền Tinh hoặc 3 khoáng thạch: hai viên ở ô lớn, một viên ở ô nhỏ.
+- Nguyên liệu vẫn nằm trong hành trang trên server cho đến khi thao tác xong. Client chỉ ẩn chúng khỏi hành trang.

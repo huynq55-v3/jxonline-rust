@@ -3598,6 +3598,9 @@ fn emit_script_outcome(
         role.stats.ensure_grids_placed();
         emit_store_box_lines(role, out);
     }
+    if outcome.open_enchase {
+        out.push_str("enchase_open\n");
+    }
     if outcome.open_datau {
         emit_datau_lines(role, true, out);
     }
@@ -7347,6 +7350,12 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             let reply = crate::enchase::request(world, &name, parts);
             save_account_snapshot(world, &name);
             reply
+        }
+        "enchase_preview" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            crate::enchase::preview(world, &name, parts)
         }
         "itemdesc" => {
             let Some(name) = account.clone() else {

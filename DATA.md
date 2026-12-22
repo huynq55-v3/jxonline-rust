@@ -25,6 +25,9 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/buysell.txt`, `goods.txt` | Bảng cửa hàng NPC & Kỳ Trân Các | `SHXT 2006` | |
 | `settings/item/*.txt` | Trang bị (`meleeweapon`, `rangeweapon`, `armor`, `helm`, `boot`, `belt`, `cuff`, `ring`, `amulet`, `pendant`, `horse`), `potion`, `questkey`, `TownPortal`, `magicscript`, `goldequip`, `*Res.txt` | `SHXT 2006` | |
 | `settings/item/GoldEquipRes.txt` | Bộ phận ngoại hình của đồ Hoàng Kim (`9mch`) | `Client VLOFFLINE` | Bản 6.0 khác ở vài dòng. Thiếu file thì dùng bộ phận theo loại và cấp |
+| `Ui/ui3/UiEnchase.ini`, `Ui/ui3/分页{合成,提取,打造,镶嵌,图谱}.ini`, `Spr/Ui3/铸造装备/*.spr` | Cửa sổ khảm nạm: vị trí, hướng dẫn, thông báo, hình (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này |
+| `Spr/item/script/item_*.spr` (7 file) | Hình Huyền Tinh và khoáng thạch (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có |
+| `Spr/item/medecine/fuyuanlu_*.spr`, `Spr/item/christmas/perfect.spr` | Hình Phúc Duyên Lộ và Thần bí khoáng thạch (`9hqy`) | `SHXT 2006` | Lấy từ pak của client |
 | `settings/npc/player/BaseValue.ini` | Chỉ số cơ bản nhân vật | `SHXT 2006` | |
 | `settings/npcres/*` | Mapping sprite NPC/nhân vật (`人物类型.txt`, `状态图形对照表.txt`, `普通npc资源*.txt`, `主角动作*.txt`, ...) | `SHXT 2006` | Đã gộp `NpcRes/` → `npcres/` |
 | `settings/obj/ObjData.txt` | Vật thể trên map | `SHXT 2006` | |

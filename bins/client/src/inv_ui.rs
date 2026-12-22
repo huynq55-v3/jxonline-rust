@@ -204,7 +204,7 @@ pub fn client_faction_id(faction: &str) -> Option<u8> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ClientItem {
     pub uid: u32,
     pub genre: u8,
@@ -1037,7 +1037,7 @@ pub fn update_inventory_ui(
         if new_hover.is_none() {
             let page = page_items(&inv.bag, inv.active_tab);
             for (tile, cn, tf) in &bag_q {
-                if let Some(&idx) = page.get(tile.0) {
+                if let Some(&idx) = page.get(tile.0).filter(|&&i| !p0.enchase.holds(inv.bag[i].uid)) {
                     if cn.size.x > 0.0 && bag_cursor.is_some_and(|pt| cn.contains_point(*tf, pt)) {
                         new_hover = Some(InvSlotRef::Bag(idx));
                         break;
@@ -1359,8 +1359,8 @@ pub fn sync_inventory_ui(
 
     let page = page_items(&inv.bag, inv.active_tab);
     for (btn, mut node, mut face) in &mut bag_btns {
-        // The carried item is on the mouse, not in its cells.
-        let carried = |it: &ClientItem| inv.held == Some(HeldItem { origin: HeldOrigin::Bag, uid: it.uid });
+        // The carried item is on the mouse and a material in the khảm nạm window.
+        let carried = |it: &ClientItem| p0.enchase.holds(it.uid) || inv.held == Some(HeldItem { origin: HeldOrigin::Bag, uid: it.uid });
         let Some((idx, it)) = page.get(btn.0).map(|&i| (i, &inv.bag[i])).filter(|(_, it)| !carried(it)) else {
             if node.display != Display::None {
                 node.display = Display::None;
@@ -1561,11 +1561,12 @@ mod tests {
                 }
                 // `magicscript.txt` is a server-only post-2006 event item table whose event icons
                 // are not part of the SHXT 2006 client `spr.pak`.
-                if p.file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("magicscript.txt"))
-                {
-                    continue;
-                }
+                // Only the stones and ores of the khảm nạm window are used from it.
+                let events = p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("magicscript.txt"));
+                let material = |row: &str| {
+                    let id = row.split('\t').nth(3).and_then(|v| v.trim().parse().ok());
+                    matches!(id, Some(122..=124 | 147 | 149..=154 | 200..=205 | 398))
+                };
                 let text = jx_data::decode_text_utf8_first(&std::fs::read(&p).unwrap());
                 let mut rows = text.lines();
                 let Some(col) = rows.next().and_then(|h| h.split('\t').position(|c| c.trim() == "动画文件名")) else {
@@ -1573,7 +1574,7 @@ mod tests {
                 };
                 for row in rows {
                     let icon = row.split('\t').nth(col).unwrap_or("").trim();
-                    if icon.is_empty() {
+                    if icon.is_empty() || (events && !material(row)) {
                         continue;
                     }
                     seen += 1;

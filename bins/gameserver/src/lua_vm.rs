@@ -154,7 +154,6 @@ GetAccount = function() return "" end
 GetTongName = function() return "", 0 end
 WriteLog = function() end
 ITEM_GetLatestItemVersion = function() return 0 end
-FoundryItem = function() return 0 end
 GetExpPercent = function()
     local exp = GetExp() or 0
     local nxt = 1
@@ -1300,6 +1299,8 @@ pub struct ScriptOutcome {
     pub warped: Option<(i32, i32, i32)>,
     pub open_shop: Option<i32>,
     pub open_box: bool,
+    /// `FoundryItem()`: the client opens the khảm nạm window.
+    pub open_enchase: bool,
     pub open_datau: bool,
     /// 1-based `goldequip.txt` IDs granted via `AddGoldItem(0, gold_id)`.
     pub gold_items: Vec<i32>,
@@ -1472,7 +1473,7 @@ macro_rules! lua_cb {
 }
 
 mod enchase;
-pub use enchase::{describe_item, run_enchase, EnchaseEnv, EnchaseType, MAX_EXTRA, RESULT_UNKNOWN};
+pub use enchase::{describe_item, preview_enchase, run_enchase, EnchaseEnv, EnchaseType, MAX_EXTRA, RESULT_UNKNOWN};
 
 fn split_opt(raw: &str) -> (String, String) {
     match raw.split_once('/') {
@@ -2632,6 +2633,12 @@ lua_cb!(cb_sale, |ctx, lib, l| {
     0
 });
 
+/// `LuaFoundryItem` (`0x08128450`): tells the client to open the window.
+lua_cb!(cb_foundry_item, |ctx, _lib, _l| {
+    ctx.outcome.open_enchase = true;
+    0
+});
+
 lua_cb!(cb_open_box, |ctx, _lib, _l| {
     ctx.outcome.open_box = true;
     0
@@ -3269,6 +3276,7 @@ fn register_jx_api(st: &LuaState) {
         ("GetItemCount", cb_have_item),
         ("Sale", cb_sale),
         ("OpenBox", cb_open_box),
+        ("FoundryItem", cb_foundry_item),
         ("OpenDaTau", cb_open_datau),
         ("SetTimer", cb_set_timer),
         ("StopTimer", cb_stop_timer),
@@ -4584,6 +4592,7 @@ mod tests {
                         if out.dialog.is_none()
                             && out.open_shop.is_none()
                             && !out.open_box
+                            && !out.open_enchase
                             && !out.open_datau
                             && out.messages.is_empty()
                             && out.warped.is_none()
