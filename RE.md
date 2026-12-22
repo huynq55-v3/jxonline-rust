@@ -451,7 +451,7 @@ Trích trực tiếp từ bảng `TLua_Funcs` (cặp `{const char *name, lua_CFu
 | `AddGoldItem` | `LuaAddGoldItem` | `0x812d400` | ✅ Có | `cb_add_gold_item` |
 | `DelItem` | `LuaDelItem` | `0x812cb20` | ✅ Có | `cb_del_item` |
 | `HaveItem` | `LuaHaveItem` | `0x812c7b0` | ✅ Có | `cb_have_item` |
-| `GetItemCount` | `LuaGetTaskItemCount` | `0x812cc30` | ✅ Có | `cb_have_item` |
+| `GetItemCount` | `LuaGetTaskItemCount` | `0x812cc30` | ✅ Có | `cb_get_item_count` |
 | `Sale` | `LuaSale` | `0x812f920` | ✅ Có | `cb_sale` |
 | `OpenBox` | `LuaOpenBox` | `0x813ee70` | ✅ Có | `cb_open_box` |
 | `SetTimer` | `LuaSetTimer` | `0x812f670` | 🟡 Một phần | Stub (`cb_noop_zero`) |
@@ -644,3 +644,13 @@ Trích trực tiếp từ bảng `TLua_Funcs` (cặp `{const char *name, lua_CFu
 | `KItemGenerator::Gen_Quest` | `0x080716d0` | Lấy trực tiếp thuộc tính từ bảng `questkey.txt` (giá mặc định `0`). |
 | `KNpcAttribModify::AddPhysicsDamageP` | `0x080b18a0` | Tham số 3 (`nValue[2].abs()`): `6` = mọi vũ khí, `7` = ám khí, `8` = cận chiến, `9` = tay không, `0..=5` = loại cận chiến cụ thể (`particular`). |
 | `_lua_NewItem` | `0x0812d650` | `AddItem` 6 tham số (`iVar1 == 9` sau khi chèn version/seed/quality) đặt `nMagicLevel[0..5] = 0`, nên chỉ `luck` thôi không tự sinh dòng ma pháp. |
+
+---
+
+## Phần 9 — Vật phẩm nhiệm vụ và vật thể bản đồ trong Lua (`jx_linux_y`, nhiệm vụ Thúy Yên)
+
+| Hàm C++ (`jx_linux_y`) | Địa chỉ | Hành vi xác minh |
+|---|---|---|
+| `LuaHaveItem` | `0x0812c7b0` | Gọi `KItemList::IsTaskItemExist` (`0x08078160`) và trả về đúng `1` hoặc `0`, không trả về số lượng. Script so sánh `HaveItem(x) == 1`, nên trả về số lượng sẽ làm kẹt nhiệm vụ khi người chơi có 2 vật phẩm. |
+| `LuaGetTaskItemCount` | `0x0812cc30` | Tên Lua là `GetItemCount`. Gọi `KItemList::GetTaskItemNum` (`0x080780e0`) và trả về số lượng. |
+| `LuaSetObjPropState` | `0x0811cfc0` | Tên Lua là `SetPropState`. Không có tham số thì trạng thái là `1`; có tham số thì là `tham số != 0`. Gọi `KObj::SetState(state, 0)` (`0x080bc8d0`) trên vật thể đang chạy script. **Rust còn là stub**: vật thể đã nhặt không biến mất. |
