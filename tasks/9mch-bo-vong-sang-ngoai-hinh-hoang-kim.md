@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 2
 parent: sh4n
@@ -24,7 +24,7 @@ owner: hukadev
 
 ## Hoàn thành khi
 
-- [ ] Mặc đồ Hoàng Kim không còn vòng sáng, ở cả nhân vật mình và người khác.
+- [x] Mặc đồ Hoàng Kim không còn vòng sáng, ở cả nhân vật mình và người khác.
 - [x] Món có dòng trong `GoldEquipRes.txt` hiện đúng bộ phận của bảng, có test.
 - [x] Màu tên đồ rơi có địa chỉ hàm gốc ghi trong `RE.md`.
 

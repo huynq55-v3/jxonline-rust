@@ -685,3 +685,15 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 | `KItemChangeRes::LoadEquipRes(...)` | `0x080710b0` | Dòng không có mã bộ phận được đọc là 2, tức bộ phận 0. Mũ, áo và vũ khí trong 207 món SHXT đều có mã | `npcres.rs` (`gold_res`) |
 | `KObjSet::MakeObjItemInfo(...)` | `0x080be550` | Màu tên trong `ObjNameColor.ini`: Hoàng Kim 2, tím 4, có dòng ma pháp 3, còn lại 0. Tiền là 0 | `main.rs` (`drop_label_color`) |
 | Nạp và vẽ màu tên đồ rơi | `CoreClient.dll` `0x100624da`, `0x10062410`, `0x10060a89` | Tên vẽ bằng màu đã lưu, không đổi khi trỏ chuột | `main.rs` |
+
+---
+
+## Phần 12 - Đồ tím (`jx_linux_y`, client VLOFFLINE, `lfn4`)
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KItemGenerator::Gen_EnchasableEquipment(...)` | `0x08073120` | Đồ gốc không dòng, chép 6 `nGeneratorLevel`. Giá trị dương là số dòng (tính từ 1) của `magicattriblevel.txt`. Dừng ở ô đầu tiên nhỏ hơn 1. `detail = 11` không có ô | `item.rs` (`build_purple`) |
+| `isMagicMatchEquip`, `isMagicMatchSeries` (`equip_enchase.lua`, server 6.0) | - | Dòng hợp khi cột loại trang bị và cột ngũ hành đều lớn hơn 0. Nhẫn, dây chuyền, ngọc bội không có dòng nào. Phòng cụ hệ Kim và Mộc chỉ có 2 dòng ẩn | `item.rs` (`EnchaseRow::fits`) |
+| Màu dòng trong bảng gợi ý | `CoreClient.dll` `0x10056779`-`0x10056bc7` | Dòng hiện và dòng ẩn đã kích: xanh 100,100,255 (đồ xanh), 170,30,255 (tím), 255,255,0 (Hoàng Kim). Dòng ẩn chưa kích: 120,120,120, 170,135,184, 123,125,90 | `item_hover.rs` (`magic_colors`) |
+| Ô trống | `CoreClient.dll` `0x100566a8` | Mỗi ô trống hiện "Chưa khảm nạm" màu 255,255,0 | `item_hover.rs` (`item_lines`) |
+| `KItem::Script_GetRepairPrice(...)` | `0x0806ef10` | Giá sửa đồ tím nằm trong `script/item/repairitem.lua` của server 6.0. Chưa làm: server Rust còn dùng công thức của đồ xanh | - |
