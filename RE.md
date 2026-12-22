@@ -672,7 +672,7 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 
 ---
 
-## Phần 10 — Bị động, lôi sát, choáng và chính xác của skill (`jx_linux_y`, Võ Đang)
+## Phần 11 — Bị động, lôi sát, choáng và chính xác của skill (`jx_linux_y`, Võ Đang)
 
 | Hàm C++ (`jx_linux_y`) | Địa chỉ | Hành vi xác minh |
 |---|---|---|
