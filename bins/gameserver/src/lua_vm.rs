@@ -2606,11 +2606,22 @@ lua_cb!(cb_del_item, |ctx, lib, l| {
     1
 });
 
-lua_cb!(cb_have_item, |ctx, lib, l| {
+// `LuaGetTaskItemCount` (`0x0812cc30`)
+lua_cb!(cb_get_item_count, |ctx, lib, l| {
     let cnt = read_str(lib, l, 1)
         .and_then(|name| ctx.player.stats.event_items.get(&name).copied())
         .unwrap_or(0);
-    (lib.pushinteger)(l, cnt as i64);
+    (lib.pushinteger)(l, i64::from(cnt));
+    1
+});
+
+// `LuaHaveItem` (`0x0812c7b0`) returns 1 or 0, never the count. Scripts test
+// `HaveItem(x) == 1`, so a count of 2 would stop the quest.
+lua_cb!(cb_have_item, |ctx, lib, l| {
+    let has = read_str(lib, l, 1)
+        .and_then(|name| ctx.player.stats.event_items.get(&name).copied())
+        .is_some_and(|cnt| cnt > 0);
+    (lib.pushinteger)(l, i64::from(has));
     1
 });
 
@@ -3254,7 +3265,7 @@ fn register_jx_api(st: &LuaState) {
         ("AddGoldItem", cb_add_gold_item),
         ("DelItem", cb_del_item),
         ("HaveItem", cb_have_item),
-        ("GetItemCount", cb_have_item),
+        ("GetItemCount", cb_get_item_count),
         ("Sale", cb_sale),
         ("OpenBox", cb_open_box),
         ("OpenDaTau", cb_open_datau),
