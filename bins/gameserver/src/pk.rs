@@ -335,7 +335,7 @@ pub fn strike(tables: &PlayerTables, attacker: &mut Role, a_acct: &str, target: 
     let Blow { eval, now, seed, .. } = *blow;
     target.last_combat_tick = now;
     if blow.uses_ar
-        && !check_hit_target(attacker.stats.attack_rating(), target.stats.defense(), eval.ignore_def, seed ^ 0x7711)
+        && !check_hit_target(attacker.stats.attack_rating_with(eval.ar_pct), target.stats.defense(), eval.ignore_def, seed ^ 0x7711)
     {
         target.pending_events.push(format!("pmiss {}", fnv1a(a_acct)));
         return None;
@@ -388,9 +388,9 @@ pub fn strike(tables: &PlayerTables, attacker: &mut Role, a_acct: &str, target: 
         let t = target.stats.freeze_frames_after_reduce(target.status.scale_freeze_time(eval.slow_frames, now));
         target.status.slow_until = target.status.slow_until.max(now + t.max(1));
     }
-    let eq_stun = roll_stun_frames(eval.stun_pct, 18, seed ^ 0x57A1);
-    let stun_frames = eval.stun_frames.max(eq_stun);
-    if stun_frames > 0 {
+    // Equipment adds to the chance only. The time comes from the skill, and a stun is not extended.
+    let stun_frames = roll_stun_frames(eval.stun_pct, eval.stun_frames, seed ^ 0x57A1);
+    if stun_frames > 0 && now >= target.status.stun_until {
         let t = target.stats.stun_frames_after_reduce(target.status.scale_stun_time(stun_frames, now));
         target.status.stun_until = target.status.stun_until.max(now + t.max(1));
     }

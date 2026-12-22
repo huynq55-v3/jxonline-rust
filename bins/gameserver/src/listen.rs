@@ -1412,6 +1412,9 @@ pub fn serve(
                         role.stats.recalc_equip_bonuses(&world.player_tables);
                         role.stat_dirty = true;
                     }
+                    if role.stats.refresh_passives(&world.player_tables, || world.root.lock().expect("root")) {
+                        role.stat_dirty = true;
+                    }
                     if role.stats.is_dead() {
                         clear_role_effects_on_death(role);
                     } else {
@@ -2048,6 +2051,13 @@ fn compute_npc_hit_damage(
     );
     let crit_phys = apply_deadly_strike(m_phys, hit_deadly_pct(stats, eval_dmg), seed);
     let total = (crit_phys + m_elem).max(1);
+    // `KNpc::ReceiveDamage` (`0x080a1dd0`): any skill with `stun_p` can stun, and a stun is not extended.
+    if now >= npc.stun_until {
+        let stun = crate::combat::roll_stun_frames(eval_dmg.stun_pct, eval_dmg.stun_frames, seed ^ now ^ 0x57A1);
+        if stun > 0 {
+            npc.stun_until = now + npc.scale_stun_time(stun, now);
+        }
+    }
     apply_skill_element_effect(npc, now, caster_acct, skill_lv, eval_dmg, elem, total).max(1)
 }
 
@@ -2104,12 +2114,7 @@ fn apply_skill_element_effect_inner(
             target.poison_caster = Some(caster_acct.to_string());
             base
         }
-        Some(crate::player::SkillElement::Light) => {
-            let raw_dur = if eval_dmg.stun_frames > 0 { eval_dmg.stun_frames } else { 22 };
-            let dur = target.scale_stun_time(raw_dur, now);
-            target.stun_until = target.stun_until.max(now + dur);
-            base
-        }
+        Some(crate::player::SkillElement::Light) => base,
         Some(crate::player::SkillElement::Fire) => base,
         None => base,
     }
@@ -2525,9 +2530,10 @@ fn spawn_skill_missiles(
 }
 
 /// Skills whose missiles the client draws from `msl` / `mend` lines, not from its own rules:
-/// Thúy Yên 336 and 337 and the child skills that they cast from level 11.
+/// - Thúy Yên 336 and 337, and the child skills that they cast from level 11.
+/// - Võ Đang 365 and 368, and the child skills of 368: 371 from level 11 and 162 from level 16.
 fn is_synced_missile_skill(skill_id: u16) -> bool {
-    matches!(skill_id, 336 | 337 | 338 | 382)
+    matches!(skill_id, 162 | 336 | 337 | 338 | 365 | 368 | 371 | 382)
 }
 
 /// Spawns radial ring (`MisslesForm == 3`, `KSkill::CastCircle`) active missiles
@@ -2607,7 +2613,7 @@ fn cast_event_skill(world: &World, ev: &PendingMissleEvent, now: u64) {
         let root = world.root.lock().expect("root");
         esdef.resolved_at_level(&root, ev.event_skill_lv)
     };
-    let eval_dmg = {
+    let (eval_dmg, player_ar) = {
         let accounts = world.accounts.lock().expect("accounts");
         let Some(role) = accounts.get(&ev.acct).and_then(|a| a.role.as_ref()) else {
             return;
@@ -2631,7 +2637,8 @@ fn cast_event_skill(world: &World, ev: &PendingMissleEvent, now: u64) {
             ev.seed ^ 0x5A5A,
         );
         role.stats.snapshot_equip_elem_damage(&mut dmg);
-        dmg
+        let player_ar = role.stats.attack_rating_with(dmg.ar_pct);
+        (dmg, player_ar)
     };
     spawn_skill_missiles(
         world,
@@ -2647,7 +2654,7 @@ fn cast_event_skill(world: &World, ev: &PendingMissleEvent, now: u64) {
         ev.target_npc_id,
         ev.event_skill_lv,
         esdef,
-        ev.player_ar,
+        player_ar,
         ev.seed,
         esdef.is_use_ar,
         eval_dmg.phys_dmg,
@@ -4839,6 +4846,12 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
                     default_spawn,
                 );
                 restore_timed_buff_bonuses(world, &mut r.stats);
+                if r.stats.refresh_passives(&world.player_tables, || world.root.lock().expect("root")) {
+                    // The saved values were cut to the maximum without the passive skills.
+                    let stats = &mut r.stats;
+                    stats.life = stats.life.max(data.life.min(stats.life_max));
+                    stats.mana = stats.mana.max(data.mana.min(stats.mana_max));
+                }
                 let vip_upgraded = apply_vip_if_needed(&mut r.stats);
                 if is_brand_new && !vip_upgraded {
                     grant_starter_potions(&mut r.stats);
@@ -6477,7 +6490,6 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 } else {
                     sdef.map(|d| d.aoe_radius()).unwrap_or(0.0)
                 };
-                let player_ar = role.stats.attack_rating();
                 let seed = now ^ ((npc_id as u64) << 12) ^ (role.x as u64);
                 let base_dmg = damage_roll(role.stats.damage_min(), role.stats.damage_max(), seed ^ 0xA55A);
                 let eval_dmg = {
@@ -6497,6 +6509,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     role.stats.snapshot_equip_elem_damage(&mut ev);
                     ev
                 };
+                let player_ar = role.stats.attack_rating_with(eval_dmg.ar_pct);
                 let phys_base = eval_dmg.phys_dmg;
                 let elem_base = eval_dmg.elem_dmg;
                 let elem = eval_dmg.elem;
@@ -10537,11 +10550,11 @@ fail admin_card_denied
         cuiyan_role(&world, |role| {
             (role.world, role.x, role.y) = (53, 6400, 6400);
             role.stats.fight_state = 1;
-            // The blade skills need a Đao: detail 0, particular 1.
-            let mut blade = ItemCatalog::make_horse(7, "Đao", 1, "");
-            (blade.detail, blade.particular) = (0, 1);
-            if world.player_tables.skill_def(skill).is_some_and(|d| d.eqt_limit == 1) {
-                role.stats.equipped[2] = Some(blade);
+            // The weapon that the skill needs: detail 0, particular 0 for a sword and 1 for a Đao.
+            if let Some(kind @ 0..=1) = world.player_tables.skill_def(skill).map(|d| d.eqt_limit) {
+                let mut weapon = ItemCatalog::make_horse(7, "Vũ khí", 1, "");
+                (weapon.detail, weapon.particular) = (0, kind as _);
+                role.stats.equipped[2] = Some(weapon);
             }
         });
         *world.npcs.lock().unwrap() = npcs
@@ -10683,5 +10696,183 @@ fail admin_card_denied
         // At level 20: 227 cold for each inner skill, and 190 physical only with `physicsdamage_v`.
         assert_eq!(roll(113, &passives) - roll(113, &[]), 227);
         assert_eq!(roll(111, &passives) - roll(111, &[]), 227 + 190);
+    }
+
+    /// Refreshes the passive skills of the test role, as the server does on each frame.
+    fn refresh_passives(world: &World) -> bool {
+        cuiyan_role(world, |role| {
+            role.stats.refresh_passives(&world.player_tables, || world.root.lock().unwrap())
+        })
+    }
+
+    #[test]
+    fn wudang_passive_skills_change_the_character() {
+        let Some(world) = cuiyan_world(153, 1) else { return };
+        cuiyan_role(&world, |role| {
+            role.stats.dexterity = 100;
+            role.stats.recalc_equip_bonuses(&world.player_tables);
+        });
+        let read = |world: &World| {
+            cuiyan_role(world, |role| {
+                let b = role.stats.compute_equip_bonuses();
+                (role.stats.attack_rating(), role.stats.mana_max, role.stats.run_speed, b.attack_speed, b.cast_speed, b.mp_regen)
+            })
+        };
+        assert!(!refresh_passives(&world), "153 is not a passive skill");
+        let (ar, mana, run, ..) = read(&world);
+        cuiyan_role(&world, |role| {
+            for (id, level) in [(151, 20), (160, 20), (166, 30)] {
+                role.stats.learn_magic(id, level);
+            }
+        });
+        assert!(refresh_passives(&world));
+        let with = (ar * 172 / 100, mana + mana * 245 / 100, run + run * 60 / 100, 65, 65, 12);
+        assert_eq!(read(&world), with);
+        assert!(!refresh_passives(&world), "nothing changed");
+        // Equipment changes and the end of a timed state keep the passive skills.
+        cuiyan_role(&world, |role| {
+            role.stats.tick_skill_states();
+            role.stats.recalc_equip_bonuses(&world.player_tables);
+        });
+        assert_eq!(read(&world), with);
+        cuiyan_role(&world, |role| [151, 160, 166].map(|id| role.stats.del_magic(id)));
+        assert!(refresh_passives(&world));
+        assert_eq!(read(&world), (ar, mana, run, 0, 0, 0));
+    }
+
+    #[test]
+    fn wudang_toa_vong_vo_nga_pays_damage_with_mana() {
+        // wudang.lua zuowang_wuwo. wudang_quanfa (152) takes a part of it away.
+        for (level, shield, frames, cost) in [(1, 25, 18 * 120, 60), (5, 75, 2387, 81), (20, 99, 18 * 180, 160)] {
+            let Some(world) = cuiyan_world(157, level) else { return };
+            let out = cast_as_cuiyan(&world, 157);
+            assert!(out.contains("ok cast 157"), "{out}");
+            cuiyan_role(&world, |role| {
+                assert_eq!(role.stats.life, 100, "157 is not a heal");
+                assert_eq!(role.stats.mana, 1000 - cost, "level {level}");
+                assert_eq!(role.stats.compute_equip_bonuses().mana_shield_pct, shield, "level {level}");
+                assert_eq!(role.stats.skill_states[0].remaining_frames, frames, "level {level}");
+                role.stats.learn_magic(152, 20);
+            });
+            refresh_passives(&world);
+            cuiyan_role(&world, |role| {
+                assert_eq!(role.stats.compute_equip_bonuses().mana_shield_pct, shield - 25, "level {level} with 152");
+            });
+        }
+    }
+
+    #[test]
+    fn wudang_368_casts_371_from_level_11_and_162_from_level_16() {
+        for (level, start, collide) in
+            [(1, false, false), (10, false, false), (11, true, false), (15, true, false), (16, true, true), (20, true, true)]
+        {
+            let Some(fight) = cuiyan_fight(368, level, &[(60, 0)], 60) else { return };
+            assert_eq!(fight.start.len(), 3);
+            let has = |id: u16| fight.missiles.contains_key(&(id, level));
+            assert_eq!((has(371), has(162)), (start, collide), "level {level}: {:?}", fight.missiles);
+            let sent = |id: u16| fight.lines.iter().any(|l| l.starts_with(&format!("msl {id} ")));
+            assert_eq!((sent(368), sent(371), sent(162)), (true, start, collide), "level {level}");
+        }
+    }
+
+    #[test]
+    fn wudang_365_stays_longer_and_hits_more_often_with_each_level() {
+        // `missle_lifetime_v` 8 at level 1 and 20 at level 20. `DmgInterval` is 4.
+        let hits = |level: i32| Some(cuiyan_fight(365, level, &[(200, 0), (240, 0), (600, 0)], 60)?.hits);
+        let Some(low) = hits(1) else { return };
+        let high = hits(20).unwrap();
+        let times = |hits: &[(u64, u32)], id: u32| hits.iter().filter(|h| h.1 == id).map(|h| h.0).collect::<Vec<_>>();
+        // It starts after 5 frames and hits on each fifth frame. `KMissle::Activate` (`0x0808de30`): it also
+        // explodes at the end of its life, which hits only when the interval is over.
+        assert_eq!(times(&low, 1), [4, 9], "{low:?}");
+        assert_eq!(times(&high, 1), [4, 9, 14, 19, 24], "{high:?}");
+        assert_eq!(times(&high, 1), times(&high, 2), "everyone in the area");
+        assert!(times(&high, 3).is_empty(), "NPC 3 is out of the area");
+    }
+
+    #[test]
+    fn wudang_165_has_one_missile_at_level_1_and_eight_at_level_20() {
+        for (level, count) in [(1, 1), (10, 4), (20, 8)] {
+            let Some(fight) = cuiyan_fight(165, level, &[(150, 0)], 40) else { return };
+            assert_eq!(fight.start.len(), count, "level {level}");
+        }
+    }
+
+    #[test]
+    fn wudang_lightning_stuns_only_with_the_chance_of_the_skill() {
+        let Some(world) = cuiyan_world(153, 20) else { return };
+        // (skill, level, chance %, frames). 153 has no `stun_p`.
+        for (skill, level, pct, frames) in [(153, 20, 0, 0), (365, 1, 10, 1), (365, 20, 20, 6), (164, 20, 55, 20)] {
+            let eval = {
+                let root = world.root.lock().unwrap();
+                let def = world.player_tables.skill_def(skill);
+                crate::player::SkillDef::evaluate_skill_damage(&root, def, skill, 1, level, 7)
+            };
+            assert_eq!((eval.stun_pct, eval.stun_frames), (pct, frames), "skill {skill} level {level}");
+            let stats = cuiyan_role(&world, |role| role.stats.clone());
+            let hit = |npc: &mut crate::combat::NpcInstance, now: u64| {
+                compute_npc_hit_damage(npc, now, "cy", level, &stats, &eval, 0, 10, eval.elem, now * 7919);
+            };
+            let mut stuns = 0;
+            for now in 1000..3000 {
+                let mut npc = crate::aura::tests::make_test_npc(1, 53, 0, 0, 1000);
+                hit(&mut npc, now);
+                if npc.stun_until > now {
+                    stuns += 1;
+                    assert_eq!(npc.stun_until - now, frames);
+                }
+            }
+            let share = stuns as f64 / 20.0;
+            assert!((share - pct as f64).abs() < 4.0, "skill {skill}: {share}% of the hits");
+            // A target that is stunned does not get more time.
+            let mut npc = crate::aura::tests::make_test_npc(1, 53, 0, 0, 1000);
+            npc.stun_until = 5002;
+            for i in 0..50 {
+                compute_npc_hit_damage(&mut npc, 5001, "cy", level, &stats, &eval, 0, 10, eval.elem, i * 7919);
+            }
+            assert_eq!(npc.stun_until, 5002);
+        }
+    }
+
+    #[test]
+    fn wudang_lightning_gets_energy_and_a_higher_minimum() {
+        let Some(world) = cuiyan_world(153, 20) else { return };
+        let stats = cuiyan_role(&world, |role| role.stats.clone());
+        let roll = |skill: u16, passives: &[crate::player::PlayerSkill], energy: i32, seed: u64| {
+            let root = world.root.lock().unwrap();
+            let def = world.player_tables.skill_def(skill);
+            let mut eval = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_energy(
+                &root, Some(&world.player_tables), passives, def, skill, 1, 20, energy, seed,
+            );
+            stats.snapshot_equip_elem_damage(&mut eval);
+            eval.elem_dmg
+        };
+        let learned = |id: u16, level: i32| [crate::player::PlayerSkill { id, level, exp: 0 }];
+        // `CalcLightAttribDamage`: Energy only for the skills without weapon damage.
+        assert_eq!(roll(365, &[], 300, 7) - roll(365, &[], 0, 7), 300);
+        assert_eq!(roll(158, &[], 300, 7) - roll(158, &[], 0, 7), 0);
+        // 152 (`addlightingmagic_v`) adds to the inner skills only.
+        assert_eq!(roll(365, &learned(152, 20), 0, 7) - roll(365, &[], 0, 7), 915);
+        assert_eq!(roll(158, &learned(152, 20), 0, 7), roll(158, &[], 0, 7));
+        // 166 at level 30 has `lightingenhance_p` 100: each roll of 365 (8 to 350) is the maximum.
+        for seed in 1..20 {
+            assert!((8..=350).contains(&roll(365, &[], 0, seed)));
+            assert_eq!(roll(365, &learned(166, 30), 0, seed), 350, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn wudang_attack_rating_of_a_skill_counts_for_that_skill() {
+        let Some(world) = cuiyan_world(368, 20) else { return };
+        let eval = {
+            let root = world.root.lock().unwrap();
+            crate::player::SkillDef::evaluate_skill_damage(&root, world.player_tables.skill_def(368), 368, 1, 20, 7)
+        };
+        assert_eq!(eval.ar_pct, 345);
+        cuiyan_role(&world, |role| {
+            role.stats.dexterity = 100;
+            let base = role.stats.attack_rating();
+            assert_eq!(role.stats.attack_rating_with(eval.ar_pct), base * 445 / 100);
+        });
     }
 }

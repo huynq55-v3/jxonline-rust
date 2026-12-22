@@ -669,3 +669,17 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 | `KNpc::ReceiveDamage(...)` | `0x080a1dd0` | Không có hệ số +25% cho hệ Hỏa; áp giảm kháng ngũ hành tương khắc (`seriesdamage_p`, bảng `0x0808b420`: Kim→Mộc→Thổ→Thủy→Hỏa→Kim); chí mạng chỉ nhân đôi phần vật lý (bỏ cho nội công) | `combat.rs` (`apply_split_resist_channels`), `listen.rs` (`compute_npc_hit_damage`, `hit_deadly_pct`), `pk.rs` (`strike`) |
 | `KNpc::CalcDamage(...)` | `0x0809e790` | Nhân `m_nPKDamageRate` (`pkrate.ini` `rate=20`) cho mọi đòn giữa người chơi | `pk.rs` (`PkConfig::scale`, `strike`) |
 | `skills.txt` (357, 359, 389) | — | `ReqLevel = 80` cho cả 357/359/389; `ChildSkillNum` gốc là 3 (357) và 16 (359); `MisslesForm` trống mặc định = `0` (`Wall`); `Param2 = 65537` là 2 cờ 16-bit chứ không phải khoảng cách px; `addskillexp1` = `1` điểm/lần trúng; sát thương 357/389 = 100% (không có hệ số 80% của VLOFFLINE) | `data/*/settings/Skills.txt`, `player.rs` (`1..=20`, `resolved_at_level`, `mana_cost_at_level`, `skill_exp_gain_at_level`, `skill_exp_to_next_at_level`), `listen.rs` (`spawn_skill_missiles`, `attack`) |
+
+---
+
+## Phần 10 — Bị động, lôi sát, choáng và chính xác của skill (`jx_linux_y`, Võ Đang)
+
+| Hàm C++ (`jx_linux_y`) | Địa chỉ | Hành vi xác minh |
+|---|---|---|
+| `KSkill::CastPassivitySkill` | `0x08100ab0` | Gọi `SetStateSkillEffect` với thời gian `-1`: skill bị động là trạng thái vĩnh viễn, mọi thuộc tính của nó cộng vào nhân vật. Rust: `CharacterStats::refresh_passives`. |
+| `KNpc::CalcLightAttribDamage` | `0x08092960` | `min += (max - min) * m_CurrentLightEnhance / 100`, sau đó nhân `%` cộng dồn. Ngoại công cộng `addlightingdamage_v`. Nội công có lôi sát cộng `addlightingmagic_v` **và điểm Nội công** vào cả min và max. |
+| `KNpc::AppendSkillEffect` | `0x08092d30` | `attrib 57` (`attackrating_p` của skill): chính xác = chính xác hiện tại + chính xác gốc * `%`. Choáng (`72`): cộng tỉ lệ của skill với tỉ lệ của nhân vật, thời gian **chỉ** lấy từ skill. |
+| `KNpc::ReceiveDamage` | `0x080a1dd0` | Choáng khi `Random(100) < tỉ lệ` và mục tiêu **chưa** bị choáng. Không phụ thuộc ngũ hành của skill. |
+| `KSkill::AddMagicAttribute` | `0x081023e0` | `skill_startevent` (`0x10b`): bật khi giá trị 1 lớn hơn 0, skill con là giá trị 3. |
+| `KSkill::CreateMissle` | `0x081030b0` | `missle_lifetime_v` (`0x11`) thay `LifeTime` của đạn theo cấp. |
+| `KMissle::Activate` | `0x0808de30` | Khi hết `LifeTime`, đạn `AutoExplode` gọi `ProcessCollision` thêm một lần. Lần này vẫn bị `DmgInterval` chặn. |
