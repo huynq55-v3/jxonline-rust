@@ -25,7 +25,7 @@ use crate::item::{
 };
 use crate::lua_vm::{LuaDialog, ScriptOutcome, ScriptPlayerView};
 use crate::player::{
-    AbradeKind, CharacterStats, MoveState, PlayerSkill, PlayerTables, SkillStateEntry, StatKind,
+    AbradeKind, CharacterStats, MoveState, PlayerSkill, PlayerTables, SkillDef, SkillStateEntry, StatKind,
 };
 use crate::quest_guide::QuestGuideIndex;
 use crate::region::LoadedMap;
@@ -151,6 +151,15 @@ pub(crate) fn push_to_account(world: &World, acct: &str, line: &str) {
     }
 }
 
+/// Lua attributes of `def` at `level`.
+fn skill_attribs(world: &World, def: &SkillDef, level: i32) -> HashMap<String, (i32, i32, i32)> {
+    let script = def.lvl_set_script.replace('/', "\\");
+    let root = world.root.lock().expect("root");
+    crate::lua_vm::eval_skill_script_attribs(&root, &script, &def.lvl_settings, level)
+        .into_iter()
+        .collect()
+}
+
 /// Re-evaluates persisted timed self-buffs (`skill_states`) via Lua on login/restart
 /// so their stat bonuses in `aura_bonuses` take effect immediately.
 fn restore_timed_buff_bonuses(world: &World, stats: &mut CharacterStats) {
@@ -168,14 +177,7 @@ fn restore_timed_buff_bonuses(world: &World, stats: &mut CharacterStats) {
         if d.skill_style != 2 || d.is_aura || d.lvl_set_script.is_empty() {
             continue;
         }
-        let norm = d.lvl_set_script.replace('/', "\\");
-        let attrs: HashMap<String, (i32, i32, i32)> = {
-            let root = world.root.lock().expect("root");
-            crate::lua_vm::eval_skill_script_attribs(&root, &norm, &d.lvl_settings, lv)
-                .into_iter()
-                .collect()
-        };
-        let (bonus, _) = crate::aura::extract_timed_bonus_from_attrs(&attrs);
+        let (bonus, _) = crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(world, d, lv));
         if bonus != crate::player::AuraStateBonus::default() {
             stats.set_aura_bonus(skill_id, bonus);
             restored_any = true;
@@ -250,9 +252,19 @@ fn action_kind_for_skill(tables: &PlayerTables, skill_id: u16) -> &'static str {
     }
 }
 
+fn tick_life_replenish(role: &mut Role, now: u64) {
+    let cell = crate::replenish::cell_of(role.world, role.x, role.y);
+    let life = role.stats.life_replenish.tick(now, cell);
+    if life > 0 && role.stats.life < role.stats.life_max {
+        role.stats.life = (role.stats.life + life).min(role.stats.life_max);
+        role.stat_dirty = true;
+    }
+}
+
 pub(crate) fn clear_role_effects_on_death(role: &mut Role) {
     role.status.clear();
     role.stats.clear_potion_states();
+    role.stats.life_replenish.clear();
     if !role.stats.skill_states.is_empty() {
         role.stats.skill_states.clear();
         role.stat_dirty = true;
@@ -1397,6 +1409,7 @@ pub fn serve(
                     if role.stats.is_dead() {
                         clear_role_effects_on_death(role);
                     } else {
+                        tick_life_replenish(role, now);
                         role.status.prune_curses(now);
                         if role.status.poison_ticks > 0 && now >= role.status.next_poison_tick {
                             let (_, _, _, _, base_rpois) =
@@ -5977,7 +5990,12 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     );
                 }
             }
-            let mana_cost = sdef.map(|d| d.mana_cost(lv)).unwrap_or(6);
+            let attribs = sdef.map(|d| skill_attribs(world, d, lv)).unwrap_or_default();
+            // `skill_cost_v` in the skill's Lua is the mana cost of the original.
+            let mana_cost = match attribs.get("skill_cost_v") {
+                Some(&(cost, _, _)) => cost.max(0),
+                None => sdef.map(|d| d.mana_cost(lv)).unwrap_or(6),
+            };
             if role.stats.mana < mana_cost {
                 return "fail no_mana\n".to_string();
             }
@@ -6102,7 +6120,16 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 }
                 match skill_id {
                     // Heal / Restore HP+MP (Từ Hàng Phổ Độ, Băng Tâm Thiện Duyên, Phổ Độ Chúng Sinh, Mộng Điệp, Bế Nguyệt Phất Trần)
-                    93 | 269 | 332 | 712 => {
+                    269 => {
+                        let heal = attribs.get("lifereplenish_v").copied().unwrap_or_default();
+                        if let Some(d) = sdef {
+                            let now = world.frames.load(Ordering::Relaxed);
+                            let cell = crate::replenish::cell_of(role.world, role.x, role.y);
+                            role.stats.life_replenish.cast(skill_id, lv, d, heal, now, cell);
+                        }
+                        format!("Thi triển Băng Tâm Trái Ảnh, hồi phục {} Sinh lực mỗi nhịp!", heal.0)
+                    }
+                    93 | 332 | 712 => {
                         let heal = (role.stats.life_max * (20 + lv).min(55)) / 100;
                         role.stats.life = (role.stats.life + heal).min(role.stats.life_max);
                         format!("Thi triển võ công hồi phục +{heal} Sinh lực!")
@@ -6115,19 +6142,8 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     _ => {
                         let applied_lua_buff = if let Some(d) = sdef {
                             if d.skill_style == 2 && !d.lvl_set_script.is_empty() {
-                                let norm = d.lvl_set_script.replace('/', "\\");
-                                let root = world.root.lock().expect("root");
-                                let attrs: HashMap<String, (i32, i32, i32)> =
-                                    crate::lua_vm::eval_skill_script_attribs(
-                                        &root,
-                                        &norm,
-                                        &d.lvl_settings,
-                                        lv,
-                                    )
-                                    .into_iter()
-                                    .collect();
                                 let (bonus, frames) =
-                                    crate::aura::extract_timed_bonus_from_attrs(&attrs);
+                                    crate::aura::extract_timed_bonus_from_attrs(&attribs);
                                 if frames > 0 {
                                     role.stats.apply_skill_state(skill_id, lv, frames);
                                     if bonus != crate::player::AuraStateBonus::default() {
@@ -10182,5 +10198,94 @@ fail admin_card_denied
         assert_eq!(role.stats.bag_genre_count(ITEM_GENRE_TOWNPORTAL), 3);
         let resaved = role.to_role_data("acc");
         assert_eq!(resaved.portals, 0, "migrated counter must be zeroed on save");
+    }
+
+    /// A Thúy Yên role in game that knows `skills`, and runs `cast` for the first one.
+    fn cuiyan_world(skill: u16, level: i32) -> Option<World> {
+        let world = world_with_role("cy")?;
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let stats = &mut accounts.get_mut("cy").unwrap().role.as_mut().unwrap().stats;
+            stats.faction = "翠烟门".into();
+            stats.learn_magic(skill, level);
+            (stats.life_max, stats.life) = (5000, 100);
+            (stats.mana_max, stats.mana) = (1000, 1000);
+        }
+        Some(world)
+    }
+
+    fn cuiyan_role<T>(world: &World, f: impl FnOnce(&mut Role) -> T) -> T {
+        f(world.accounts.lock().unwrap().get_mut("cy").unwrap().role.as_mut().unwrap())
+    }
+
+    fn cast_as_cuiyan(world: &World, skill: u16) -> String {
+        command(&format!("cast {skill}"), &mut Some("cy".to_string()), 1, world)
+    }
+
+    #[test]
+    fn cuiyan_ho_the_han_bang_returns_damage_and_does_not_heal() {
+        for (level, pct, cost) in [(1, 5, 40), (10, 12, 49), (20, 20, 60)] {
+            let Some(world) = cuiyan_world(100, level) else { return };
+            let out = cast_as_cuiyan(&world, 100);
+            assert!(out.contains("ok cast 100"), "{out}");
+            cuiyan_role(&world, |role| {
+                assert_eq!(role.stats.life, 100, "100 is not a heal");
+                assert_eq!(role.stats.mana, 1000 - cost, "level {level}");
+                let bonus = role.stats.compute_equip_bonuses();
+                assert_eq!((bonus.melee_ret_pct, bonus.range_ret_pct), (pct, pct), "level {level}");
+                assert_eq!(role.stats.skill_states[0].remaining_frames, 18 * 120);
+                for _ in 0..18 * 120 {
+                    role.stats.tick_skill_states();
+                }
+                assert_eq!(role.stats.compute_equip_bonuses().melee_ret_pct, 0, "the state ends");
+            });
+        }
+    }
+
+    #[test]
+    fn cuiyan_tuyet_anh_costs_the_mana_of_its_script() {
+        let Some(world) = cuiyan_world(109, 20) else { return };
+        cast_as_cuiyan(&world, 109);
+        cuiyan_role(&world, |role| {
+            assert_eq!(role.stats.mana, 1000 - 140);
+            let bonus = role.stats.compute_equip_bonuses();
+            assert_eq!((bonus.attack_speed, bonus.cast_speed), (65, 65));
+            assert_eq!(role.stats.skill_states[0].remaining_frames, 18 * 180);
+        });
+    }
+
+    /// Life gained in 60 frames when the role casts 269 at frame `start`, and moves at `move_at`.
+    fn cuiyan_heal(level: i32, start: u64, casts: usize, move_at: Option<u64>) -> Option<i32> {
+        let world = cuiyan_world(269, level)?;
+        world.frames.store(start, Ordering::Relaxed);
+        for _ in 0..casts {
+            let out = cast_as_cuiyan(&world, 269);
+            assert!(out.contains("ok cast 269"), "{out}");
+        }
+        Some(cuiyan_role(&world, |role| {
+            assert_eq!(role.stats.life, 100, "no life at the moment of the cast");
+            for now in start + 1..=start + 60 {
+                if move_at == Some(now) {
+                    role.x += 64;
+                }
+                tick_life_replenish(role, now);
+            }
+            role.stats.life - 100
+        }))
+    }
+
+    #[test]
+    fn cuiyan_bang_tam_trai_anh_heals_on_each_ten_frame_beat() {
+        // Missile 111: starts after 5 frames and acts at 5 and 16. Each state covers 9 checks.
+        for (level, amount) in [(1, 130), (10, 400), (20, 700)] {
+            let Some(two_beats) = cuiyan_heal(level, 100, 1, None) else { return };
+            assert_eq!(two_beats, amount * 2, "level {level}: beats at 110 and 120");
+        }
+        // Frame 104: acts at 109 and 120. The states end at 118 and 129, so only beat 110 counts.
+        assert_eq!(cuiyan_heal(20, 104, 1, None), Some(700));
+        // The state of one skill does not stack.
+        assert_eq!(cuiyan_heal(20, 100, 3, None), Some(1400));
+        // The missile stays on its cell, so a role that walks away loses the second state.
+        assert_eq!(cuiyan_heal(20, 100, 1, Some(112)), Some(700));
     }
 }
