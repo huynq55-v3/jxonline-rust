@@ -6,6 +6,7 @@ mod aura;
 mod bishop_link;
 mod boot;
 mod combat;
+mod enchase;
 mod item;
 mod listen;
 mod lua_vm;

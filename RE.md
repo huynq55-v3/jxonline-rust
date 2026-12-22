@@ -697,3 +697,23 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 | Màu dòng trong bảng gợi ý | `CoreClient.dll` `0x10056779`-`0x10056bc7` | Dòng hiện và dòng ẩn đã kích: xanh 100,100,255 (đồ xanh), 170,30,255 (tím), 255,255,0 (Hoàng Kim). Dòng ẩn chưa kích: 120,120,120, 170,135,184, 123,125,90 | `item_hover.rs` (`magic_colors`) |
 | Ô trống | `CoreClient.dll` `0x100566a8` | Mỗi ô trống hiện "Chưa khảm nạm" màu 255,255,0 | `item_hover.rs` (`item_lines`) |
 | `KItem::Script_GetRepairPrice(...)` | `0x0806ef10` | Giá sửa đồ tím nằm trong `script/item/repairitem.lua` của server 6.0. Chưa làm: server Rust còn dùng công thức của đồ xanh | - |
+
+## Phần 13 - Luật khảm nạm (`jx_linux_y`, `1r6q`)
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KProtocolProcess::c2sFoundryRequest(int, BYTE*)` | `0x080f5b30` | Gói tin: loại thao tác 0-6, nguyên liệu chính theo thứ tự ô, tối đa 8 nguyên liệu phụ, cờ xem trước, cấu hình nguyên liệu. Số nguyên liệu chính (`0x08251880`): 3, 3, 3, 3, 2, 3, 8. Gọi `MatchRule`, đúng (9) thì gọi `KScriptEnchaser::EnchaseItem`. Trả về loại, mã kết quả, vật phẩm mới | `enchase.rs` (`request`) |
+| `KFoundryTollgate::MatchRule` và các hàm luật | `0x08164e30`; bảng `0x08258100` | 0 tinh luyện `0x08165420`, 1 nâng Huyền Tinh `0x081673b0`, 2 nâng khoáng thạch `0x081671e0`, 3 trích `0x08166d20`, 4 tạo phôi `0x08166a30`, 5 khảm `0x08166580`, 6 Hoàng Kim (ngoài phạm vi). Thiếu ô: 4. Sai loại: 8. Khác cấp: 5. Khoáng thạch ẩn khác hệ với trang bị: 7. Bản gốc không kiểm tra nguyên liệu phụ ở server; Rust từ chối nguyên liệu phụ sai để người chơi không mất đồ | `lua_vm/enchase.rs` (`EnchaseRules::check`) |
+| `KFoundryTollgate::IsAccord` | `0x08164d30` | So `Genre`, `Quality`, `DetailType`, `PtcType` trong `foundryresdemand.ini` (-1 hoặc bỏ trống là bất kỳ). Chồng nhiều hơn 1 chỉ hợp khi `Stackable=1` | `EnchaseRules::fits` |
+| `KScriptEnchaser::EnchaseItem` | `0x08168680`, `0x08168b30` | Gọi `Compound(chính, phụ, xem trước)` của script trong `compoundscript.txt`, nhận về vật phẩm và mã kết quả | `run_enchase` |
+| `KItemValuator::CalcItemValue` | `0x08169900`, `0x08169d30` | Chọn dòng của `itemvaluescript.txt`, gọi `CalcItemValue(phiên bản, phẩm chất, genre, detail, particular, cấp, hệ, may mắn, 6 cấp dòng, 24 số dòng, tham số)`. Vật phẩm xếp chồng nhân theo số lượng | `item_value` |
+| `ITEM_CalcItemValue`, `AddItemEx`, `RemoveItemByIndex` | `0x0816b470`, `0x0812dd20`, `0x081270e0` | Chỉ sửa bàn khảm nạm tạm, `enchase.rs` chuyển kết quả vào hành trang trong một bước | `lua_vm/enchase.rs` |
+| `GetItemProp`, `GetItemAllParams`, `GetItemParam`, `GetItemMagicAttrib` | `0x081399a0`, `0x0811a1a0`, `0x08117530`, `0x08138770` | Khoáng thạch có thuộc tính giữ mã thuộc tính ở `nGeneratorLevel[0]` | `lua_vm/enchase.rs` |
+| `TabFile_Search` | `0x0815f8b0` | `(file, cột, giá trị, dòng đầu = 2)`, trả về dòng đầu tiên khớp hoặc -1. Cột là tên hoặc số | `lua_vm.rs` |
+
+- Mã vật phẩm của server 6.0 và client SHXT 2006 (`6,1,x`): Huyền Tinh 147, khoáng thạch trống 149-154, khoáng thạch có thuộc tính 200-205. VLOFFLINE dùng mã nhỏ hơn 1.
+- Phí và tỉ lệ nằm trong script. Trong script, phẩm chất 0 là đồ trắng hoặc xanh, 1 là Hoàng Kim, 2 là đồ tím.
+- Trích thuộc tính và tinh luyện luôn thành công: nguyên liệu rẻ nhất cũng đủ giá trị của cấp 1.
+- Bản gốc tạo lại đồ tím từ số ngẫu nhiên cũ nên chỉ số gốc và các dòng cũ không đổi. Rust chép các giá trị đó sang.
+- Giới hạn giá trị mỗi ngày (`GetGlbValue` 32-34) giữ trong bộ nhớ của server.
+- Công tắc `AllowCheTaoDoTim` nằm trong file cấu hình riêng của server 6.0. Rust đặt giá trị 1.

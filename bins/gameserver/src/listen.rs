@@ -7340,6 +7340,20 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             save_account_snapshot(world, &name);
             reply
         }
+        "enchase" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            let reply = crate::enchase::request(world, &name, parts);
+            save_account_snapshot(world, &name);
+            reply
+        }
+        "itemdesc" => {
+            let Some(name) = account.clone() else {
+                return "fail login first\n".to_string();
+            };
+            crate::enchase::describe(world, &name, parts.next())
+        }
         "dropitem" => {
             let Some(name) = account.clone() else {
                 return "fail login first\n".to_string();
@@ -8941,7 +8955,7 @@ fail bag_full
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::Path;
 
@@ -9042,6 +9056,18 @@ fail admin_card_denied
         run(&use_card);
         assert!(run("choose 6").contains("Chọn loại trang bị tím 6 ô trống"));
         assert!(run("choose 0").contains("Đã nhận 1 trang bị"));
+        let ores = |s: &CharacterStats| -> Vec<_> {
+            s.bag.iter().filter(|i| i.is_ore()).map(|i| (i.particular, i.level, i.series, i.ma_levels[0])).collect()
+        };
+        for (choice, count) in [(8, 3), (10, 6)] {
+            run(&use_card);
+            assert!(run("choose 7").contains("Chọn nguyên liệu khảm nạm"));
+            assert!(run(&format!("choose {choice}")).contains(&format!("Đã nhận {count} nguyên liệu")));
+        }
+        run(&use_card);
+        run("choose 7");
+        assert!(run("choose 11").contains("Chọn loại trang bị sẽ khảm"));
+        assert!(run("choose 0").contains("nguyên liệu"));
 
         {
             let accounts = world.accounts.lock().unwrap();
@@ -9051,6 +9077,10 @@ fail admin_card_denied
                 &saved, &world.player_tables, &world.item_catalog, &world.obstacles, (53, 32, 32),
             );
             assert_eq!(restored.stats.have_magic(710), 1);
+            let want = ores(&role.stats);
+            assert!(want.len() > 12 && want[..3] == [(147, 9, 0, 0); 3], "{want:?}");
+            assert!(want[3..9].iter().map(|o| o.0).eq(149..=154) && want[9..].iter().all(|o| o.0 >= 200 && o.3 > 0));
+            assert_eq!(ores(&restored.stats), want, "ores keep their element and attribute");
             // Purple items keep their lines and their empty slots.
             let purple = |s: &CharacterStats| -> Vec<_> {
                 let mut found: Vec<_> = s.bag.iter().filter(|it| it.quality == crate::item::QUALITY_PURPLE)
@@ -9088,29 +9118,29 @@ fail admin_card_denied
             assert_eq!(run("inv"), before);
         };
         leave(run(&use_card));
-        for page in 0..9 {
+        for page in 0..10 {
             leave(open_page(page));
         }
         for option in [3, 4] {
-            open_page(8);
+            open_page(9);
             leave(run(&format!("choose {option}")));
         }
 
-        assert!(open_page(7).contains("cấp hiện tại: 1)"));
+        assert!(open_page(8).contains("cấp hiện tại: 1)"));
         assert!(run("choose 7").contains("stat series=1 level=200 "));
-        open_page(7);
+        open_page(8);
         assert!(run("choose 8").contains("đang ở cấp 200"), "+10 at the highest level");
         assert_eq!((stats().level, stats().skill_points, stats().attr_points), (200, 199, 995));
-        open_page(7);
+        open_page(8);
         let down = run("choose 0");
         assert!(down.contains("level=60 ") && down.contains("skill 710 0 20 120"), "{down}");
-        open_page(7);
+        open_page(8);
         run("choose 9");
         assert_eq!(stats().level, 61);
 
         // Points with a typed amount: only one good number from the right session counts.
         let ask = |option: usize| {
-            assert!(open_page(8).contains("Điểm tiềm năng"));
+            assert!(open_page(9).contains("Điểm tiềm năng"));
             run(&format!("choose {option}"))
         };
         assert!(ask(0).contains("num_input 100000\n"));
@@ -9139,13 +9169,13 @@ fail admin_card_denied
         assert!(run("dlg_number 1").contains("Vượt quá"));
         assert_eq!(stats().cash, 2_000_000_000);
 
-        assert!(open_page(8).contains("Danh vọng"));
+        assert!(open_page(9).contains("Danh vọng"));
         run("choose 3");
         assert!(run("choose 4").contains("repute=500 "));
-        open_page(8);
+        open_page(9);
         run("choose 4");
         assert!(run("choose 0").contains("lead 2 100 "));
-        open_page(8);
+        open_page(9);
         run("choose 4");
         assert!(run("choose 1").contains("num_input 1000000000\n"));
         assert!(run("dlg_number 1000000000").contains("kinh nghiệm lãnh đạo"));
@@ -9188,7 +9218,7 @@ fail admin_card_denied
         assert!(command("choose 4", &mut account, 1, &world).contains("admin_card_denied"));
 
         world.admin_card_accounts.insert("cardtest".into());
-        for cmd in [use_card.as_str(), "choose 8", "choose 0"] {
+        for cmd in [use_card.as_str(), "choose 9", "choose 0"] {
             command(cmd, &mut account, 1, &world);
         }
         world.admin_card_accounts.clear();
@@ -9683,7 +9713,7 @@ fail admin_card_denied
     }
 
     /// A server with the real item tables, no maps, and one role in game.
-    fn world_with_role(acct: &str) -> Option<World> {
+    pub(crate) fn world_with_role(acct: &str) -> Option<World> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         let root = DataRoot::open(path).ok()?;
         let player_tables = PlayerTables::load(&root);

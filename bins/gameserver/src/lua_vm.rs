@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use jx_data::DataRoot;
@@ -259,6 +260,8 @@ type FnType = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type FnGetTop = unsafe extern "C" fn(*mut c_void) -> c_int;
 type FnSetTop = unsafe extern "C" fn(*mut c_void, c_int);
 type FnGetI = unsafe extern "C" fn(*mut c_void, c_int, i64) -> c_int;
+type FnCreateTable = unsafe extern "C" fn(*mut c_void, c_int, c_int);
+type FnSetI = unsafe extern "C" fn(*mut c_void, c_int, i64);
 type FnRawLen = unsafe extern "C" fn(*mut c_void, c_int) -> usize;
 type FnSetHook = unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>, c_int, c_int);
 type FnError = unsafe extern "C" fn(*mut c_void) -> c_int;
@@ -325,6 +328,8 @@ struct LuaLib {
     gettop: FnGetTop,
     settop: FnSetTop,
     geti: FnGetI,
+    createtable: FnCreateTable,
+    seti: FnSetI,
     rawlen: FnRawLen,
     sethook: FnSetHook,
     error: FnError,
@@ -410,6 +415,8 @@ fn lua_lib() -> Result<&'static LuaLib, String> {
                 gettop: sym!(b"lua_gettop\0"),
                 settop: sym!(b"lua_settop\0"),
                 geti: sym!(b"lua_geti\0"),
+                createtable: sym!(b"lua_createtable\0"),
+                seti: sym!(b"lua_seti\0"),
                 rawlen: sym!(b"lua_rawlen\0"),
                 sethook: sym!(b"lua_sethook\0"),
                 error: sym!(b"lua_error\0"),
@@ -1424,11 +1431,13 @@ struct ScriptCtx<'a> {
     tables: &'a PlayerTables,
     loaded_worlds: &'a HashMap<i32, (i32, i32)>,
     included: HashSet<String>,
-    tab_files: HashMap<String, TabFileData>,
+    tab_files: HashMap<String, Rc<TabFileData>>,
     player: &'a mut ScriptPlayerView,
     outcome: ScriptOutcome,
     /// Engine string stack used by `PushString` / `AppendString` / `ReplaceString` / `PopString`.
     str_stack: Vec<String>,
+    /// Items on the enchasing table; only set while a script of `script/item/compound` runs.
+    bench: Option<enchase::Bench<'a>>,
 }
 
 unsafe fn get_ctx<'a>(l: *mut c_void) -> Option<&'a mut ScriptCtx<'a>> {
@@ -1461,6 +1470,9 @@ macro_rules! lua_cb {
         }
     };
 }
+
+mod enchase;
+pub use enchase::{describe_item, run_enchase, EnchaseEnv, EnchaseType, MAX_EXTRA, RESULT_UNKNOWN};
 
 fn split_opt(raw: &str) -> (String, String) {
     match raw.split_once('/') {
@@ -3316,6 +3328,7 @@ fn register_jx_api(st: &LuaState) {
         ("ST_SyncMiniMapObj", cb_st_sync_minimap_obj),
         ("TabFile_Load", cb_tabfile_load),
         ("TabFile_GetCell", cb_tabfile_get_cell),
+        ("TabFile_Search", cb_tabfile_search),
         ("TabFile_GetRowCount", cb_tabfile_get_row_count),
         ("GetExp", cb_get_exp),
         ("GetPK", cb_get_pk),
@@ -3364,7 +3377,7 @@ thread_local! {
     /// Dialog callbacks such as `#g_DailogBack(n)` read tables filled by `main`.
     static SCRIPT_VMS: RefCell<HashMap<String, LuaState>> = RefCell::new(HashMap::new());
     /// `TabFile_Load` tables live in the engine, so later callbacks can still read them.
-    static TAB_FILES: RefCell<HashMap<String, TabFileData>> = RefCell::new(HashMap::new());
+    static TAB_FILES: RefCell<HashMap<String, Rc<TabFileData>>> = RefCell::new(HashMap::new());
 }
 
 fn script_cache_key(script_vpath: &str) -> String {
@@ -3438,6 +3451,7 @@ fn run_loaded_script(
         player,
         outcome: ScriptOutcome::default(),
         str_stack: Vec::new(),
+        bench: None,
     };
     ctx.included
         .insert(script_vpath.trim().replace('/', "\\").to_ascii_lowercase());
@@ -3697,7 +3711,7 @@ lua_cb!(cb_tabfile_load, |ctx, lib, l| {
     };
     match ctx.root.read_text(&resolved) {
         Ok(text) => {
-            let data = TabFileData { rows: parse_tab_rows(&text) };
+            let data = Rc::new(TabFileData { rows: parse_tab_rows(&text) });
             ctx.tab_files.insert(key, data.clone());
             if let Some(a) = alias {
                 ctx.tab_files.insert(a, data);
@@ -3757,7 +3771,37 @@ lua_cb!(cb_tabfile_get_cell, |ctx, lib, l| {
         })
         .map(|s| s.as_str())
         .unwrap_or("");
-    push_str(lib, l, val);
+    // `KTabFile::GetString` answers the fourth argument for a missing or empty cell.
+    match read_str(lib, l, 4) {
+        Some(default) if val.is_empty() => push_str(lib, l, &default),
+        _ => push_str(lib, l, val),
+    }
+    1
+});
+
+// `TabFile_Search(file, column, value, first_row = 2)` (`0x0815f8b0`): the first row, or -1.
+lua_cb!(cb_tabfile_search, |ctx, lib, l| {
+    let key = read_str(lib, l, 1).unwrap_or_default().trim().replace('/', "\\").to_ascii_lowercase();
+    let want = read_str(lib, l, 3).unwrap_or_default();
+    let want_num = ((lib.lua_type)(l, 3) == LUA_TNUMBER).then(|| (lib.tonumberx)(l, 3, ptr::null_mut()) as i64);
+    let first = if (lib.gettop)(l) >= 4 { (lib.tointegerx)(l, 4, ptr::null_mut()).max(1) } else { 2 };
+    let row = ctx.tab_files.get(&key).and_then(|t| {
+        let col = if (lib.lua_type)(l, 2) == LUA_TNUMBER {
+            usize::try_from((lib.tointegerx)(l, 2, ptr::null_mut()) - 1).ok()?
+        } else {
+            let name = read_str(lib, l, 2)?;
+            t.rows.first()?.iter().position(|h| h.eq_ignore_ascii_case(name.trim()))?
+        };
+        t.rows.iter().enumerate().skip(first as usize - 1).find_map(|(i, r)| {
+            let cell = r.get(col)?;
+            let hit = match want_num {
+                Some(n) => cell.parse::<i64>() == Ok(n),
+                None => *cell == want,
+            };
+            hit.then_some(i as i64 + 1)
+        })
+    });
+    (lib.pushinteger)(l, row.unwrap_or(-1));
     1
 });
 
@@ -5850,6 +5894,7 @@ end
             player: &mut pv,
             outcome: ScriptOutcome::default(),
             str_stack: Vec::new(),
+            bench: None,
         };
         unsafe {
             let lib = ctx.lib;

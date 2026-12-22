@@ -55,6 +55,8 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/droprate/*.ini`, `settings/item/npcdroprate.ini`, `armydroprate.ini` | Tỉ lệ rơi đồ/tiền | `SHXT 2006` / `Server 6.0` | |
 | `settings/faction/门派设定.ini` | Thiết lập 10 môn phái | `SHXT 2006` | |
 | `settings/item/*.txt`, `AbradeRate.ini`, `004/goldequip.txt`, `004/magicattrib_ge.txt`, `004/magicattriblevel.txt` (đồ tím; client SHXT 2006 không có, chép từ `settings/item/004/` của server 6.0) | Bảng item, thuộc tính ma pháp, HKMP, độ bền | `SHXT 2006` / `Server 6.0` | |
+| `settings/item/compoundscript.txt`, `itemvaluescript.txt`, `foundryresdemand.ini`, `004/magicattriblevel_index.txt`, `004/itemvalue/*.txt` | Khảm nạm: script của từng thao tác, script giá trị, nguyên liệu của từng ô, bảng giá trị | `Server 6.0` | Client SHXT 2006 không có |
+| `script/item/compound/*.lua`, `script/item/itemvalue/*.lua`, `script/item/{prop_ore,primitive_ore,xuanjing_kuangshi}.lua` | Luật khảm nạm, giá trị vật phẩm, mô tả Huyền Tinh và khoáng thạch | `Server 6.0` | Client SHXT 2006 không có |
 | `settings/npc/NpcGoldTemplate.txt`, `PKRate.ini`, `player/*` | Quái Hoàng Kim, tỉ lệ PK, `BaseValue.ini`, `NewPlayerBaseAttribute.ini`, `PKPunish.txt`, `level_add.txt`, `level_exp.txt`, `level_lead_exp.txt` | `SHXT 2006` / `Server 6.0` | |
 | `settings/npcres/人物类型.txt` | Loại hình nhân vật | `SHXT 2006` | |
 | `settings/obj/MoneyObj.txt`, `ObjData.txt` | Vật thể tiền & obj trên map | `SHXT 2006` | |
@@ -187,6 +189,7 @@ gameserver (bins/gameserver/src/)
 │                                              └── (runtime) script NPC / obj / trap nhúng trong region
 ├── item.rs (vật phẩm, shop, drop rate)
 │   ├── settings/item/004/goldequip.txt, 004/magicattrib_ge.txt, 004/magicattriblevel.txt
+│   ├── settings/item/{compoundscript,itemvaluescript}.txt, foundryresdemand.ini, 004/itemvalue/*.txt (khảm nạm, qua lua_vm)
 │   ├── settings/item/magicscript.txt      ──► 5 file script/item/*.lua hiện có trên đĩa
 │   ├── settings/item/npcdroprate.ini, armydroprate.ini
 │   └── (dùng chung các bảng item/*, buysell.txt, goods.txt, npcs.txt, maplist.ini, objdata.txt)

@@ -146,6 +146,8 @@ enum Page {
     Horses(usize),
     Blue(usize),
     Purple { filled: bool },
+    Ores,
+    AttributeOres,
     Levels,
     Points,
     Repute,
@@ -167,6 +169,12 @@ enum Action {
     Horse { particular: u16, level: i32 },
     Blue(u8),
     Purple { detail: u8, filled: bool },
+    /// Three Huyền Tinh of one level.
+    Stones(i32),
+    /// One empty ore for each slot.
+    EmptyOres,
+    /// One level-10 ore for each slot, for one kind of item.
+    AttributeOres(u8),
     SetLevel(i32),
     AddLevels(i32),
     Ask(Points),
@@ -307,6 +315,7 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                 ("Trang bị xanh ngẫu nhiên".into(), Action::Open(Page::Blue(0))),
                 ("Trang bị tím ngẫu nhiên".into(), Action::Open(Page::Purple { filled: true })),
                 ("Trang bị tím 6 ô trống".into(), Action::Open(Page::Purple { filled: false })),
+                ("Huyền Tinh và khoáng thạch".into(), Action::Open(Page::Ores)),
                 ("Chọn cấp".into(), Action::Open(Page::Levels)),
                 ("Nhận điểm".into(), Action::Open(Page::Points)),
                 ("Đổi hệ & Môn phái".into(), Action::Open(Page::Series)),
@@ -436,6 +445,20 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                 paginated(page, options, Page::Blue),
             )
         }
+        Page::Ores => (
+            "Chọn nguyên liệu khảm nạm (khoáng thạch theo hệ nhân vật)",
+            (1..=10)
+                .map(|lv| (format!("3 Huyền Tinh cấp {lv}"), Action::Stones(lv)))
+                .chain([
+                    ("6 khoáng thạch trống".into(), Action::EmptyOres),
+                    ("Khoáng thạch có thuộc tính cấp 10".into(), Action::Open(Page::AttributeOres)),
+                ])
+                .collect(),
+        ),
+        Page::AttributeOres => (
+            "Chọn loại trang bị sẽ khảm",
+            PURPLE_KINDS.map(|detail| (BLUE_SLOTS[detail as usize].into(), Action::AttributeOres(detail))).into(),
+        ),
         Page::Purple { filled } => (
             if filled { "Chọn loại trang bị tím" } else { "Chọn loại trang bị tím 6 ô trống" },
             PURPLE_KINDS
@@ -787,12 +810,22 @@ fn grant(role: &mut Role, world: &World, action: Action) -> (String, bool) {
         Action::Purple { detail, filled } => catalog
             .make_card_purple(detail, role.stats.series, filled, next_uid(world))
             .map(|item| vec![item]),
+        Action::Stones(level) => {
+            (0..3).map(|_| catalog.make_ore(1, 147, level, 0, 0, next_uid(world))).collect()
+        }
+        Action::EmptyOres => {
+            (149..=154).map(|kind| catalog.make_ore(1, kind, 1, role.stats.series, 0, next_uid(world))).collect()
+        }
+        Action::AttributeOres(detail) => {
+            Some(catalog.make_card_ores(detail, role.stats.series, || next_uid(world)))
+        }
         _ => unreachable!(),
     };
     let Some(items) = items.filter(|items| !items.is_empty()) else {
         return ("dlg_close\nmsg Thiếu dữ liệu trang bị.\n".into(), false);
     };
     let count = items.len();
+    let what = if items[0].is_ore() { "nguyên liệu" } else { "trang bị" };
     // Stage placement so an interrupted grant or a full bag cannot leave part of a set behind.
     let mut staged = role.stats.clone();
     for item in items {
@@ -806,7 +839,7 @@ fn grant(role: &mut Role, world: &World, action: Action) -> (String, bool) {
     role.stats.bag = staged.bag;
     (
         format!(
-            "dlg_close\nmsg Đã nhận {count} trang bị.\n{}",
+            "dlg_close\nmsg Đã nhận {count} {what}.\n{}",
             role.stats.inv_lines()
         ),
         true,
