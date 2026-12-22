@@ -286,7 +286,13 @@ settings/task/missions.txt                                 [từ boot.rs]
 
 ## Dữ liệu cho nhiệm vụ Thúy Yên (14 map, 60 script)
 
-`data/` không nằm trong git, nên mỗi máy phải tự thêm phần này.
+`data/` không nằm trong git, nên mỗi máy phải tự thêm phần này. Thiếu phần này server và client vẫn chạy, chỉ không vào được các map của nhiệm vụ. Chạy một lệnh, với đường dẫn đến client `SHXT 2006` và server 6.0:
+
+```bash
+python3 scripts/sync_thuy_yen.py "$HOME/SHXT 2006" $HOME/jxser_6_bachkim/server1
+```
+
+Lệnh này cần `data/client` và `data/server` có sẵn, và chạy lại nhiều lần vẫn an toàn. Nó làm các việc sau:
 
 - **Map** 160, 161, 163-173 và 230. Địa hình và sprite lấy từ `SHXT 2006`. File `*_region_s.dat` (NPC, vật thể, trap) lấy từ Server 6.0, vì client không có:
 
