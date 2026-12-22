@@ -25,7 +25,7 @@ use crate::item::{
 };
 use crate::lua_vm::{LuaDialog, ScriptOutcome, ScriptPlayerView};
 use crate::player::{
-    AbradeKind, CharacterStats, MoveState, PlayerSkill, PlayerTables, SkillStateEntry, StatKind,
+    AbradeKind, CharacterStats, MoveState, PlayerSkill, PlayerTables, SkillDef, SkillStateEntry, StatKind,
 };
 use crate::quest_guide::QuestGuideIndex;
 use crate::region::LoadedMap;
@@ -151,6 +151,15 @@ pub(crate) fn push_to_account(world: &World, acct: &str, line: &str) {
     }
 }
 
+/// Lua attributes of `def` at `level`.
+fn skill_attribs(world: &World, def: &SkillDef, level: i32) -> HashMap<String, (i32, i32, i32)> {
+    let script = def.lvl_set_script.replace('/', "\\");
+    let root = world.root.lock().expect("root");
+    crate::lua_vm::eval_skill_script_attribs(&root, &script, &def.lvl_settings, level)
+        .into_iter()
+        .collect()
+}
+
 /// Re-evaluates persisted timed self-buffs (`skill_states`) via Lua on login/restart
 /// so their stat bonuses in `aura_bonuses` take effect immediately.
 fn restore_timed_buff_bonuses(world: &World, stats: &mut CharacterStats) {
@@ -168,14 +177,7 @@ fn restore_timed_buff_bonuses(world: &World, stats: &mut CharacterStats) {
         if d.skill_style != 2 || d.is_aura || d.lvl_set_script.is_empty() {
             continue;
         }
-        let norm = d.lvl_set_script.replace('/', "\\");
-        let attrs: HashMap<String, (i32, i32, i32)> = {
-            let root = world.root.lock().expect("root");
-            crate::lua_vm::eval_skill_script_attribs(&root, &norm, &d.lvl_settings, lv)
-                .into_iter()
-                .collect()
-        };
-        let (bonus, _) = crate::aura::extract_timed_bonus_from_attrs(&attrs);
+        let (bonus, _) = crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(world, d, lv));
         if bonus != crate::player::AuraStateBonus::default() {
             stats.set_aura_bonus(skill_id, bonus);
             restored_any = true;
@@ -250,9 +252,19 @@ fn action_kind_for_skill(tables: &PlayerTables, skill_id: u16) -> &'static str {
     }
 }
 
+fn tick_life_replenish(role: &mut Role, now: u64) {
+    let cell = crate::replenish::cell_of(role.world, role.x, role.y);
+    let life = role.stats.life_replenish.tick(now, cell);
+    if life > 0 && role.stats.life < role.stats.life_max {
+        role.stats.life = (role.stats.life + life).min(role.stats.life_max);
+        role.stat_dirty = true;
+    }
+}
+
 pub(crate) fn clear_role_effects_on_death(role: &mut Role) {
     role.status.clear();
     role.stats.clear_potion_states();
+    role.stats.life_replenish.clear();
     if !role.stats.skill_states.is_empty() {
         role.stats.skill_states.clear();
         role.stat_dirty = true;
@@ -877,9 +889,15 @@ pub(crate) struct ActiveMissile {
     pub col_vanish: bool,
     pub col_follow_target: bool,
     pub auto_explode: bool,
+    /// Height and vertical speed in 1/1024 px. They change only when `z_acc` is not 0.
+    pub height: i64,
+    pub z_speed: i64,
+    pub z_acc: i64,
     pub fly_event_time: u32,
     pub client_send: bool,
     pub by_missle: bool,
+    /// The skill at the level of the cast: child skills and their level come from here.
+    pub def: Arc<SkillDef>,
     pub event_depth: u8,
     pub hit_ids: Vec<u32>,
     pub player_ar: i32,
@@ -1397,6 +1415,7 @@ pub fn serve(
                     if role.stats.is_dead() {
                         clear_role_effects_on_death(role);
                     } else {
+                        tick_life_replenish(role, now);
                         role.status.prune_curses(now);
                         if role.status.poison_ticks > 0 && now >= role.status.next_poison_tick {
                             let (_, _, _, _, base_rpois) =
@@ -2331,7 +2350,10 @@ fn spawn_skill_missiles(
     event_depth: u8,
     now: u64,
 ) {
-    let count = sdef.child_skill_num.max(1) as usize;
+    let num = sdef.child_skill_num.max(1) as usize;
+    // `KSkill::CastZone` (`0x08107340`): `num` missiles on each side of a square.
+    let count = if matches!(sdef.missles_form, 5 | 6) { num * num } else { num };
+    let def = Arc::new(sdef.clone());
     let speed = sdef.missle_speed.max(0) as f64;
     let base_life = sdef.missle_life_time.max(1) as u32;
     // In `jx_linux_y`, `Param2 == 65537` (`0x0001_0001`) encodes two 16-bit flags for
@@ -2351,6 +2373,7 @@ fn spawn_skill_missiles(
     let collid_radius = (sdef.missle_collid_range.max(1) as f64 * 0.5 * 32.0).max(24.0);
     let dmg_radius = (sdef.missle_dmg_range.max(1) as f64 * 0.5 * 32.0).max(collid_radius);
     let dmg_interval = sdef.missle_dmg_interval;
+    let mut lines = String::new();
     let mut missiles = world.missiles.lock().expect("missiles");
     for i in 0..count {
         let mseed = seed ^ (i as u64).wrapping_mul(0x9E37_79B9);
@@ -2375,12 +2398,9 @@ fn spawn_skill_missiles(
             }
             // 2: SKILL_MF_Spread — fan spread around aim direction
             2 => {
-                let step_rad = if sdef.param1 > 0 {
-                    (sdef.param1 as f64).to_radians().clamp(0.08, 0.45)
-                } else {
-                    12.0_f64.to_radians()
-                };
-                let offset = (i as f64 - (count as f64 - 1.0) * 0.5) * step_rad;
+                // `KSkill::CastSpread` (`0x08105f00`): `Param1` counts 1/64 of a circle.
+                let step_rad = sdef.param1 as f64 * std::f64::consts::TAU / 64.0;
+                let offset = (i as f64 - (num / 2) as f64) * step_rad;
                 let ang = base_angle + offset;
                 let px = origin_x as f64 + ang.cos() * first_step;
                 let py = origin_y as f64 + ang.sin() * first_step;
@@ -2411,21 +2431,18 @@ fn spawn_skill_missiles(
                 let py = aim_y as f64 + ang.sin() * r;
                 (px, py, ang, aim_x as f64, aim_y as f64, r)
             }
-            // 5: SKILL_MF_Zone / 6: SKILL_MF_AtTarget — anchored around target
+            // 5: SKILL_MF_Zone / 6: SKILL_MF_AtTarget: square of cells around the target.
             5 | 6 => {
-                let r = if i == 0 || count == 1 {
-                    0.0
-                } else {
-                    (sdef.param1.abs().max(32)) as f64
-                };
-                let ang = if i == 0 {
-                    0.0
-                } else {
-                    std::f64::consts::TAU * ((i - 1) as f64 / (count - 1).max(1) as f64)
-                };
-                let px = aim_x as f64 + ang.cos() * r;
-                let py = aim_y as f64 + ang.sin() * r;
-                (px, py, ang, aim_x as f64, aim_y as f64, r)
+                let (row, col) = (i / num, i % num);
+                let half = (num / 2) as i64;
+                let far = (row as i64 - half).pow(2) + (col as i64 - half).pow(2);
+                if sdef.param1 == 1 && far > (num * num / 4) as i64 {
+                    continue;
+                }
+                let start = if num == 1 { 0.0 } else { -(num as f64) * 16.0 };
+                let px = aim_x as f64 + start + col as f64 * 32.0;
+                let py = aim_y as f64 + start + row as f64 * 32.0;
+                (px, py, base_angle, aim_x as f64, aim_y as f64, 0.0)
             }
             // 7: SKILL_MF_AtFirer — anchored at caster
             7 => (
@@ -2473,11 +2490,15 @@ fn spawn_skill_missiles(
             collid_radius,
             dmg_radius,
             dmg_interval,
-            next_dmg_tick: if dmg_interval > 0 { now } else { u64::MAX },
+            next_dmg_tick: now,
             is_range_dmg: sdef.missle_is_range_dmg,
             col_vanish: sdef.missle_col_vanish,
             col_follow_target: sdef.missle_col_follow_target,
             auto_explode: sdef.missle_auto_explode,
+            height: (sdef.missle_height as i64) << 10,
+            z_speed: sdef.missle_z_speed as i64,
+            z_acc: sdef.missle_z_acc as i64,
+            def: def.clone(),
             fly_event_time: sdef.fly_event_time.max(0) as u32,
             client_send: sdef.client_send,
             by_missle: sdef.by_missle,
@@ -2492,7 +2513,21 @@ fn spawn_skill_missiles(
             eval_dmg: eval_dmg.clone(),
             prev_temps,
         });
+        if is_synced_missile_skill(skill_id) {
+            let (vx, vy) = (ca * speed, sa * speed);
+            lines.push_str(&format!("msl {skill_id} {sx:.1} {sy:.1} {vx:.3} {vy:.3} {start_life_time} {base_life}\n"));
+        }
     }
+    drop(missiles);
+    if !lines.is_empty() {
+        push_to_world_others(world, "", world_id, &lines);
+    }
+}
+
+/// Skills whose missiles the client draws from `msl` / `mend` lines, not from its own rules:
+/// Thúy Yên 336 and 337 and the child skills that they cast from level 11.
+fn is_synced_missile_skill(skill_id: u16) -> bool {
+    matches!(skill_id, 336 | 337 | 338 | 382)
 }
 
 /// Spawns radial ring (`MisslesForm == 3`, `KSkill::CastCircle`) active missiles
@@ -2554,11 +2589,75 @@ struct PendingMissleEvent {
     launcher_y: i32,
     origin_x: i32,
     origin_y: i32,
+    aim_x: i32,
+    aim_y: i32,
     target_npc_id: Option<u32>,
     player_ar: i32,
     seed: u64,
     prev_temps: [i32; 3],
     event_depth: u8,
+}
+
+/// Casts a child skill (`StartEvent` / `FlyEvent` / `CollideEvent` / `VanishedEvent`) at its level.
+fn cast_event_skill(world: &World, ev: &PendingMissleEvent, now: u64) {
+    let Some(esdef) = world.player_tables.skill_def(ev.event_skill_id) else {
+        return;
+    };
+    let esdef = &{
+        let root = world.root.lock().expect("root");
+        esdef.resolved_at_level(&root, ev.event_skill_lv)
+    };
+    let eval_dmg = {
+        let accounts = world.accounts.lock().expect("accounts");
+        let Some(role) = accounts.get(&ev.acct).and_then(|a| a.role.as_ref()) else {
+            return;
+        };
+        let base_dmg = damage_roll(
+            role.stats.damage_min(),
+            role.stats.damage_max(),
+            ev.seed ^ 0xA55A,
+        );
+        let root = world.root.lock().expect("root");
+        let boosted = role.stats.skills_with_equip_bonus(&world.player_tables);
+        let mut dmg = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_energy(
+            &root,
+            Some(&world.player_tables),
+            &boosted,
+            Some(esdef),
+            ev.event_skill_id,
+            base_dmg,
+            ev.event_skill_lv,
+            role.stats.energy,
+            ev.seed ^ 0x5A5A,
+        );
+        role.stats.snapshot_equip_elem_damage(&mut dmg);
+        dmg
+    };
+    spawn_skill_missiles(
+        world,
+        &ev.acct,
+        ev.world_id,
+        ev.event_skill_id,
+        ev.launcher_x,
+        ev.launcher_y,
+        ev.origin_x,
+        ev.origin_y,
+        ev.aim_x,
+        ev.aim_y,
+        ev.target_npc_id,
+        ev.event_skill_lv,
+        esdef,
+        ev.player_ar,
+        ev.seed,
+        esdef.is_use_ar,
+        eval_dmg.phys_dmg,
+        eval_dmg.elem_dmg,
+        eval_dmg.elem,
+        &eval_dmg,
+        ev.prev_temps,
+        ev.event_depth,
+        now,
+    );
 }
 
 /// Advances active missiles by 1 tick (18 FPS) and resolves movement, barriers,
@@ -2591,10 +2690,7 @@ fn tick_missiles(world: &World, now: u64) {
         if m.event_depth >= 2 {
             return;
         }
-        let Some(sdef) = world.player_tables.skill_def(m.skill_id) else {
-            return;
-        };
-        let Some((esid, elv)) = sdef.event_skill_for(kind, m.skill_lv) else {
+        let Some((esid, elv)) = m.def.event_skill_for(kind, m.skill_lv) else {
             return;
         };
         let (ox, oy) = if m.by_missle {
@@ -2611,6 +2707,8 @@ fn tick_missiles(world: &World, now: u64) {
             launcher_y: role_y,
             origin_x: ox,
             origin_y: oy,
+            aim_x: ox,
+            aim_y: oy,
             target_npc_id: hit_npc.or(m.target_npc_id),
             player_ar: m.player_ar,
             seed: m.seed ^ ((esid as u64) << 8) ^ now,
@@ -2742,16 +2840,28 @@ fn tick_missiles(world: &World, now: u64) {
                 vanished = true;
             }
 
-            // `m_ulDamageInterval`: allow periodic DoT zones / fire walls to re-hit.
-            if m.dmg_interval > 0 && now >= m.next_dmg_tick {
+            // `KMissle::OnFly` (`0x0808d8e0`): fall. On the ground the missile ends.
+            let mut landed = false;
+            if m.z_acc != 0 {
+                m.height += m.z_speed;
+                m.z_speed -= m.z_acc;
+                landed = (m.height >> 10) <= 0;
+            }
+            // `KMissle::CheckCollision` (`0x0808ca60`): a missile high in the air hits nobody.
+            let in_reach = !landed && (m.height >> 10) <= 20;
+
+            // `KMissle::ProcessCollision` (`0x0808c950`): one `DmgInterval` gate for the missile.
+            // It moves forward also when the missile hits nobody.
+            let explodes = m.auto_explode && (landed || m.life_left == 0);
+            let gate_open = m.dmg_interval == 0 || now > m.next_dmg_tick;
+            if m.dmg_interval > 0 && gate_open && (in_reach || explodes) {
                 m.hit_ids.clear();
                 m.next_dmg_tick = now + m.dmg_interval as u64;
             }
 
-            // Periodic `FlyEvent` every `FlyEventTime` ticks after `start_life_time`.
+            // Periodic `FlyEvent` every `FlyEventTime` ticks from `start_life_time` (`0x0808de30`).
             if !vanished
                 && m.fly_event_time > 0
-                && m.age > m.start_life_time
                 && (m.age - m.start_life_time) % m.fly_event_time == 0
             {
                 queue_event(
@@ -2769,7 +2879,7 @@ fn tick_missiles(world: &World, now: u64) {
             let mut collided_npc: Option<u32> = None;
             // Mirrors `KMissle::ProcessCollision()` (`0x0808ca10`): only resolve server collision
             // when `m_byClientSend == 0`.
-            if !vanished && !m.client_send {
+            if !vanished && !m.client_send && in_reach && gate_open {
                 for npc in npcs.iter_mut() {
                     if npc.world != m.world_id || npc.kind != 0 || npc.state.is_dead() {
                         continue;
@@ -2915,7 +3025,10 @@ fn tick_missiles(world: &World, now: u64) {
             }
 
             // On vanish or expiry, optionally trigger range/explosion damage around `(mx, my)`.
-            if (vanished && m.is_range_dmg) || (!vanished && m.life_left == 0 && m.auto_explode) {
+            if !m.client_send
+                && gate_open
+                && ((vanished && m.is_range_dmg) || (!vanished && explodes))
+            {
                 for npc in npcs.iter_mut() {
                     if npc.world != m.world_id || npc.kind != 0 || npc.state.is_dead() {
                         continue;
@@ -3022,7 +3135,10 @@ fn tick_missiles(world: &World, now: u64) {
                 }
             }
 
-            if vanished || m.life_left == 0 {
+            if (vanished || landed) && m.life_left > 0 && is_synced_missile_skill(m.skill_id) {
+                hit_fx.push((m.world_id, format!("mend {} {mx} {my}\n", m.skill_id)));
+            }
+            if vanished || landed || m.life_left == 0 {
                 queue_event(
                     &mut events,
                     &m,
@@ -3047,60 +3163,7 @@ fn tick_missiles(world: &World, now: u64) {
     }
     // Spawn queued child-skill events (`StartEvent`/`FlyEvent`/`CollideEvent`/`VanishedEvent`).
     for ev in events {
-        let Some(esdef) = world.player_tables.skill_def(ev.event_skill_id) else {
-            continue;
-        };
-        let eval_dmg = {
-            let accounts = world.accounts.lock().expect("accounts");
-            let Some(role) = accounts.get(&ev.acct).and_then(|a| a.role.as_ref()) else {
-                continue;
-            };
-            let base_dmg = damage_roll(
-                role.stats.damage_min(),
-                role.stats.damage_max(),
-                ev.seed ^ 0xA55A,
-            );
-            let root = world.root.lock().expect("root");
-            let boosted = role.stats.skills_with_equip_bonus(&world.player_tables);
-            let mut dmg = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_energy(
-                &root,
-                Some(&world.player_tables),
-                &boosted,
-                Some(esdef),
-                ev.event_skill_id,
-                base_dmg,
-                ev.event_skill_lv,
-                role.stats.energy,
-                ev.seed ^ 0x5A5A,
-            );
-            role.stats.snapshot_equip_elem_damage(&mut dmg);
-            dmg
-        };
-        spawn_skill_missiles(
-            world,
-            &ev.acct,
-            ev.world_id,
-            ev.event_skill_id,
-            ev.launcher_x,
-            ev.launcher_y,
-            ev.origin_x,
-            ev.origin_y,
-            ev.origin_x,
-            ev.origin_y,
-            ev.target_npc_id,
-            ev.event_skill_lv,
-            esdef,
-            ev.player_ar,
-            ev.seed,
-            esdef.is_use_ar,
-            eval_dmg.phys_dmg,
-            eval_dmg.elem_dmg,
-            eval_dmg.elem,
-            &eval_dmg,
-            ev.prev_temps,
-            ev.event_depth,
-            now,
-        );
+        cast_event_skill(world, &ev, now);
     }
     for (wid, line) in &hit_fx {
         push_to_world_others(world, "", *wid, line);
@@ -6051,7 +6114,12 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     );
                 }
             }
-            let mana_cost = sdef.map(|d| d.mana_cost(lv)).unwrap_or(6);
+            let attribs = sdef.map(|d| skill_attribs(world, d, lv)).unwrap_or_default();
+            // `skill_cost_v` in the skill's Lua is the mana cost of the original.
+            let mana_cost = match attribs.get("skill_cost_v") {
+                Some(&(cost, _, _)) => cost.max(0),
+                None => sdef.map(|d| d.mana_cost(lv)).unwrap_or(6),
+            };
             if role.stats.mana < mana_cost {
                 return "fail no_mana\n".to_string();
             }
@@ -6171,7 +6239,16 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 }
                 match skill_id {
                     // Heal / Restore HP+MP (Từ Hàng Phổ Độ, Băng Tâm Thiện Duyên, Phổ Độ Chúng Sinh, Mộng Điệp, Bế Nguyệt Phất Trần)
-                    93 | 269 | 332 | 712 => {
+                    269 => {
+                        let heal = attribs.get("lifereplenish_v").copied().unwrap_or_default();
+                        if let Some(d) = sdef {
+                            let now = world.frames.load(Ordering::Relaxed);
+                            let cell = crate::replenish::cell_of(role.world, role.x, role.y);
+                            role.stats.life_replenish.cast(skill_id, lv, d, heal, now, cell);
+                        }
+                        format!("Thi triển Băng Tâm Trái Ảnh, hồi phục {} Sinh lực mỗi nhịp!", heal.0)
+                    }
+                    93 | 332 | 712 => {
                         let heal = (role.stats.life_max * (20 + lv).min(55)) / 100;
                         role.stats.life = (role.stats.life + heal).min(role.stats.life_max);
                         format!("Thi triển võ công hồi phục +{heal} Sinh lực!")
@@ -6184,19 +6261,8 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     _ => {
                         let applied_lua_buff = if let Some(d) = sdef {
                             if d.skill_style == 2 && !d.lvl_set_script.is_empty() {
-                                let norm = d.lvl_set_script.replace('/', "\\");
-                                let root = world.root.lock().expect("root");
-                                let attrs: HashMap<String, (i32, i32, i32)> =
-                                    crate::lua_vm::eval_skill_script_attribs(
-                                        &root,
-                                        &norm,
-                                        &d.lvl_settings,
-                                        lv,
-                                    )
-                                    .into_iter()
-                                    .collect();
                                 let (bonus, frames) =
-                                    crate::aura::extract_timed_bonus_from_attrs(&attrs);
+                                    crate::aura::extract_timed_bonus_from_attrs(&attribs);
                                 if frames > 0 {
                                     role.stats.apply_skill_state(skill_id, lv, frames);
                                     if bonus != crate::player::AuraStateBonus::default() {
@@ -6538,7 +6604,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 if let Some(d) = sdef.filter(|d| {
                     !CharacterStats::is_basic_attack(skill_id)
                         && d.child_skill_id > 0
-                        && d.missle_move_kind != 0
+                        && (d.missle_move_kind != 0 || d.is_standing_attack())
                         && !d.client_send
                 }) {
                     drop(npcs);
@@ -6557,7 +6623,11 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     flush_pending(role, &world.player_tables, &mut out);
                     out.push_str(&format!("ok attack {npc_id}\n"));
                     drop(accounts);
-                    if let Some((pw, pline)) = pending_cast_push {
+                    if let Some((pw, mut pline)) = pending_cast_push {
+                        if is_synced_missile_skill(skill_id) {
+                            // The missiles follow as `msl` lines.
+                            pline = format!("{} m\n", pline.trim_end());
+                        }
                         push_to_world_others(world, "", pw, &pline);
                     }
                     spawn_skill_missiles(
@@ -6585,6 +6655,27 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                         0,
                         now,
                     );
+                    // `KSkill::OnStartEvent` (`0x08107780`): same target, at the moment of the cast.
+                    if let Some((event_skill_id, event_skill_lv)) = resolved.start_skill_for(skill_lv) {
+                        let ev = PendingMissleEvent {
+                            acct: name.clone(),
+                            world_id: tworld,
+                            event_skill_id,
+                            event_skill_lv,
+                            launcher_x: ax,
+                            launcher_y: ay,
+                            origin_x: ax,
+                            origin_y: ay,
+                            aim_x: tx,
+                            aim_y: ty,
+                            target_npc_id: Some(npc_id),
+                            player_ar,
+                            seed: seed ^ ((event_skill_id as u64) << 8),
+                            prev_temps,
+                            event_depth: 1,
+                        };
+                        cast_event_skill(world, &ev, now);
+                    }
                     return out;
                 }
 
@@ -10331,5 +10422,266 @@ fail admin_card_denied
         assert_eq!(role.stats.bag_genre_count(ITEM_GENRE_TOWNPORTAL), 3);
         let resaved = role.to_role_data("acc");
         assert_eq!(resaved.portals, 0, "migrated counter must be zeroed on save");
+    }
+
+    /// A Thúy Yên role in game that knows `skills`, and runs `cast` for the first one.
+    fn cuiyan_world(skill: u16, level: i32) -> Option<World> {
+        let world = world_with_role("cy")?;
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let stats = &mut accounts.get_mut("cy").unwrap().role.as_mut().unwrap().stats;
+            stats.faction = "翠烟门".into();
+            stats.learn_magic(skill, level);
+            (stats.life_max, stats.life) = (5000, 100);
+            (stats.mana_max, stats.mana) = (1000, 1000);
+        }
+        Some(world)
+    }
+
+    fn cuiyan_role<T>(world: &World, f: impl FnOnce(&mut Role) -> T) -> T {
+        f(world.accounts.lock().unwrap().get_mut("cy").unwrap().role.as_mut().unwrap())
+    }
+
+    fn cast_as_cuiyan(world: &World, skill: u16) -> String {
+        command(&format!("cast {skill}"), &mut Some("cy".to_string()), 1, world)
+    }
+
+    #[test]
+    fn cuiyan_ho_the_han_bang_returns_damage_and_does_not_heal() {
+        for (level, pct, cost) in [(1, 5, 40), (10, 12, 49), (20, 20, 60)] {
+            let Some(world) = cuiyan_world(100, level) else { return };
+            let out = cast_as_cuiyan(&world, 100);
+            assert!(out.contains("ok cast 100"), "{out}");
+            cuiyan_role(&world, |role| {
+                assert_eq!(role.stats.life, 100, "100 is not a heal");
+                assert_eq!(role.stats.mana, 1000 - cost, "level {level}");
+                let bonus = role.stats.compute_equip_bonuses();
+                assert_eq!((bonus.melee_ret_pct, bonus.range_ret_pct), (pct, pct), "level {level}");
+                assert_eq!(role.stats.skill_states[0].remaining_frames, 18 * 120);
+                for _ in 0..18 * 120 {
+                    role.stats.tick_skill_states();
+                }
+                assert_eq!(role.stats.compute_equip_bonuses().melee_ret_pct, 0, "the state ends");
+            });
+        }
+    }
+
+    #[test]
+    fn cuiyan_tuyet_anh_costs_the_mana_of_its_script() {
+        let Some(world) = cuiyan_world(109, 20) else { return };
+        cast_as_cuiyan(&world, 109);
+        cuiyan_role(&world, |role| {
+            assert_eq!(role.stats.mana, 1000 - 140);
+            let bonus = role.stats.compute_equip_bonuses();
+            assert_eq!((bonus.attack_speed, bonus.cast_speed), (65, 65));
+            assert_eq!(role.stats.skill_states[0].remaining_frames, 18 * 180);
+        });
+    }
+
+    /// Life gained in 60 frames when the role casts 269 at frame `start`, and moves at `move_at`.
+    fn cuiyan_heal(level: i32, start: u64, casts: usize, move_at: Option<u64>) -> Option<i32> {
+        let world = cuiyan_world(269, level)?;
+        world.frames.store(start, Ordering::Relaxed);
+        for _ in 0..casts {
+            let out = cast_as_cuiyan(&world, 269);
+            assert!(out.contains("ok cast 269"), "{out}");
+        }
+        Some(cuiyan_role(&world, |role| {
+            assert_eq!(role.stats.life, 100, "no life at the moment of the cast");
+            for now in start + 1..=start + 60 {
+                if move_at == Some(now) {
+                    role.x += 64;
+                }
+                tick_life_replenish(role, now);
+            }
+            role.stats.life - 100
+        }))
+    }
+
+    #[test]
+    fn cuiyan_bang_tam_trai_anh_heals_on_each_ten_frame_beat() {
+        // Missile 111: starts after 5 frames and acts at 5 and 16. Each state covers 9 checks.
+        for (level, amount) in [(1, 130), (10, 400), (20, 700)] {
+            let Some(two_beats) = cuiyan_heal(level, 100, 1, None) else { return };
+            assert_eq!(two_beats, amount * 2, "level {level}: beats at 110 and 120");
+        }
+        // Frame 104: acts at 109 and 120. The states end at 118 and 129, so only beat 110 counts.
+        assert_eq!(cuiyan_heal(20, 104, 1, None), Some(700));
+        // The state of one skill does not stack.
+        assert_eq!(cuiyan_heal(20, 100, 3, None), Some(1400));
+        // The missile stays on its cell, so a role that walks away loses the second state.
+        assert_eq!(cuiyan_heal(20, 100, 1, Some(112)), Some(700));
+    }
+
+    /// What an attack of a Thúy Yên role did, frame by frame. Frame 0 is the first tick after the cast.
+    #[derive(Default)]
+    struct CuiyanFight {
+        /// What the client gets.
+        lines: Vec<String>,
+        /// (frame, NPC) for each loss of life.
+        hits: Vec<(u64, u32)>,
+        /// Every missile that was alive: (skill, level, number of missiles of one tick at most).
+        missiles: std::collections::BTreeMap<(u16, i32), usize>,
+        /// Positions of the missiles right after the cast.
+        start: Vec<(f64, f64, f64)>,
+    }
+
+    /// Casts `skill` on NPC 1. The role stands at (6400, 6400). `npcs` are offsets from the role.
+    fn cuiyan_fight(skill: u16, level: i32, npcs: &[(i32, i32)], frames: u64) -> Option<CuiyanFight> {
+        let mut world = cuiyan_world(skill, level)?;
+        // Open ground: a missile stops where there is no map.
+        for (x, y) in (5000..8000).step_by(64).flat_map(|x| (5000..8000).step_by(64).map(move |y| (x, y))) {
+            let ((rx, ry), ..) = jx_data::locate_with_offset(x, y);
+            world.obstacles.entry((53, rx, ry)).or_insert_with(|| Box::new([0; 16 * 32]));
+        }
+        cuiyan_role(&world, |role| {
+            (role.world, role.x, role.y) = (53, 6400, 6400);
+            role.stats.fight_state = 1;
+            // The blade skills need a Đao: detail 0, particular 1.
+            let mut blade = ItemCatalog::make_horse(7, "Đao", 1, "");
+            (blade.detail, blade.particular) = (0, 1);
+            if world.player_tables.skill_def(skill).is_some_and(|d| d.eqt_limit == 1) {
+                role.stats.equipped[2] = Some(blade);
+            }
+        });
+        *world.npcs.lock().unwrap() = npcs
+            .iter()
+            .enumerate()
+            .map(|(i, (dx, dy))| {
+                let mut npc = crate::aura::tests::make_test_npc(i as u32 + 1, 53, 6400 + dx, 6400 + dy, 10_000_000);
+                npc.def = 0;
+                npc
+            })
+            .collect();
+        world.frames.store(1000, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        world.push_txs.lock().unwrap().insert(1, tx);
+        world.accounts.lock().unwrap().get_mut("cy").unwrap().active_session = Some(1);
+        let out = command(&format!("attack 1 {skill}"), &mut Some("cy".to_string()), 1, &world);
+        assert!(out.contains("ok attack 1"), "{out}");
+        let mut fight = CuiyanFight::default();
+        fight.start =
+            world.missiles.lock().unwrap().iter().filter(|m| m.skill_id == skill).map(|m| (m.x, m.y, m.angle)).collect();
+        let life = |world: &World| world.npcs.lock().unwrap().iter().map(|n| (n.id, n.hp)).collect::<Vec<_>>();
+        let mut before = life(&world);
+        assert!(before.iter().all(|(_, hp)| *hp == 10_000_000), "no damage at the moment of the cast");
+        for frame in 0..frames {
+            let mut now_alive = std::collections::BTreeMap::new();
+            for m in world.missiles.lock().unwrap().iter() {
+                *now_alive.entry((m.skill_id, m.skill_lv)).or_insert(0) += 1;
+            }
+            for (k, n) in now_alive {
+                let most = fight.missiles.entry(k).or_insert(0);
+                *most = n.max(*most);
+            }
+            tick_missiles(&world, 1001 + frame);
+            let after = life(&world);
+            fight.hits.extend(before.iter().zip(&after).filter(|(b, a)| a.1 < b.1).map(|(b, _)| (frame, b.0)));
+            before = after;
+        }
+        fight.lines = rx.try_iter().flat_map(|c| c.lines().map(str::to_string).collect::<Vec<_>>()).collect();
+        Some(fight)
+    }
+
+    #[test]
+    fn cuiyan_9x_skills_cast_their_child_skill_from_level_11() {
+        for (skill, child, level, casts) in
+            [(336, 382, 10, false), (336, 382, 11, true), (336, 382, 20, true), (337, 338, 10, false), (337, 338, 11, true), (337, 338, 20, true)]
+        {
+            let Some(fight) = cuiyan_fight(skill, level, &[(150, 0)], 60) else { return };
+            let children: Vec<_> = fight.missiles.keys().filter(|(s, _)| *s == child).copied().collect();
+            let expected = if casts { vec![(child, level)] } else { vec![] };
+            assert_eq!(children, expected, "skill {skill} level {level}");
+        }
+    }
+
+    #[test]
+    fn cuiyan_9x_skills_send_their_missiles_to_the_client() {
+        let count = |skill: u16, level: i32, npcs: &[(i32, i32)]| {
+            let fight = cuiyan_fight(skill, level, npcs, 80)?;
+            let of = |start: &str| fight.lines.iter().filter(|l| l.starts_with(start)).count();
+            assert!(fight.lines.iter().any(|l| l.starts_with("pcast ") && l.ends_with(" m")), "{:?}", fight.lines);
+            Some((of("msl 336 "), of("mend 336 "), of("msl 382 "), of("msl 337 "), of("msl 338 ")))
+        };
+        let near = [(150, 0)];
+        let Some(level_10) = count(336, 10, &near) else { return };
+        assert_eq!(level_10, (2, 1, 0, 0, 0));
+        assert_eq!(count(336, 11, &near), Some((2, 1, 1, 0, 0)), "the missile that hits ends and casts 382");
+        assert_eq!(count(336, 20, &[(150, 0), (150, 60), (150, -60)]), Some((5, 3, 3, 0, 0)));
+        assert_eq!(count(337, 10, &near), Some((0, 0, 0, 1, 0)));
+        assert_eq!(count(337, 11, &near), Some((0, 0, 0, 1, 6)), "337 flies through and leaves 338 on its way");
+    }
+
+    #[test]
+    fn cuiyan_382_hits_again_one_frame_after_its_damage_interval() {
+        // Level 11: one of the two 336 missiles hits, and its 382 stays there for 22 frames.
+        let Some(fight) = cuiyan_fight(336, 11, &[(150, 0)], 80) else { return };
+        let frames: Vec<u64> = fight.hits.iter().map(|h| h.0).collect();
+        assert_eq!(frames.len(), 3, "{frames:?}");
+        assert_eq!(frames[2] - frames[1], 13 + 1);
+    }
+
+    #[test]
+    fn cuiyan_336_spreads_its_missiles_by_two_sixty_fourths_of_a_circle() {
+        let Some(fight) = cuiyan_fight(336, 20, &[(150, 0)], 1) else { return };
+        let degrees: Vec<f64> = fight.start.iter().map(|m| m.2.to_degrees()).collect();
+        assert_eq!(degrees.len(), 5);
+        for (got, want) in degrees.iter().zip([-22.5, -11.25, 0.0, 11.25, 22.5]) {
+            assert!((got - want).abs() < 1e-6, "{degrees:?}");
+        }
+    }
+
+    #[test]
+    fn cuiyan_111_hits_around_the_caster_and_casts_112() {
+        // NPC 2 stands behind the caster: near the caster, but far from the target.
+        let Some(fight) = cuiyan_fight(111, 20, &[(60, 0), (-100, 0)], 40) else { return };
+        assert_eq!(fight.start, [(6400.0, 6400.0, 0.0)]);
+        assert_eq!(fight.missiles.get(&(112, 1)), Some(&16), "{:?}", fight.missiles);
+        assert!(fight.hits.contains(&(0, 1)) && fight.hits.contains(&(0, 2)), "{:?}", fight.hits);
+    }
+
+    #[test]
+    fn cuiyan_108_falls_for_four_frames_and_then_hits_everyone_near() {
+        let near: Vec<(i32, i32)> = (0..10).map(|i| (200 + i, 0)).collect();
+        let Some(fight) = cuiyan_fight(108, 20, &near, 40) else { return };
+        // More than 1 + 6 people, all in the same frame.
+        assert_eq!(fight.hits, (1..=10).map(|id| (3, id)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn cuiyan_113_hits_once_after_its_wait_time() {
+        let Some(fight) = cuiyan_fight(113, 20, &[(200, 0), (220, 0), (600, 0)], 60) else { return };
+        assert_eq!(fight.hits, [(4, 1), (4, 2)]);
+    }
+
+    #[test]
+    fn cuiyan_105_drops_sixteen_missiles_on_a_square_of_cells() {
+        let Some(fight) = cuiyan_fight(105, 20, &[(200, 0)], 260) else { return };
+        let mut cells: Vec<_> = fight.start.iter().map(|m| (m.0 as i32 - 6600, m.1 as i32 - 6400)).collect();
+        cells.sort_unstable();
+        let expected: Vec<_> = (0..4).flat_map(|x| (0..4).map(move |y| (x * 32 - 64, y * 32 - 64))).collect();
+        assert_eq!(cells, expected);
+        // Wait time 5, less at most 5 for the random order, then 30 frames of fall.
+        let first = fight.hits.first().expect("a hit").0;
+        assert!((29..=200).contains(&first), "{:?}", fight.hits);
+        assert!(fight.hits.len() > 1, "each missile hits on its own");
+    }
+
+    #[test]
+    fn cuiyan_114_adds_physical_damage_only_to_skills_that_have_it() {
+        let Some(world) = cuiyan_world(114, 20) else { return };
+        let roll = |skill: u16, passives: &[crate::player::PlayerSkill]| {
+            let root = world.root.lock().unwrap();
+            let def = world.player_tables.skill_def(skill);
+            crate::player::SkillDef::evaluate_skill_damage_with_passives(
+                &root, Some(&world.player_tables), passives, def, skill, 1, 20, 7,
+            )
+            .elem_dmg
+        };
+        let passives = cuiyan_role(&world, |role| role.stats.skills_with_equip_bonus(&world.player_tables));
+        assert!(passives.iter().any(|s| s.id == 114), "the role knows 114");
+        // At level 20: 227 cold for each inner skill, and 190 physical only with `physicsdamage_v`.
+        assert_eq!(roll(113, &passives) - roll(113, &[]), 227);
+        assert_eq!(roll(111, &passives) - roll(111, &[]), 227 + 190);
     }
 }

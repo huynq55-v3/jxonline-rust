@@ -2650,6 +2650,83 @@ pub struct SkillMissile {
     pub end_skill_id: u16,
     pub skill_level: i32,
     pub depth: u8,
+    /// Skill of a missile that the server sent (`msl`). 0: drawn by the client's own rules.
+    pub synced_skill: u16,
+    /// Sound for the moment when `delay` ends.
+    pub start_snd: String,
+}
+
+/// A missile of the server, in scene coordinates and game frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MissileSync {
+    /// The caster starts a skill whose missiles follow as `Start`.
+    Cast { skill_id: u16, from: Vec2 },
+    /// `msl <skill> <x> <y> <vx> <vy> <wait> <life>`: speed is per frame.
+    Start { skill_id: u16, pos: Vec2, step: Vec2, wait: f32, life: f32 },
+    /// `mend <skill> <x> <y>`: a missile ends before its life does.
+    End { skill_id: u16, pos: Vec2 },
+}
+
+impl MissileSync {
+    pub fn parse(parts: &[&str]) -> Option<Self> {
+        let num = |i: usize| parts.get(i)?.parse::<f32>().ok().filter(|v| v.is_finite());
+        let kind = *parts.first()?;
+        if !matches!(kind, "msl" | "mend") {
+            return None;
+        }
+        let skill_id = parts.get(1)?.parse::<u16>().ok()?;
+        let pos = Vec2::new(num(2)?, num(3)?);
+        if kind == "mend" {
+            return Some(Self::End { skill_id, pos });
+        }
+        Some(Self::Start {
+            skill_id,
+            pos,
+            step: Vec2::new(num(4)?, num(5)?),
+            wait: num(6)?.max(0.0),
+            life: num(7)?.max(1.0),
+        })
+    }
+}
+
+/// Draws a missile of the server exactly where and as long as it exists there.
+fn synced_missile(def: &MissleDef, skill_id: u16, pos: Vec2, step: Vec2, wait: f32, life: f32) -> SkillMissile {
+    let moves = step.length_squared() > 0.0 && def.move_kind != 0;
+    let target = if moves { pos + step * life } else { pos };
+    // A moving missile that reaches the end of its life does not explode.
+    let (end_spr, end_info, end_snd) = if !def.vanish_spr.is_empty() || moves {
+        (def.vanish_spr.clone(), def.vanish_info, def.vanish_snd.clone())
+    } else {
+        (def.collide_spr.clone(), def.collide_info, def.collide_snd.clone())
+    };
+    SkillMissile {
+        start_scene: pos,
+        target_scene: target,
+        dir_vec: if moves { step } else { Vec2::new(0.0, 1.0) },
+        height: def.height,
+        z_speed: def.z_speed,
+        z_acc: def.z_acc,
+        move_kind: def.move_kind,
+        motion: if moves { MissileMotion::Straight } else { MissileMotion::Stationary },
+        delay: wait / GAME_FPS,
+        t: 0.0,
+        duration: life / GAME_FPS,
+        loop_play: def.loop_play,
+        interval: def.fly_info.interval.max(1),
+        spr_path: def.fly_spr.clone(),
+        end_spr,
+        end_info,
+        end_snd,
+        fly_skill_id: 0,
+        fly_interval: 1.0,
+        fly_timer: 1.0,
+        fly_emitted: 0,
+        end_skill_id: 0,
+        skill_level: 1,
+        depth: 2,
+        synced_skill: skill_id,
+        start_snd: String::new(),
+    }
 }
 
 #[derive(Component)]
@@ -2969,6 +3046,8 @@ fn spawn_skill_visuals(
                             end_skill_id: 0,
                             skill_level,
                             depth: depth + 1,
+                            synced_skill: 0,
+                            start_snd: String::new(),
                         },
                     ));
                 }
@@ -3439,6 +3518,8 @@ fn spawn_skill_visuals(
                 end_skill_id: emit_end,
                 skill_level,
                 depth,
+                synced_skill: 0,
+                start_snd: String::new(),
             },
         ));
     }
@@ -3481,6 +3562,53 @@ pub fn tick_skill_missiles(
         );
     }
 
+    let mut sounded: Vec<u16> = Vec::new();
+    let mut ended: Vec<Entity> = Vec::new();
+    for sync in std::mem::take(&mut actions.synced_missiles) {
+        match sync {
+            MissileSync::Cast { skill_id, from } => {
+                let Some(meta) = skills.0.get(&skill_id) else { continue };
+                audio.play_skill_sfx(meta.cast_snd(stats.sex));
+                if !meta.pre_cast_spr.is_empty() && files.spr(&meta.pre_cast_spr).is_some() {
+                    spawn_impact_burst(&mut commands, &files, &meta.pre_cast_spr, AnimInfo::default(), from, 10);
+                }
+            }
+            MissileSync::Start { skill_id, pos, step, wait, life } => {
+                let Some(def) = missles.for_skill(&skills, skill_id) else { continue };
+                let mut missile = synced_missile(def, skill_id, pos, step, wait, life);
+                if !sounded.contains(&skill_id) {
+                    sounded.push(skill_id);
+                    if missile.delay > 0.0 {
+                        missile.start_snd = def.fly_snd.clone();
+                    } else {
+                        audio.play_skill_sfx(&def.fly_snd);
+                    }
+                }
+                commands.spawn((
+                    Sprite::default(),
+                    bevy::sprite::Anchor::TOP_LEFT,
+                    Transform::from_xyz(pos.x, -pos.y * 0.5, crate::world::depth(pos.y * 0.5) + 0.05),
+                    Visibility::Hidden,
+                    missile,
+                ));
+            }
+            MissileSync::End { skill_id, pos } => {
+                let nearest = missiles
+                    .iter()
+                    .filter(|(e, _, _, _, m)| m.synced_skill == skill_id && !ended.contains(e))
+                    .map(|(e, _, _, _, m)| {
+                        let at = m.start_scene.lerp(m.target_scene, (m.t / m.duration).clamp(0.0, 1.0));
+                        (e, at.distance_squared(pos))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((e, _)) = nearest {
+                    ended.push(e);
+                    commands.entity(e).despawn();
+                }
+            }
+        }
+    }
+
     for (skill_id, target_scene) in actions.pending_hit_impacts.drain(..) {
         let Some(def) = missles.for_skill(&skills, skill_id) else {
             continue;
@@ -3500,8 +3628,14 @@ pub fn tick_skill_missiles(
     let mut deferred_spawns: Vec<(u16, i32, Vec2, Vec2, u8)> = Vec::new();
 
     for (e, mut tf, mut sp, mut vis, mut m) in &mut missiles {
+        if ended.contains(&e) {
+            continue;
+        }
         if m.delay > 0.0 {
             m.delay -= dt;
+            if m.delay <= 0.0 && !m.start_snd.is_empty() {
+                audio.play_skill_sfx(&m.start_snd);
+            }
             *vis = Visibility::Hidden;
             continue;
         }
@@ -4088,6 +4222,28 @@ mod tests {
     }
 
     #[test]
+    fn server_missiles_are_drawn_where_and_as_long_as_they_exist() {
+        let parse = |l: &str| MissileSync::parse(&l.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(parse("mhit 336 10 20"), None);
+        assert_eq!(parse("msl 336 1 2 3"), None);
+        assert_eq!(parse("msl 336 1 2 NaN 0 0 5"), None);
+        assert_eq!(parse("mend 336 10 20"), Some(MissileSync::End { skill_id: 336, pos: Vec2::new(10.0, 20.0) }));
+        let Some(MissileSync::Start { skill_id, pos, step, wait, life }) = parse("msl 337 100.0 200.0 30.000 0.000 2 16")
+        else {
+            panic!("msl");
+        };
+        let mut def = MissleDef { move_kind: 1, collide_spr: "hit.spr".into(), ..Default::default() };
+        let m = synced_missile(&def, skill_id, pos, step, wait, life);
+        assert_eq!((m.start_scene, m.target_scene), (Vec2::new(100.0, 200.0), Vec2::new(580.0, 200.0)));
+        assert_eq!((m.delay, m.duration), (2.0 / GAME_FPS, 16.0 / GAME_FPS));
+        assert!(m.end_spr.is_empty(), "no explosion at the end of the range");
+        // 382 stands still and explodes at the end.
+        def.move_kind = 0;
+        let m = synced_missile(&def, 382, pos, Vec2::ZERO, 6.0, 22.0);
+        assert_eq!((m.target_scene, m.end_spr.as_str()), (pos, "hit.spr"));
+    }
+
+    #[test]
     fn authentic_skill_formations_chains_and_weapon_limits_match_vltk1() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         if !root.is_dir() {
@@ -4285,6 +4441,10 @@ mod tests {
         assert_eq!(skills.0[&357].effective_missile_count(20), 4);
         assert_eq!(skills.0[&336].effective_missile_count(1), 1);
         assert_eq!(skills.0[&336].effective_missile_count(20), 5);
+        // cuiyan.lua: 336 has 2 blades at Lv.10 and 3 at Lv.16. Both child skills start at Lv.11.
+        assert_eq!([6, 9, 10, 16, 19].map(|lv| skills.0[&336].effective_missile_count(lv)), [1, 2, 2, 3, 4]);
+        assert_eq!([10, 11].map(|lv| skills.0[&336].effective_collide_skill(lv)), [0, 382]);
+        assert_eq!([10, 11].map(|lv| skills.0[&337].effective_fly_skill(lv)), [0, 338]);
         // VLOFFLINE enemy-targeted curses (Bùa Ngũ Độc/Thiên Nhẫn/Côn Lôn) must NOT self-cast!
         for curse_sid in [20u16, 64, 67, 70, 72, 73, 90, 136, 137, 140, 143, 174, 175, 181] {
             assert!(!skills.0[&curse_sid].is_self_cast(), "curse {curse_sid} must target enemies");

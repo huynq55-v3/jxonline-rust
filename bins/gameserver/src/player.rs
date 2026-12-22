@@ -79,6 +79,10 @@ pub struct SkillDef {
     pub missle_move_kind: i32,
     pub missle_speed: i32,
     pub missle_life_time: i32,
+    /// `MissleHeight` (px), `Zspeed` and `Zacc` (1/1024 px): the fall of the missile.
+    pub missle_height: i32,
+    pub missle_z_speed: i32,
+    pub missle_z_acc: i32,
     pub msls_generate: i32,
     pub msls_generate_data: i32,
     pub wait_time: i32,
@@ -367,6 +371,7 @@ impl SkillDef {
     /// Mirrors `KSkill::OnMissleEvent` (`0x081057e0` in `jx_linux_y`, 6.0 Bạch Kim).
     /// - When `EventSkillLevel == -1`, inherits `parent_lv` (`this->m_ulLevel`).
     /// - `StartEvent` (`usEvent == 1`) returns `None` in `jx_linux_y::OnMissleEvent`.
+    ///   `StartEvent` belongs to the cast: see [`Self::start_skill_for`].
     pub fn event_skill_for(&self, kind: MissleEventKind, parent_lv: i32) -> Option<(u16, i32)> {
         let lv = if self.event_skill_level == -1 {
             parent_lv
@@ -384,6 +389,23 @@ impl SkillDef {
             _ => return None,
         };
         Some((sid, lv))
+    }
+
+    /// `KSkill::OnStartEvent` (`0x08107780`): child skill of the cast, and its level.
+    pub fn start_skill_for(&self, parent_lv: i32) -> Option<(u16, i32)> {
+        let lv = if self.event_skill_level == -1 { parent_lv } else { self.event_skill_level };
+        (self.start_event && self.start_skill_id > 0 && lv >= 1).then_some((self.start_skill_id, lv))
+    }
+
+    /// Attack with missiles that stay in place (108 Mục Dã Lưu Tinh, 111 Bích Hải Triều Sinh).
+    /// Skills that give the target a state keep their own path.
+    pub fn is_standing_attack(&self) -> bool {
+        self.skill_style == 0
+            && self.missle_move_kind == 0
+            && self.missle_life_time > 0
+            && self.target_enemy
+            && self.state_special_id == 0
+            && !self.is_buff_or_heal()
     }
 
     pub fn mana_cost(&self, level: i32) -> i32 {
@@ -721,7 +743,9 @@ impl SkillDef {
             if let Some(&t) = attrs.get("physicsdamage_v") {
                 elem_dmg += Self::roll_triple(t, seed ^ 0x2201);
             }
-            if let Some(&t) = attrs.get("addphysicsmagic_v") {
+            // `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`): only for a skill with physical damage.
+            let has_phys = attrs.get("physicsdamage_v").is_some_and(|(v1, _, _)| *v1 > 0);
+            if let Some(&t) = attrs.get("addphysicsmagic_v").filter(|_| has_phys) {
                 passive_elem_dmg += Self::roll_triple(t, seed ^ 0x2202);
             }
             if let Some(&(pct, _, _)) = attrs.get("magicdamage_p") {
@@ -1021,6 +1045,7 @@ impl PlayerTables {
         let mut skill_by_name = HashMap::new();
         let mut missle_meta: HashMap<i32, (i32, i32, u32, bool, bool, bool, bool, i32, i32, i32)> =
             HashMap::new();
+        let mut missle_fall: HashMap<i32, [i32; 3]> = HashMap::new();
         if let Ok(txt) = root.read_text(r"\settings\Missles.txt") {
             let tab = TabFile::parse(&txt);
             for row in 2..=tab.height() {
@@ -1038,6 +1063,10 @@ impl PlayerTables {
                 let move_kind = tab.get_int(row, "MoveKind", 0);
                 let speed = tab.get_int(row, "Speed", 0).max(0);
                 let life_time = tab.get_int(row, "LifeTime", 0).max(0);
+                missle_fall.insert(
+                    mid,
+                    ["MissleHeight", "Zspeed", "Zacc"].map(|name| tab.get_int(row, name, 0)),
+                );
                 missle_meta.insert(
                     mid,
                     (
@@ -1108,6 +1137,8 @@ impl PlayerTables {
                     .get(&child_skill_id)
                     .copied()
                     .unwrap_or((1, 1, 0, false, true, false, false, 0, 0, 0));
+                let [missle_height, missle_z_speed, missle_z_acc] =
+                    missle_fall.get(&child_skill_id).copied().unwrap_or_default();
                 let is_physical = tab.get_int(row, "IsPhysical", 0) != 0;
                 let is_melee = tab.get_int(row, "IsMelee", 0) != 0;
                 let is_use_ar = tab.get_int(row, "IsUseAR", 0) != 0;
@@ -1158,6 +1189,9 @@ impl PlayerTables {
                         missle_move_kind,
                         missle_speed,
                         missle_life_time,
+                        missle_height,
+                        missle_z_speed,
+                        missle_z_acc,
                         msls_generate,
                         msls_generate_data,
                         wait_time,
@@ -1489,6 +1523,9 @@ pub struct AuraStateBonus {
     pub add_fire_dmg: i32,
     pub add_fire_magic: i32,
     pub fire_enhance_p: i32,
+    /// `meleedamagereturn_p` / `rangedamagereturn_p` (e.g. 100 Hộ Thể Hàn Băng).
+    pub melee_ret_pct: i32,
+    pub range_ret_pct: i32,
 }
 
 /// `KPlayer::m_sPortalPos` lifetime in frames (`0x708` = 1800 frames = 100s @ 18 FPS in `jx_linux_y`).
@@ -1572,6 +1609,8 @@ pub struct CharacterStats {
     pub skill_states: Vec<SkillStateEntry>,
     /// Runtime stat bonuses evaluated from skill Lua scripts (e.g. `emei.lua`), keyed by `skill_id`.
     pub aura_bonuses: Vec<(u16, AuraStateBonus)>,
+    /// Timed life recovery from healing missiles (269 Băng Tâm Trái Ảnh).
+    pub(crate) life_replenish: crate::replenish::LifeReplenish,
     /// True while Town Portal (`Thổ Địa Phù`) is disabled (e.g. inside Đảo Tẩy Tủy `242..=248`).
     pub disabled_use_town_p: bool,
     /// Active player `KTimerTaskFun` id (0 = none).
@@ -1775,6 +1814,7 @@ impl CharacterStats {
             stamina_potion: PotionState::default(),
             skill_states: Vec::new(),
             aura_bonuses: Vec::new(),
+            life_replenish: Default::default(),
             disabled_use_town_p: false,
             timer_task_id: 0,
             timer_rest_frames: 0,
@@ -2140,6 +2180,8 @@ impl CharacterStats {
             b.cast_speed += ab.cast_speed;
             b.fire_dmg += ab.add_fire_dmg;
             b.in_fire_dmg += ab.add_fire_magic;
+            b.melee_ret_pct += ab.melee_ret_pct;
+            b.range_ret_pct += ab.range_ret_pct;
         }
         b
     }
