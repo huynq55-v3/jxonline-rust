@@ -17,10 +17,14 @@ mod pak_overlay;
 mod pk;
 mod player;
 mod quest_guide;
+#[cfg(test)]
+mod quest_walk;
 mod team;
 mod trade;
 mod region;
 mod world;
+#[cfg(test)]
+mod wudang_quest_tests;
 
 use std::env;
 use std::io::Write;
