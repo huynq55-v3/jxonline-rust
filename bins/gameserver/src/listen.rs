@@ -318,6 +318,7 @@ fn item_to_data(it: &ItemInstance) -> ItemData {
         grid_y: it.grid_y,
         grid_tab: it.grid_tab,
         gold_id: it.gold_id,
+        ma_levels: it.ma_levels,
         gold_set_id: it.gold_set_id,
         gold_set_total: it.gold_set_total,
         magic_level_sum: it.magic_level_sum,
@@ -365,6 +366,7 @@ fn item_from_data(d: &ItemData, catalog: &ItemCatalog) -> ItemInstance {
         grid_y: d.grid_y,
         grid_tab: d.grid_tab,
         gold_id: d.gold_id,
+        ma_levels: d.ma_levels,
         gold_set_id: d.gold_set_id,
         gold_set_total: d.gold_set_total,
         magic_level_sum: d.magic_level_sum,
@@ -3535,6 +3537,7 @@ fn emit_script_outcome(
                     grid_y: u8::MAX,
                     grid_tab: 0,
                     gold_id: 0,
+                    ma_levels: [0; 6],
                     gold_set_id: 0,
                     gold_set_total: 0,
             magic_level_sum: 0,
@@ -4581,10 +4584,10 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
             .equipped
             .iter()
             .flatten()
-            .any(|i| i.quality >= 2 && i.detail != 10);
+            .any(|i| i.quality == 2 && i.detail != 10);
         let needs_sect_weapons = !required_weapon_codes.iter().all(|&wc| {
             s.equipped[2].as_ref().is_some_and(|w| (w.detail as i32) * 100 + w.particular as i32 == wc)
-                || s.bag.iter().any(|it| it.quality >= 2 && (it.detail as i32) * 100 + it.particular as i32 == wc)
+                || s.bag.iter().any(|it| it.quality == 2 && (it.detail as i32) * 100 + it.particular as i32 == wc)
         });
         let needs_vip_stats = s.strength < 150 || s.dexterity < 150 || s.vitality < 150 || s.energy < 100 || s.equipped[10].is_none();
         if is_vip && (s.level < 150 || s.series != vip_series || !has_gold || !has_canonical_skills || needs_sect_weapons || needs_vip_stats) {
@@ -4681,7 +4684,7 @@ fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) 
                     .is_some_and(|w| (w.detail as i32) * 100 + w.particular as i32 == wc)
                     || s.bag
                         .iter()
-                        .any(|it| it.quality >= 2 && (it.detail as i32) * 100 + it.particular as i32 == wc);
+                        .any(|it| it.quality == 2 && (it.detail as i32) * 100 + it.particular as i32 == wc);
                 if !already {
                     let uid = wp.uid;
                     if s.add_to_bag(wp).is_ok() && idx == 0 {
@@ -9033,6 +9036,12 @@ fail admin_card_denied
         run(&use_card);
         run("choose 4");
         assert!(run("choose 0").contains("Đã nhận 1 trang bị"));
+        run(&use_card);
+        assert!(run("choose 5").contains("Chọn loại trang bị tím"));
+        assert!(run("choose 2").contains("Đã nhận 1 trang bị"));
+        run(&use_card);
+        assert!(run("choose 6").contains("Chọn loại trang bị tím 6 ô trống"));
+        assert!(run("choose 0").contains("Đã nhận 1 trang bị"));
 
         {
             let accounts = world.accounts.lock().unwrap();
@@ -9042,6 +9051,17 @@ fail admin_card_denied
                 &saved, &world.player_tables, &world.item_catalog, &world.obstacles, (53, 32, 32),
             );
             assert_eq!(restored.stats.have_magic(710), 1);
+            // Purple items keep their lines and their empty slots.
+            let purple = |s: &CharacterStats| -> Vec<_> {
+                let mut found: Vec<_> = s.bag.iter().filter(|it| it.quality == crate::item::QUALITY_PURPLE)
+                    .map(|it| (it.uid, it.ma_levels, it.magic.iter().map(|m| (m.attr_id, m.val, m.param3)).collect::<Vec<_>>()))
+                    .collect();
+                found.sort();
+                found
+            };
+            let want = purple(&role.stats);
+            assert_eq!(want.iter().map(|(_, lv, magic)| (lv[0] > 0, magic.len())).collect::<Vec<_>>(), [(true, 6), (false, 0)]);
+            assert_eq!(purple(&restored.stats), want);
             assert!(restored.stats.bag.iter().any(|it| it.uid == card.uid && crate::admin_card::is_card(it)));
             assert!(restored.stats.bag.iter().any(|it| it.detail == 10 && it.req_level == 80));
         }
@@ -9068,29 +9088,29 @@ fail admin_card_denied
             assert_eq!(run("inv"), before);
         };
         leave(run(&use_card));
-        for page in 0..7 {
+        for page in 0..9 {
             leave(open_page(page));
         }
         for option in [3, 4] {
-            open_page(6);
+            open_page(8);
             leave(run(&format!("choose {option}")));
         }
 
-        assert!(open_page(5).contains("cấp hiện tại: 1)"));
+        assert!(open_page(7).contains("cấp hiện tại: 1)"));
         assert!(run("choose 7").contains("stat series=1 level=200 "));
-        open_page(5);
+        open_page(7);
         assert!(run("choose 8").contains("đang ở cấp 200"), "+10 at the highest level");
         assert_eq!((stats().level, stats().skill_points, stats().attr_points), (200, 199, 995));
-        open_page(5);
+        open_page(7);
         let down = run("choose 0");
         assert!(down.contains("level=60 ") && down.contains("skill 710 0 20 120"), "{down}");
-        open_page(5);
+        open_page(7);
         run("choose 9");
         assert_eq!(stats().level, 61);
 
         // Points with a typed amount: only one good number from the right session counts.
         let ask = |option: usize| {
-            assert!(open_page(6).contains("Điểm tiềm năng"));
+            assert!(open_page(8).contains("Điểm tiềm năng"));
             run(&format!("choose {option}"))
         };
         assert!(ask(0).contains("num_input 100000\n"));
@@ -9119,13 +9139,13 @@ fail admin_card_denied
         assert!(run("dlg_number 1").contains("Vượt quá"));
         assert_eq!(stats().cash, 2_000_000_000);
 
-        assert!(open_page(6).contains("Danh vọng"));
+        assert!(open_page(8).contains("Danh vọng"));
         run("choose 3");
         assert!(run("choose 4").contains("repute=500 "));
-        open_page(6);
+        open_page(8);
         run("choose 4");
         assert!(run("choose 0").contains("lead 2 100 "));
-        open_page(6);
+        open_page(8);
         run("choose 4");
         assert!(run("choose 1").contains("num_input 1000000000\n"));
         assert!(run("dlg_number 1000000000").contains("kinh nghiệm lãnh đạo"));
@@ -9168,7 +9188,7 @@ fail admin_card_denied
         assert!(command("choose 4", &mut account, 1, &world).contains("admin_card_denied"));
 
         world.admin_card_accounts.insert("cardtest".into());
-        for cmd in [use_card.as_str(), "choose 6", "choose 0"] {
+        for cmd in [use_card.as_str(), "choose 8", "choose 0"] {
             command(cmd, &mut account, 1, &world);
         }
         world.admin_card_accounts.clear();
@@ -9381,6 +9401,7 @@ fail admin_card_denied
             grid_y: 0,
             grid_tab: 0,
             gold_id: 0,
+            ma_levels: [0; 6],
             gold_set_id: 0,
             gold_set_total: 0,
             magic_level_sum: 0,
@@ -9470,6 +9491,7 @@ fail admin_card_denied
             grid_y: 0,
             grid_tab: 0,
             gold_id: 0,
+            ma_levels: [0; 6],
             gold_set_id: 0,
             gold_set_total: 0,
             magic_level_sum: 0,

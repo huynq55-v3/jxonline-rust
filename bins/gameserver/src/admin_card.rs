@@ -88,6 +88,9 @@ const BLUE_SLOTS: [&str; 10] = [
     "Ngọc bội",
 ];
 
+/// The kinds of `BLUE_SLOTS` that `magicattriblevel.txt` has lines for.
+const PURPLE_KINDS: [u8; 7] = [0, 1, 2, 5, 6, 7, 8];
+
 const LEVELS: [i32; 8] = [60, 80, 90, 100, 120, 150, 180, 200];
 const REPUTE_GAINS: [i32; 5] = [1, 10, 50, 100, 500];
 const SILVER_PER_VAN: i64 = 10_000;
@@ -142,6 +145,7 @@ enum Page {
     Gold,
     Horses(usize),
     Blue(usize),
+    Purple { filled: bool },
     Levels,
     Points,
     Repute,
@@ -162,6 +166,7 @@ enum Action {
     SectGold(u16),
     Horse { particular: u16, level: i32 },
     Blue(u8),
+    Purple { detail: u8, filled: bool },
     SetLevel(i32),
     AddLevels(i32),
     Ask(Points),
@@ -300,6 +305,8 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                 ("Bộ trang bị Hoàng Kim".into(), Action::Open(Page::Gold)),
                 ("Ngựa yêu cầu cấp 80 trở lên".into(), Action::Open(Page::Horses(0))),
                 ("Trang bị xanh ngẫu nhiên".into(), Action::Open(Page::Blue(0))),
+                ("Trang bị tím ngẫu nhiên".into(), Action::Open(Page::Purple { filled: true })),
+                ("Trang bị tím 6 ô trống".into(), Action::Open(Page::Purple { filled: false })),
                 ("Chọn cấp".into(), Action::Open(Page::Levels)),
                 ("Nhận điểm".into(), Action::Open(Page::Points)),
                 ("Đổi hệ & Môn phái".into(), Action::Open(Page::Series)),
@@ -429,6 +436,13 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                 paginated(page, options, Page::Blue),
             )
         }
+        Page::Purple { filled } => (
+            if filled { "Chọn loại trang bị tím" } else { "Chọn loại trang bị tím 6 ô trống" },
+            PURPLE_KINDS
+                .iter()
+                .map(|&detail| (BLUE_SLOTS[detail as usize].into(), Action::Purple { detail, filled }))
+                .collect(),
+        ),
     };
     if !matches!(page, Page::Main) {
         out.push_str("\\n");
@@ -769,6 +783,9 @@ fn grant(role: &mut Role, world: &World, action: Action) -> (String, bool) {
             .map(|horse| vec![horse]),
         Action::Blue(detail) => catalog
             .make_card_blue(detail, role.stats.series, next_uid(world))
+            .map(|item| vec![item]),
+        Action::Purple { detail, filled } => catalog
+            .make_card_purple(detail, role.stats.series, filled, next_uid(world))
             .map(|item| vec![item]),
         _ => unreachable!(),
     };

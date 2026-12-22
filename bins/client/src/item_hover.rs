@@ -54,7 +54,15 @@ const BLUE: Color = Color::srgb(100.0 / 255.0, 100.0 / 255.0, 1.0);
 /// Name colours of the VLOFFLINE `KItem::GetDesc` (`CoreClient.dll` `0x10055640`).
 const PURPLE: Color = Color::srgb(170.0 / 255.0, 30.0 / 255.0, 1.0);
 const BROKEN: Color = Color::srgb(1.0, 0.0, 66.0 / 255.0);
-const DARK_BLUE: Color = Color::srgb(120.0 / 255.0, 120.0 / 255.0, 120.0 / 255.0);
+
+/// Colours of a line that works and of a hidden line that sleeps, by quality (`0x10056779`).
+fn magic_colors(quality: u8) -> (Color, Color) {
+    match quality {
+        2 => (YELLOW, Color::srgb_u8(123, 125, 90)),
+        3 => (PURPLE, Color::srgb_u8(170, 135, 184)),
+        _ => (BLUE, Color::srgb_u8(120, 120, 120)),
+    }
+}
 
 fn series_text_color(series: u8) -> Color {
     match series {
@@ -131,7 +139,7 @@ impl ItemStories {
             self.named.get(&key(Some(item.level))).or_else(|| self.named.get(&key(None)))
         };
         // A golden item shares its numbers with a plain one.
-        let story = if item.genre == 0 && item.quality < 2 { plain() } else { named() };
+        let story = if item.genre == 0 && item.quality != 2 { plain() } else { named() };
         story.map(String::as_str)
     }
 }
@@ -271,13 +279,17 @@ pub fn item_lines(
         out.push(line(format!("Yêu cầu môn phái: {}", faction_label(faction)), need(meets.faction)));
     }
 
+    let (awake, asleep) = magic_colors(item.quality);
     let hidden = item.magic.len() / 2;
     let active = if worn.is_some() { (item.active_count as usize).min(hidden) } else { 0 };
     for (i, &(attr, value)) in item.magic.iter().enumerate() {
         // Every second line is hidden until a worn item of the right element wakes it.
         let on = i % 2 == 0 || i / 2 < active;
         let param3 = item.magic_times.get(i).copied().unwrap_or(0);
-        out.push(line(format_magic_line_with_param3(attr, value, param3), if on { BLUE } else { DARK_BLUE }));
+        out.push(line(format_magic_line_with_param3(attr, value, param3), if on { awake } else { asleep }));
+    }
+    for _ in item.magic.len()..item.enchase_slots as usize {
+        out.push(line("Chưa khảm nạm", YELLOW));
     }
     if hidden > 0 {
         let [a, b] = activators(worn.unwrap_or_else(|| equip_slot_for_detail(item.detail)));
@@ -890,8 +902,25 @@ mod tests {
             let lines = item_lines(&it, None, worn, &stats, false);
             ["Sinh lực", "Nội lực", "Sức mạnh", "Thân pháp"].map(|t| find(&lines, t).color)
         };
-        assert_eq!(colors(Some(2)), [BLUE, BLUE, BLUE, DARK_BLUE]);
-        assert_eq!(colors(None), [BLUE, DARK_BLUE, BLUE, DARK_BLUE]);
+        let asleep = magic_colors(1).1;
+        assert_eq!(colors(Some(2)), [BLUE, BLUE, BLUE, asleep]);
+        assert_eq!(colors(None), [BLUE, asleep, BLUE, asleep]);
+    }
+
+    #[test]
+    fn a_purple_item_shows_its_lines_and_its_empty_slots() {
+        let it = item("7 0 1 0 3 20 1 3 0 5 10 0 80 85:10,101:4 a.spr g0:1:25:25:1:3:0:0:0:0:0:-1:0:0:0:3:80:0:6 Kiem");
+        assert_eq!(it.enchase_slots, 6);
+        let lines = item_lines(&it, None, None, &PlayerStats::default(), false);
+        assert_eq!(find(&lines, "Sinh lực").color, PURPLE);
+        assert_eq!(find(&lines, "độc").color, Color::srgb_u8(170, 135, 184));
+        let empty: Vec<_> = lines.iter().filter(|l| l.text == "Chưa khảm nạm").collect();
+        assert_eq!(empty.len(), 4);
+        assert!(empty.iter().all(|l| l.color == YELLOW));
+        let gold = item_lines(&sword(2, 0, 25, "85:10,101:4"), None, None, &PlayerStats::default(), false);
+        assert_eq!(find(&gold, "Sinh lực").color, YELLOW);
+        assert_eq!(find(&gold, "độc").color, Color::srgb_u8(123, 125, 90));
+        assert!(!gold.iter().any(|l| l.text == "Chưa khảm nạm"));
     }
 
     #[test]

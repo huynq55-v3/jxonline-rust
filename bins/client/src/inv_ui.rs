@@ -234,6 +234,8 @@ pub struct ClientItem {
     pub grid_tab: u8,
     /// 1-based row of `goldequip.txt`; 0 is not Hoàng Kim.
     pub gold_id: u16,
+    /// Enchasing slots of a purple item. `magic` holds the filled ones, in order.
+    pub enchase_slots: u8,
     pub gold_set_id: u16,
     pub gold_set_total: u8,
     pub magic_level_sum: i32,
@@ -354,6 +356,7 @@ impl ClientItem {
             magic_level_sum,
             base_price,
             gold_id,
+            enchase_slots,
             name_start,
         ) = if let Some(rest) = p[15].strip_prefix('g') {
             let segs: Vec<&str> = rest.split(':').collect();
@@ -404,16 +407,17 @@ impl ClientItem {
                         m_lv_sum,
                         b_price,
                         segs.get(17).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0),
+                        segs.get(18).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0).min(6),
                         16usize,
                     )
                 } else {
-                    (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 15usize)
+                    (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, 15usize)
                 }
             } else {
-                (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 15usize)
+                (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, 15usize)
             }
         } else {
-            (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 15usize)
+            (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, 15usize)
         };
         let name = if name_start < p.len() {
             crate::vi::item_name(&p[name_start..].join(" ").replace('_', " "))
@@ -448,6 +452,7 @@ impl ClientItem {
             grid_y,
             grid_tab,
             gold_id,
+            enchase_slots,
             gold_set_id,
             gold_set_total,
             magic_level_sum,
