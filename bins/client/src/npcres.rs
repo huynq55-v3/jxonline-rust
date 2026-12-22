@@ -187,6 +187,19 @@ pub struct PlayerAppearance {
     pub sex: i32,
 }
 
+impl PlayerAppearance {
+    /// `KItemList::GetFeatureType` (`0x08077410`): a Hoàng Kim item has its own part, whatever
+    /// its kind and level. `gold` has the ids of the helm, the armour and the weapon.
+    pub fn with_gold(mut self, res: &PlayerRes, gold: [u16; 3]) -> Self {
+        for (part, id) in [&mut self.helm, &mut self.armor, &mut self.weapon].into_iter().zip(gold) {
+            if let Some(own) = res.gold_res(id) {
+                *part = own;
+            }
+        }
+        self
+    }
+}
+
 pub struct GenderRes {
     /// `part_id -> equip_idx -> action_name -> spr_vpath`
     part_tables: HashMap<u8, Vec<HashMap<String, String>>>,
@@ -442,6 +455,8 @@ pub struct PlayerRes {
     melee_res_tbl: Vec<Option<usize>>,
     range_res_tbl: Vec<Option<usize>>,
     horse_res_tbl: Vec<Option<usize>>,
+    /// Row = gold id. Empty if the data has no `GoldEquipRes.txt`.
+    gold_res_tbl: Vec<Option<usize>>,
     pub default_helm: usize,
     pub default_armor: usize,
     pub default_weapon: usize,
@@ -462,6 +477,7 @@ impl Default for PlayerRes {
             melee_res_tbl: Vec::new(),
             range_res_tbl: Vec::new(),
             horse_res_tbl: Vec::new(),
+            gold_res_tbl: Vec::new(),
             default_helm: 18,
             default_armor: 18,
             default_weapon: 0,
@@ -550,6 +566,7 @@ impl PlayerRes {
         out.melee_res_tbl = load_change_res_table(files, "settings/item/MeleeRes.txt");
         out.range_res_tbl = load_change_res_table(files, "settings/item/RangeRes.txt");
         out.horse_res_tbl = load_change_res_table(files, "settings/item/HorseRes.txt");
+        out.gold_res_tbl = load_change_res_table(files, "settings/item/GoldEquipRes.txt");
         out.default_helm = lookup_change_res(&out.helm_res_tbl, 2, 18);
         out.default_armor = lookup_change_res(&out.armor_res_tbl, 2, 18);
         out.default_weapon = lookup_change_res(&out.melee_res_tbl, 2, 0);
@@ -688,6 +705,15 @@ impl PlayerRes {
         }
         // Default fallback
         1
+    }
+
+    /// `KItemChangeRes::GetGoldEquipRes` (`0x08070dc0`). A row without a part number gives 0,
+    /// as `LoadEquipRes` (`0x080710b0`) reads it. `None`: no Hoàng Kim item, or no table.
+    fn gold_res(&self, gold_id: u16) -> Option<usize> {
+        if gold_id == 0 {
+            return None;
+        }
+        self.gold_res_tbl.get(gold_id as usize).map(|res| res.unwrap_or(0))
     }
 
     pub fn appearance_from_equipped(
@@ -953,6 +979,40 @@ mod tests {
         assert_eq!(dir8_from_screen(1.0, -1.0), 5);  // NE
         assert_eq!(dir8_from_screen(1.0, 0.0), 6);   // E
         assert_eq!(dir8_from_screen(1.0, 1.0), 7);   // SE
+    }
+
+    #[test]
+    fn hoang_kim_items_have_their_own_parts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan(&root);
+        let res = PlayerRes::load(&files);
+        if res.gold_res_tbl.is_empty() {
+            return;
+        }
+        let plain = res.appearance_from_equipped(Some((0, 1)), Some((0, 1)), Some((0, 0, 1)), None, 0);
+        assert_eq!(plain.with_gold(&res, [0; 3]), plain, "no Hoàng Kim item");
+        // Rows 1, 2 and 6 of `GoldEquipRes.txt` are 4, 4 and 29; the parts start at 2.
+        let gold = plain.with_gold(&res, [1, 2, 6]);
+        assert_eq!((gold.helm, gold.armor, gold.weapon), (2, 2, 27));
+        assert_eq!(plain.with_gold(&res, [0, 2, 0]), PlayerAppearance { armor: 2, ..plain });
+
+        // Kind of each row of `goldequip.txt`: 0-1 weapon, 2 armour, 7 helm.
+        let items = files.text("settings/item/goldequip.txt").expect("goldequip.txt");
+        for (id, line) in items.lines().enumerate().skip(1) {
+            let (slot, part) = match line.split('\t').nth(2) {
+                Some("0" | "1") => (2, 7),
+                Some("2") => (1, 5),
+                Some("7") => (0, 0),
+                _ => continue,
+            };
+            let mut ids = [0; 3];
+            ids[slot] = id as u16;
+            for sex in [0, 1] {
+                let worn = PlayerAppearance { sex, ..plain }.with_gold(&res, ids);
+                let path = res.part_path(PlayerAction::Stand, part, worn);
+                assert!(path.is_some(), "gold id {id}, sex {sex}: no part {part}");
+            }
+        }
     }
 
     #[test]

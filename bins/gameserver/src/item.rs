@@ -391,7 +391,7 @@ impl ItemInstance {
         let w = self.width.max(1);
         let h = self.height.max(1);
         format!(
-            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} g{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{} {}",
+            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} g{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{} {}",
             self.uid,
             self.detail,
             self.particular,
@@ -424,6 +424,7 @@ impl ItemInstance {
             self.gold_set_total,
             self.magic_level_sum,
             self.base_price,
+            self.gold_id,
             name
         )
     }
@@ -3453,6 +3454,9 @@ mod tests {
         assert_eq!(staff.req_faction, Some(0)); // Shaolin
         assert!(staff.req_str > 0);
         assert_eq!(staff.gold_set_id, 2);
+        let fields = staff.protocol_fields(0);
+        let own = fields.split(' ').nth(15).unwrap();
+        assert_eq!(own.split(':').nth(17), Some("6"), "the client gets the gold id");
         assert_eq!(staff.gold_set_total, 5);
         assert!(
             staff.magic.iter().any(|m| m.attr_id == 139 && m.param3 > 0),

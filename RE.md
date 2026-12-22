@@ -673,3 +673,15 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 | Vẽ ô trang bị, lưới đồ | `Game.exe` `0x40fbc0`, `0x40fdf0` | Đều gọi hàm viền ở trên, không xét đồ hỏng hay trỏ chuột. Lưới thụt vào `UnitBorder = 2`, ô trang bị không thụt | `inv_ui.rs`, `status_ui.rs`, `store_box_ui.rs` |
 | Màu nền ô | `CoreClient.dll` `0x10077c3c` | Trỏ chuột, rồi không mặc được, rồi mặc được (`NormalColor`). Vật phẩm không phải trang bị không có nền | `item_face.rs` (`item_back`) |
 | Màu tên | `CoreClient.dll` `0x10055640`, `0x10057750` | Hỏng 255,0,66; trắng 255,255,255; xanh 100,100,255; tím 170,30,255; Hoàng Kim 255,255,0 | `item_hover.rs` (`item_lines`) |
+
+---
+
+## Phần 11 - Ngoại hình đồ Hoàng Kim và màu tên đồ rơi (`jx_linux_y`, client VLOFFLINE, `9mch`)
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KItemList::GetFeatureType(...)` | `0x08077410` | Đồ Hoàng Kim chỉ lấy bộ phận từ `GetGoldEquipRes`, không theo loại và cấp của món | `npcres.rs` (`PlayerAppearance::with_gold`) |
+| `KItemChangeRes::GetGoldEquipRes(...)`, `GetEquipRes(...)` | `0x08070dc0`, `0x08070cf0` | Khóa là `nRecordIndex + 1`, tức số dòng tính từ 1 của `goldequip.txt`. Kết quả là mã bộ phận trừ 2 | `npcres.rs` (`gold_res`) |
+| `KItemChangeRes::LoadEquipRes(...)` | `0x080710b0` | Dòng không có mã bộ phận được đọc là 2, tức bộ phận 0. Mũ, áo và vũ khí trong 207 món SHXT đều có mã | `npcres.rs` (`gold_res`) |
+| `KObjSet::MakeObjItemInfo(...)` | `0x080be550` | Màu tên trong `ObjNameColor.ini`: Hoàng Kim 2, tím 4, có dòng ma pháp 3, còn lại 0. Tiền là 0 | `main.rs` (`drop_label_color`) |
+| Nạp và vẽ màu tên đồ rơi | `CoreClient.dll` `0x100624da`, `0x10062410`, `0x10060a89` | Tên vẽ bằng màu đã lưu, không đổi khi trỏ chuột | `main.rs` |

@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: sh4n
 deps: [fyee]
-owner:
+owner: hukadev
 ---
 
 # [Client] Bỏ vòng sáng Hoàng Kim, ngoại hình và tên đồ rơi theo VLOFFLINE
@@ -25,8 +25,8 @@ owner:
 ## Hoàn thành khi
 
 - [ ] Mặc đồ Hoàng Kim không còn vòng sáng, ở cả nhân vật mình và người khác.
-- [ ] Món có dòng trong `GoldEquipRes.txt` hiện đúng bộ phận của bảng, có test.
-- [ ] Màu tên đồ rơi có địa chỉ hàm gốc ghi trong `RE.md`.
+- [x] Món có dòng trong `GoldEquipRes.txt` hiện đúng bộ phận của bảng, có test.
+- [x] Màu tên đồ rơi có địa chỉ hàm gốc ghi trong `RE.md`.
 
 ## Ngoài phạm vi
 

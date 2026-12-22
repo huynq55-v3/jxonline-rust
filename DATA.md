@@ -24,6 +24,7 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/SoundList.txt`, `music/MusicSet.txt` | Bảng mapping âm thanh & nhạc nền | `SHXT 2006` | |
 | `settings/buysell.txt`, `goods.txt` | Bảng cửa hàng NPC & Kỳ Trân Các | `SHXT 2006` | |
 | `settings/item/*.txt` | Trang bị (`meleeweapon`, `rangeweapon`, `armor`, `helm`, `boot`, `belt`, `cuff`, `ring`, `amulet`, `pendant`, `horse`), `potion`, `questkey`, `TownPortal`, `magicscript`, `goldequip`, `*Res.txt` | `SHXT 2006` | |
+| `settings/item/GoldEquipRes.txt` | Bộ phận ngoại hình của đồ Hoàng Kim (`9mch`) | `Client VLOFFLINE` | Bản 6.0 khác ở vài dòng. Thiếu file thì dùng bộ phận theo loại và cấp |
 | `settings/npc/player/BaseValue.ini` | Chỉ số cơ bản nhân vật | `SHXT 2006` | |
 | `settings/npcres/*` | Mapping sprite NPC/nhân vật (`人物类型.txt`, `状态图形对照表.txt`, `普通npc资源*.txt`, `主角动作*.txt`, ...) | `SHXT 2006` | Đã gộp `NpcRes/` → `npcres/` |
 | `settings/obj/ObjData.txt` | Vật thể trên map | `SHXT 2006` | |

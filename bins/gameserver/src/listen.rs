@@ -7011,12 +7011,8 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     .map(|i| (i.detail as i32, i.particular as i32, i.level))
                     .unwrap_or((-1, -1, 0));
                 let eff_rs = other.stats.run_speed + if other.stats.horse { 6 } else { 0 };
-                let has_gold = other
-                    .stats
-                    .equipped
-                    .iter()
-                    .flatten()
-                    .any(|i| i.quality >= 2 && i.detail != 10);
+                // The client draws the helm, the armour and the weapon of Hoàng Kim by these ids.
+                let gold = [0, 3, 2].map(|slot| other.stats.equipped[slot].as_ref().map_or(0, |i| i.gold_id));
                 let camp = crate::pk::base_camp(&other.stats);
                 let curse_ids = active_visual_state_ids(other, &world.player_tables, now);
                 let curses_field = format_curses_field(&curse_ids);
@@ -7041,7 +7037,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     wp_lv,
                     other.name.replace(' ', "_"),
                     other.stats.sex,
-                    if has_gold { 1 } else { 0 },
+                    gold.map(|id| id.to_string()).join(":"),
                     camp,
                     curses_field,
                     other.dir,

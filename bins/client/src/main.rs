@@ -176,12 +176,6 @@ pub(crate) struct Player {
 #[derive(Component)]
 struct PlayerShadow;
 
-/// Authentic VLTK 1 foot-level golden halo sprite (La Hán Trận — Vòng sáng Hoàng Kim).
-pub(crate) const GOLDEN_HALO_SPR: &str = r"\spr\skill\少林\sl_07_罗汉阵.spr";
-
-#[derive(Component)]
-struct PlayerHorse;
-
 #[derive(Component)]
 struct PlayerPart(u8);
 
@@ -216,13 +210,6 @@ pub(crate) struct NpcMark {
 
 #[derive(Component)]
 struct GroundDropRoot;
-
-#[derive(Component)]
-struct GroundDropLabel {
-    id: u32,
-    is_money: bool,
-    quality: u8,
-}
 
 #[derive(Clone, Debug)]
 struct NetDrop {
@@ -380,7 +367,8 @@ struct NetRemotePlayer {
     weapon: Option<(u8, u8, i32)>,
     name: String,
     sex: i32,
-    gold: bool,
+    /// Gold ids of the helm, the armour and the weapon; 0 is not Hoàng Kim.
+    gold: [u16; 3],
     camp: i32,
     curse_state_ids: Vec<u16>,
     dir: usize,
@@ -437,7 +425,8 @@ struct RemotePlayerMark {
     armor: Option<(u8, i32)>,
     weapon: Option<(u8, u8, i32)>,
     sex: i32,
-    gold: bool,
+    /// Gold ids of the helm, the armour and the weapon; 0 is not Hoàng Kim.
+    gold: [u16; 3],
     dir: usize,
     anim_t: f32,
     move_grace: f32,
@@ -460,9 +449,6 @@ struct RemotePlayerHpFill(u32);
 
 #[derive(Component)]
 struct RemotePlayerPart(u32, u8);
-
-#[derive(Component)]
-struct RemotePlayerAura(u32);
 
 #[derive(Clone, Debug)]
 struct NetNpc {
@@ -1230,7 +1216,7 @@ fn network(
                 weapon,
                 name: parts[17].replace('_', " "),
                 sex: if parts.len() >= 19 { n(18) } else { 0 },
-                gold: if parts.len() >= 20 { n(19) != 0 } else { false },
+                gold: parts.get(19).map_or([0; 3], |s| gold_ids(s)),
                 camp: if parts.len() >= 21 { n(20) } else { 0 },
                 curse_state_ids: if parts.len() >= 22 && parts[21] != "none" {
                     parts[21]
@@ -2023,13 +2009,6 @@ fn enter_game(
                 Transform::default(),
                 Visibility::Hidden,
                 PlayerShadow,
-            ));
-            parent.spawn((
-                Sprite::default(),
-                bevy::sprite::Anchor::TOP_LEFT,
-                Transform::default(),
-                Visibility::Hidden,
-                PlayerHorse,
             ));
             for part_id in PLAYER_PARTS {
                 parent.spawn((
@@ -3749,9 +3728,8 @@ fn animate_player(
     mut cache: ResMut<AnimCache>,
     mut images: ResMut<Assets<Image>>,
     mut player: Query<&mut Player>,
-    mut shadow_q: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<PlayerShadow>, Without<PlayerPart>, Without<PlayerHorse>)>,
-    mut horse_q: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<PlayerHorse>, Without<PlayerPart>, Without<PlayerShadow>)>,
-    mut part_q: Query<(&PlayerPart, &mut Sprite, &mut Transform, &mut Visibility), (Without<PlayerShadow>, Without<PlayerHorse>)>,
+    mut shadow_q: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<PlayerShadow>, Without<PlayerPart>)>,
+    mut part_q: Query<(&PlayerPart, &mut Sprite, &mut Transform, &mut Visibility), Without<PlayerShadow>>,
 ) {
     if !f.in_game {
         return;
@@ -3816,7 +3794,8 @@ fn animate_player(
         inv.equipped[2].as_ref().map(|i| (i.detail as u8, i.particular as u8, i.level)),
         horse_idx,
         stats.sex,
-    );
+    )
+    .with_gold(&player_res, [0, 3, 2].map(|slot| inv.equipped[slot].as_ref().map_or(0, |i| i.gold_id)));
     if p.attack_anim_init && p.attack_anim_t > 0.0 {
         p.attack_anim_init = false;
         let spr_dur = player_res.action_cycle_secs(action, appearance, &files);
@@ -3893,34 +3872,6 @@ fn animate_player(
             &mut tf,
             &mut vis,
         );
-    }
-    // Render animated Vòng sáng Hoàng Kim beneath the player when wearing Hoàng Kim gear
-    let has_gold = inv
-        .equipped
-        .iter()
-        .flatten()
-        .any(|i| i.quality >= 2 && i.detail != 10);
-    for (mut sp, mut tf, mut vis) in &mut horse_q {
-        if has_gold {
-            if let Some(spr) = files.spr(GOLDEN_HALO_SPR) {
-                let n = spr.frames.len().max(1);
-                let fi = ((time.elapsed_secs() * 10.0) as usize) % n;
-                sp.color = Color::srgba(1.35, 1.15, 0.42, 0.92);
-                apply_spr_frame(
-                    &spr,
-                    GOLDEN_HALO_SPR,
-                    fi,
-                    -0.000038,
-                    &mut cache,
-                    &mut images,
-                    &mut sp,
-                    &mut tf,
-                    &mut vis,
-                );
-                continue;
-            }
-        }
-        *vis = Visibility::Hidden;
     }
     for (part, mut sp, mut tf, mut vis) in &mut part_q {
         sp.color = hurt_tint;
@@ -4533,15 +4484,24 @@ fn sync_map_objs(
     }
 }
 
-fn drop_label_color(hovered: bool, is_money: bool, quality: u8) -> Color {
-    if hovered {
-        Color::srgb(1.0, 1.0, 0.35)
-    } else if is_money || quality >= 2 {
-        Color::srgb(1.0, 0.86, 0.22)
-    } else if quality > 0 {
-        Color::srgb(0.45, 0.82, 1.0)
-    } else {
-        Color::WHITE
+/// Gold ids of a `player` line: `helm:armour:weapon`.
+fn gold_ids(field: &str) -> [u16; 3] {
+    let mut ids = field.split(':').map(|v| v.parse().unwrap_or(0));
+    match field.matches(':').count() {
+        2 => std::array::from_fn(|_| ids.next().unwrap_or(0)),
+        _ => [0; 3],
+    }
+}
+
+/// `KObjSet::MakeObjItemInfo` (`0x080be550`) picks the entry of `ObjNameColor.ini`; money has
+/// entry 0. The mouse does not change the colour.
+fn drop_label_color(is_money: bool, quality: u8) -> Color {
+    match quality {
+        _ if is_money => Color::WHITE,
+        0 => Color::WHITE,
+        1 => Color::srgb_u8(100, 100, 255),
+        3 => Color::srgb_u8(188, 64, 255),
+        _ => Color::srgb_u8(234, 189, 11),
     }
 }
 
@@ -4552,7 +4512,6 @@ fn sync_ground_drops(
     files: Res<Files>,
     mut cache: ResMut<AnimCache>,
     mut images: ResMut<Assets<Image>>,
-    mut label_q: Query<(&GroundDropLabel, &mut WorldText)>,
 ) {
     if let Some(list) = loot.fresh.take() {
         let wanted: HashSet<u32> = list.iter().map(|d| d.id).collect();
@@ -4579,7 +4538,7 @@ fn sync_ground_drops(
                 .images
                 .get(&d.obj_idx)
                 .and_then(|p| files.spr(p).and_then(|spr| cache.get_or_insert(&mut images, p, &spr, 0)));
-            let base_color = drop_label_color(loot.hovered_drop == Some(d.id), d.is_money, d.quality);
+            let base_color = drop_label_color(d.is_money, d.quality);
             let e = commands
                 .spawn((
                     Transform::from_xyz(
@@ -4608,20 +4567,11 @@ fn sync_ground_drops(
                     parent.spawn((
                         WorldText::new(d.name.clone(), 12, base_color),
                         Transform::from_xyz(0.0, 24.0, 145.0),
-                        GroundDropLabel {
-                            id: d.id,
-                            is_money: d.is_money,
-                            quality: d.quality,
-                        },
                     ));
                 })
                 .id();
             loot.active.insert(d.id, e);
         }
-    }
-
-    for (lbl, mut label) in &mut label_q {
-        recolor(&mut label, drop_label_color(loot.hovered_drop == Some(lbl.id), lbl.is_money, lbl.quality));
     }
 }
 
@@ -5100,13 +5050,6 @@ fn sync_remote_players(
                     bevy::sprite::Anchor::TOP_LEFT,
                     Transform::default(),
                     Visibility::Hidden,
-                    RemotePlayerAura(rp.id),
-                ));
-                parent.spawn((
-                    Sprite::default(),
-                    bevy::sprite::Anchor::TOP_LEFT,
-                    Transform::default(),
-                    Visibility::Hidden,
                     RemotePlayerShadow(rp.id),
                 ));
                 for part_id in PLAYER_PARTS {
@@ -5256,26 +5199,22 @@ fn animate_remote_players(
     mut images: ResMut<Assets<Image>>,
     mut marks: Query<
         (&mut RemotePlayerMark, &mut Transform),
-        (Without<RemotePlayerPart>, Without<RemotePlayerAura>, Without<RemotePlayerShadow>),
+        (Without<RemotePlayerPart>, Without<RemotePlayerShadow>),
     >,
     mut shadows: Query<
         (&RemotePlayerShadow, &mut Sprite, &mut Transform, &mut Visibility),
-        (Without<RemotePlayerPart>, Without<RemotePlayerAura>),
+        Without<RemotePlayerPart>,
     >,
     mut parts: Query<
         (&RemotePlayerPart, &mut Sprite, &mut Transform, &mut Visibility),
-        (Without<RemotePlayerAura>, Without<RemotePlayerShadow>),
-    >,
-    mut auras: Query<
-        (&RemotePlayerAura, &mut Sprite, &mut Transform, &mut Visibility),
-        (Without<RemotePlayerPart>, Without<RemotePlayerShadow>),
+        Without<RemotePlayerShadow>,
     >,
 ) {
     if !f.in_game {
         return;
     }
     let dt = time.delta_secs().min(0.05);
-    let mut state_map: HashMap<u32, (PlayerAction, usize, f32, bool, bool, npcres::PlayerAppearance)> =
+    let mut state_map: HashMap<u32, (PlayerAction, usize, f32, bool, npcres::PlayerAppearance)> =
         HashMap::new();
 
     for (mut m, mut tf) in &mut marks {
@@ -5365,36 +5304,13 @@ fn animate_remote_players(
             (m.anim_t / cycle).rem_euclid(1.0)
         };
         let horse_idx = if m.horse { Some(1) } else { None };
-        let appearance = player_res.appearance_from_equipped(m.helm, m.armor, m.weapon, horse_idx, m.sex);
-        state_map.insert(m.id, (action, m.dir, frac, m.horse, m.gold, appearance));
-    }
-
-    for (aura, mut sp, mut tf, mut vis) in &mut auras {
-        let has_gold = state_map.get(&aura.0).is_some_and(|s| s.4);
-        if has_gold {
-            if let Some(spr) = files.spr(GOLDEN_HALO_SPR) {
-                let n = spr.frames.len().max(1);
-                let fi = ((time.elapsed_secs() * 10.0) as usize) % n;
-                sp.color = Color::srgba(1.35, 1.15, 0.42, 0.92);
-                apply_spr_frame(
-                    &spr,
-                    GOLDEN_HALO_SPR,
-                    fi,
-                    -0.000038,
-                    &mut cache,
-                    &mut images,
-                    &mut sp,
-                    &mut tf,
-                    &mut vis,
-                );
-                continue;
-            }
-        }
-        *vis = Visibility::Hidden;
+        let appearance = player_res.appearance_from_equipped(m.helm, m.armor, m.weapon, horse_idx, m.sex)
+            .with_gold(&player_res, m.gold);
+        state_map.insert(m.id, (action, m.dir, frac, m.horse, appearance));
     }
 
     for (sh, mut sp, mut tf, mut vis) in &mut shadows {
-        let Some(&(action, dir, frac, horse, _gold, appearance)) = state_map.get(&sh.0) else {
+        let Some(&(action, dir, frac, horse, appearance)) = state_map.get(&sh.0) else {
             continue;
         };
         let Some(path) = player_res.shadow_path(action, appearance.weapon, horse, appearance.sex) else {
@@ -5412,7 +5328,7 @@ fn animate_remote_players(
     }
 
     for (part, mut sp, mut tf, mut vis) in &mut parts {
-        let Some(&(action, dir, frac, _horse, _gold, appearance)) = state_map.get(&part.0) else {
+        let Some(&(action, dir, frac, _horse, appearance)) = state_map.get(&part.0) else {
             continue;
         };
         let rank = player_res.layer_rank_for(appearance.sex, dir, part.1);
@@ -5486,6 +5402,26 @@ mod tests {
         assert!(world.get_entity(scene).is_err());
         assert!(world.contains_resource::<MadeInGame>());
         assert!(!world.resource::<Form>().in_game);
+    }
+
+    #[test]
+    fn names_on_the_ground_have_the_original_colours() {
+        let rgb = |money, quality| {
+            let c = drop_label_color(money, quality).to_srgba();
+            [c.red, c.green, c.blue].map(|v| (v * 255.0).round() as u8)
+        };
+        assert_eq!(rgb(false, 0), [255, 255, 255]);
+        assert_eq!(rgb(false, 1), [100, 100, 255]);
+        assert_eq!(rgb(false, 2), [234, 189, 11]);
+        assert_eq!(rgb(false, 3), [188, 64, 255]);
+        assert_eq!(rgb(true, 0), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_player_line_has_three_gold_ids() {
+        assert_eq!(gold_ids("1:2:6"), [1, 2, 6]);
+        assert_eq!(gold_ids("0:0:0"), [0; 3]);
+        assert_eq!(gold_ids("1"), [0; 3], "a server without the ids");
     }
 
     #[test]
