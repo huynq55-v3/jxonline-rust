@@ -34,10 +34,10 @@ impl UiLayer {
     pub const DOCK_LEFT: i32 = 25;
     pub const DOCK_RIGHT: i32 = 26;
     pub const DOCK_RIGHT_AUX: i32 = 27;
-    pub const DOCK_UPPER: i32 = 28;
-    /// The front one of the movable windows (`window_drag`).
-    pub const DOCK_FRONT: i32 = 29;
-    pub const RANK: i32 = 30;
+    /// The front one of the movable windows (`window_drag`), which take the layers from `DOCK_LEFT`.
+    pub const DOCK_FRONT: i32 = 31;
+    pub const SHOP_CONFIRM: i32 = 32;
+    pub const RANK: i32 = 33;
     pub const POPUP: i32 = 35;
     pub const MODAL_MAP: i32 = 50;
     pub const MODAL_SHOP: i32 = 52;

@@ -17,7 +17,9 @@ use crate::hud_ui::{
     clean_asset_path, HudActions, HudBtnAction, InGameUiState, PlayerStats, PotionCatalog,
     SkillCatalog, UiBlocker, GAME_FPS,
 };
-use crate::ui_manager::{HeldClickGuard, UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
+use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace, GRID_INSET};
+use crate::ui_manager::{HeldClickGuard, UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
+use crate::window_drag::{MovableWindow, MovedWindows};
 use crate::{Form, Net, Player};
 
 const BG_MODAL: Color = Color::srgba(0.09, 0.07, 0.05, 0.94);
@@ -1452,7 +1454,7 @@ fn rebuild_shop_contents(
     files: &Files,
     images: &mut Assets<Image>,
 ) -> (usize, usize) {
-    use crate::shop_layout::{pack_shop_pages, CELL, GRID_COLS, GRID_ROWS};
+    use crate::shop_layout::{pack_shop_pages, CELL};
     let sc = crate::bag_layout::SCALE;
     commands.entity(container_entity).despawn_related::<Children>();
 
@@ -1470,28 +1472,8 @@ fn rebuild_shop_contents(
     let clamped = page_idx.min(total - 1);
 
     commands.entity(container_entity).with_children(|grid| {
-        for gy in 0..GRID_ROWS {
-            for gx in 0..GRID_COLS {
-                grid.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(gx as f32 * CELL * sc),
-                        top: Val::Px(gy as f32 * CELL * sc),
-                        width: Val::Px(CELL * sc),
-                        height: Val::Px(CELL * sc),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::srgba(0.35, 0.30, 0.18, 0.22)),
-                ));
-            }
-        }
         for pl in &pages[clamped] {
             let entry = &entries[pl.index];
-            let icon = entry
-                .icon_spr
-                .as_deref()
-                .and_then(|s| crate::ui::load_spr_frame(files, images, s, 0));
             let unit_label = if shop_id == 0 { "Xu" } else { "lượng" };
             let label = format!("{} — {} {unit_label}", entry.name, entry.price);
             grid.spawn((
@@ -1503,11 +1485,10 @@ fn rebuild_shop_contents(
                     height: Val::Px(pl.h as f32 * CELL * sc),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    border: UiRect::all(Val::Px(1.0)),
+                    overflow: Overflow::clip(),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.08, 0.08, 0.07, 0.45)),
-                BorderColor::all(Color::srgba(0.55, 0.45, 0.22, 0.35)),
+                ItemFace::default(),
                 ShopBuyBtn {
                     entry_index: pl.index,
                     key: entry.buy_key.clone(),
@@ -1516,18 +1497,20 @@ fn rebuild_shop_contents(
                 },
             ))
             .with_children(|cell| {
-                if let Some(h) = icon {
+                spawn_item_back(cell, GRID_INSET);
+                if let Some(h) = entry.icon_spr.as_deref().and_then(|s| crate::ui::load_spr_frame(files, images, s, 0)) {
                     cell.spawn((
                         ImageNode::new(h),
                         Node {
-                            max_width: Val::Percent(92.0),
-                            max_height: Val::Percent(92.0),
+                            width: Val::Px((pl.w as f32 * CELL - 2.0) * sc),
+                            height: Val::Px((pl.h as f32 * CELL - 2.0) * sc),
                             ..default()
                         },
                     ));
                 } else {
                     cell.spawn(BitmapText::label("?", 11.0, TEXT_GOLD));
                 }
+                spawn_item_ring(cell, GRID_INSET);
             });
         }
     });
@@ -1540,29 +1523,27 @@ pub fn spawn_shop_ui(
     images: &mut Assets<Image>,
 ) {
     use crate::shop_layout::{
-        ShopBtn, ITEM_BOX_H, ITEM_BOX_LEFT, ITEM_BOX_TOP, ITEM_BOX_W, SHOP_H, SHOP_IMG, SHOP_W,
+        ShopBtn, ITEM_BOX_H, ITEM_BOX_LEFT, ITEM_BOX_TOP, ITEM_BOX_W, SHOP_H, SHOP_IMG, SHOP_LEFT, SHOP_TOP, SHOP_W,
     };
     let sc = crate::bag_layout::SCALE;
-    let bg = crate::ui::load_spr_frame(files, images, SHOP_IMG, 0);
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(40.0 * sc),
-                top: Val::Px(40.0 * sc),
+                left: Val::Px(SHOP_LEFT * sc),
+                top: Val::Px(SHOP_TOP * sc),
                 width: Val::Px(SHOP_W * sc),
                 height: Val::Px(SHOP_H * sc),
                 display: Display::None,
                 ..default()
             },
-            bg.map(ImageNode::new)
-                .unwrap_or_else(|| ImageNode::solid_color(Color::srgba(0.11, 0.11, 0.10, 0.96))),
             GlobalZIndex(UiLayer::DOCK_LEFT),
             UiSurface::new(UiSurfaceKind::ShopModal, UiLayer::DOCK_LEFT),
             UiBlocker,
             ShopOverlay,
         ))
         .with_children(|panel| {
+            crate::inv_ui::spawn_spr_at(panel, files, images, SHOP_IMG, 0.0, 0.0);
             panel.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -1598,7 +1579,7 @@ fn spawn_shop_confirm_ui(
         ConfirmBtn, CONFIRM_BUY_IMG, CONFIRM_BUY_POS, CONFIRM_CURRENCY_RECT,
         CONFIRM_CURRENCY_RGB, CONFIRM_H, CONFIRM_IMG, CONFIRM_NAME_RECT, CONFIRM_NAME_RGB,
         CONFIRM_PRICE_RECT, CONFIRM_PRICE_RGB, CONFIRM_QTY_RECT, CONFIRM_QTY_RGB, CONFIRM_W,
-        SHOP_W,
+        CONFIRM_FONT, CONFIRM_NAME_BORDER_RGB,
     };
     let sc = crate::bag_layout::SCALE;
     let bg = crate::ui::load_spr_frame(files, images, CONFIRM_IMG, 0);
@@ -1607,8 +1588,6 @@ fn spawn_shop_confirm_ui(
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px((40.0 + (SHOP_W - CONFIRM_W) * 0.5) * sc),
-                top: Val::Px(190.0 * sc),
                 width: Val::Px(CONFIRM_W * sc),
                 height: Val::Px(CONFIRM_H * sc),
                 display: Display::None,
@@ -1616,7 +1595,7 @@ fn spawn_shop_confirm_ui(
             },
             bg.map(ImageNode::new)
                 .unwrap_or_else(|| ImageNode::solid_color(Color::srgba(0.11, 0.11, 0.10, 0.96))),
-            GlobalZIndex(UiLayer::DOCK_LEFT + 2),
+            GlobalZIndex(UiLayer::SHOP_CONFIRM),
             UiBlocker,
             ShopConfirmOverlay,
         ))
@@ -1647,7 +1626,7 @@ fn spawn_shop_confirm_ui(
             ))
             .with_children(|t| {
                 t.spawn((
-                    BitmapText::label("", 11.0 * sc, rgb_u8(CONFIRM_NAME_RGB)),
+                    BitmapText { border: rgb_u8(CONFIRM_NAME_BORDER_RGB), ..BitmapText::label("", CONFIRM_FONT * sc, rgb_u8(CONFIRM_NAME_RGB)) },
                     ShopConfirmNameText,
                 ));
             });
@@ -1665,7 +1644,7 @@ fn spawn_shop_confirm_ui(
             ))
             .with_children(|t| {
                 t.spawn((
-                    BitmapText::label("1", 11.5 * sc, rgb_u8(CONFIRM_QTY_RGB)),
+                    BitmapText::label("1", CONFIRM_FONT * sc, rgb_u8(CONFIRM_QTY_RGB)),
                     ShopConfirmQtyText,
                 ));
             });
@@ -1683,7 +1662,7 @@ fn spawn_shop_confirm_ui(
             ))
             .with_children(|t| {
                 t.spawn((
-                    BitmapText::label("0", 11.5 * sc, rgb_u8(CONFIRM_PRICE_RGB)),
+                    BitmapText::label("0", CONFIRM_FONT * sc, rgb_u8(CONFIRM_PRICE_RGB)),
                     ShopConfirmPriceText,
                 ));
             });
@@ -1701,7 +1680,7 @@ fn spawn_shop_confirm_ui(
             ))
             .with_children(|t| {
                 t.spawn((
-                    BitmapText::label("lượng", 10.5 * sc, rgb_u8(CONFIRM_CURRENCY_RGB)),
+                    BitmapText::label("lượng", CONFIRM_FONT * sc, rgb_u8(CONFIRM_CURRENCY_RGB)),
                     ShopConfirmCurrencyText,
                 ));
             });
@@ -1777,7 +1756,7 @@ pub struct ShopUiQueries<'w, 's> {
     btns_q: Query<
         'w,
         's,
-        (&'static ShopBuyBtn, &'static ComputedNode, &'static UiGlobalTransform, &'static mut BackgroundColor, &'static mut BorderColor),
+        (&'static ShopBuyBtn, &'static ComputedNode, &'static UiGlobalTransform, &'static mut ItemFace),
         (
             Without<ShopCloseBtn>,
             Without<ShopModeBtn>,
@@ -2018,12 +1997,15 @@ pub fn update_shop_ui(
 
     let mut hovered_entry: Option<(i32, usize)> = None;
     if !rebuilt {
-        for (btn, cn, tf, mut bg, mut border) in &mut q.btns_q {
+        let shop_id = inp.shop.shop_id;
+        for (btn, cn, tf, mut face) in &mut q.btns_q {
             let hot = cursor.is_some_and(|pt| cn.size.x > 0.0 && cn.contains_point(*tf, pt));
+            if let Some(entry) = inp.catalog.shops.get(&shop_id).and_then(|v| v.get(btn.entry_index)) {
+                let back = item_back(&entry.preview, &stats, hot);
+                face.set_if_neq(ItemFace { back, glow: item_glow(&entry.preview) });
+            }
             if hot {
-                bg.0 = Color::srgba(0.32, 0.28, 0.14, 0.65);
-                *border = BorderColor::all(BORDER_GOLD);
-                hovered_entry = Some((inp.shop.shop_id, btn.entry_index));
+                hovered_entry = Some((shop_id, btn.entry_index));
                 if buy_active && (released || right_released) {
                     if released {
                         ui_pointer.consume_left();
@@ -2049,9 +2031,6 @@ pub fn update_shop_ui(
                         audio.play_ui(UiSound::WndOpenClose);
                     }
                 }
-            } else {
-                bg.0 = Color::srgba(0.08, 0.08, 0.07, 0.45);
-                *border = BorderColor::all(Color::srgba(0.55, 0.45, 0.22, 0.35));
             }
         }
     }
@@ -2129,15 +2108,22 @@ pub fn update_shop_confirm_ui(
     audio: Res<Audio>,
     mut ui_pointer: ResMut<UiPointerState>,
     mut shop: ResMut<ShopState>,
+    windows: Res<MovedWindows>,
+    layout: Res<UiLayoutMetrics>,
     mut q: ShopConfirmQueries,
 ) {
-    use crate::shop_layout::{ConfirmBtn, CONFIRM_CANT_BUY_RGB, CONFIRM_PRICE_RGB};
+    use crate::shop_layout::{ConfirmBtn, CONFIRM_CANT_BUY_RGB, CONFIRM_H, CONFIRM_PRICE_RGB, CONFIRM_W, SHOP_H, SHOP_W};
     if !f.in_game {
         return;
     }
     let is_open = shop.open && shop.confirm.is_some();
+    let shop_at = windows.place(MovableWindow::Shop, &layout);
     for mut node in &mut q.overlay_q {
         node.display = if is_open { Display::Flex } else { Display::None };
+        // In the middle of the shop.
+        let inset = Vec2::new(SHOP_W - CONFIRM_W, SHOP_H - CONFIRM_H) / 2.0 * crate::bag_layout::SCALE;
+        node.left = Val::Px(shop_at.x + inset.x);
+        node.top = Val::Px(shop_at.y + inset.y);
     }
     if !is_open {
         return;
