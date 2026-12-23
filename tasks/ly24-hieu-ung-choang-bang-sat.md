@@ -2,7 +2,7 @@
 status: open
 type: task
 priority: 2
-parent: 0uix
+parent: c3t3
 deps: []
 owner:
 ---
@@ -25,6 +25,17 @@ Tuy nhiên phía client (`bins/client/src/main.rs`) hiện chỉ đổi màu cho
   - **Choáng (`m_StunState.nTime`):** mỗi frame giảm 1; luôn trả `nRet = 1` (dừng hoàn toàn di chuyển, xuất chiêu và hành động cho tới khi hết thời gian).
 - **Sprite hiệu ứng choáng gốc:** trong `settings/npcres/状态图形对照表.txt` của SHXT 2006 đã có sẵn:
   - `Status50`: `\spr\skill\补充\mag_spe_眩晕.spr` (vị trí `Head`, `Loop`, 10 frame, tốc độ 10 fps).
+- **Tổng hợp toàn bộ hiệu ứng trạng thái / khống chế lõi (`KNpc`):**
+  1. **Trúng độc** (`m_PoisonState`, `0x0809f6f0` / `0x08091c10` / `0x08092a90`, `Status2`): đã có DoT + bit `1` + tint xanh đậm.
+  2. **Băng sát / làm chậm** (`m_FreezeState`, `0x0809f6f0`, `Status3`): đã có bit `2` + tint xanh dương; cần kiểm tra màu gốc và giảm đúng 1/2 tốc độ.
+  3. **Choáng** (`m_StunState`, `0x0809f6f0`, `Status1`/`Status50`): server đã gửi bit `4`, client chưa vẽ vòng đầu và chưa khóa chuyển động.
+  4. **Thọ thương / khựng** (`DoHurt` `0x08099270`, `OnHurt` `0x0809b590`): quái đã có, người chơi chưa có (theo dõi trong epic `c3t3`).
+  5. **Đẩy lùi** (`DoKnockBack` `0x08099b80`, `OnKnockBack` `0x0809a430`): chưa có đầy đủ.
+  6. **Ẩn thân / tàng hình** (`SetHide` `0x08099860`, `ClearHideState` `0x080947d0`, `IsHide4Npc` `0x080908e0`): client có mờ sprite, server chưa đồng bộ ẩn.
+  7. **Đốt cháy** (`Status4`) & **Hỗn loạn** (`Status5`): chưa có (trong `ProcessState` không thấy `m_BurnState`).
+  8. **Hồi máu / mana theo thời gian** (`m_LifeState`, `m_ManaState`, `0x0809f6f0`): đã có cơ bản.
+  9. **Biến hình / cải trang** (`ChangeFeature_Disguise` `0x08096670`): chưa có.
+  10. **Vòng sáng & bùa/buff môn phái** (`m_StateSkillList`, `Status6`–`Status64`, `0x080a11b0` / `0x08093140` / `0x0809cdd0`): đã có `active_visual_state_ids`.
 
 ## Việc cần làm
 
