@@ -246,6 +246,7 @@ pub(crate) fn issue(role: &mut Role, world: &World, account: &str) -> bool {
             magic_times: Vec::new(),
             base_price: 0,
             magic: Vec::new(),
+            ma_levels: [0; 6],
         });
     match role.stats.add_to_bag(card) {
         Ok((tab, _, _)) => {
