@@ -24,7 +24,7 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/SoundList.txt`, `music/MusicSet.txt` | Bảng mapping âm thanh & nhạc nền | `SHXT 2006` | |
 | `settings/buysell.txt`, `goods.txt` | Bảng cửa hàng NPC & Kỳ Trân Các | `SHXT 2006` | |
 | `settings/item/*.txt` | Trang bị (`meleeweapon`, `rangeweapon`, `armor`, `helm`, `boot`, `belt`, `cuff`, `ring`, `amulet`, `pendant`, `horse`), `potion`, `questkey`, `TownPortal`, `magicscript`, `goldequip`, `*Res.txt` | `SHXT 2006` | |
-| `settings/item/GoldEquipRes.txt` | Bộ phận ngoại hình của đồ Hoàng Kim (`9mch`) | `Client VLOFFLINE` | Bản SHXT 2006 (trong `Update.pak`) chỉ có 158 dòng, khác 19 dòng và thiếu 11 món có ngoại hình. Bản 6.0 khác ở vài dòng. Thiếu file thì dùng bộ phận theo loại và cấp |
+| `settings/item/GoldEquipRes.txt` | Bộ phận ngoại hình của đồ Hoàng Kim (`9mch`) | `Client VLOFFLINE` | Chủ dự án chọn bản VLOFFLINE. Bản SHXT 2006 mới nhất (`update01.pak`, 204 dòng) cho ngoại hình khác ở 12 mũ và áo. Bản 6.0 khác ở vài dòng. Thiếu file thì dùng bộ phận theo loại và cấp |
 | `Ui/ui3/{UiShop,UiTradeConfirmWnd,UiItem,UiStatus}.ini` | Bố cục cửa hàng, hộp mua, hành trang và nhân vật (`tozz`) | `Client VLOFFLINE` | Chủ dự án chọn giao diện VLOFFLINE. `UiItem.ini` và `UiStatus.ini` chỉ dùng trong test |
 | `Spr/Ui3/vltk_vi/{npcshop,confirm}_*.spr` | Hình cửa hàng và hộp mua (`tozz`) | `SHXT 2006` | Lấy từ pak của client, giống hình trong VLOFFLINE. Đặt ở `vltk_vi` vì thư mục gốc có hình khác cùng tên |
 | `Ui/ui3/UiTrade.ini` | Bố cục cửa sổ giao dịch (`yaia`) | `Client VLOFFLINE` | Chủ dự án chọn giao diện VLOFFLINE. Chỉ dùng trong test |
