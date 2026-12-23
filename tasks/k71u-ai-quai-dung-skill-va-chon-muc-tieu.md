@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: yztn
 deps: [hb2r]
-owner:
+owner: huynq55-v3
 ---
 
 # [AI quái] Quái dùng Skill1..4, tầm xa và chọn mục tiêu theo phe
