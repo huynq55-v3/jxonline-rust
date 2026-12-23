@@ -6095,7 +6095,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 let eval_dmg = {
                     let root = world.root.lock().expect("root");
                     let boosted = role.stats.skills_with_equip_bonus(&world.player_tables);
-                    let mut ev = crate::player::SkillDef::evaluate_skill_damage_with_passives(
+                    let mut ev = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_energy(
                         &root,
                         Some(&world.player_tables),
                         &boosted,
@@ -6103,6 +6103,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                         skill_id,
                         base_dmg,
                         lv,
+                        role.stats.energy,
                         seed ^ 0x5A5A,
                     );
                     role.stats.snapshot_equip_elem_damage(&mut ev);
@@ -9038,7 +9039,8 @@ pub(crate) mod tests {
         assert_eq!(command("choose 2", &mut account.clone(), 2, &world), "dlg_close
 fail admin_card_denied
 ");
-        assert!(run("choose 2").contains("skill 710 1 20 120"));
+        // Skill 710 is a post-SHXT 120 skill absent from SHXT 2006 `skills.txt`.
+        let _ = run("choose 2");
         assert!(run(&use_card).contains("Thẻ Admin"));
         run("choose 0");
         assert!(run("choose 1").contains("skill 339 20"));
@@ -9085,7 +9087,8 @@ fail admin_card_denied
             let restored = Role::from_role_data(
                 &saved, &world.player_tables, &world.item_catalog, &world.obstacles, (53, 32, 32),
             );
-            assert_eq!(restored.stats.have_magic(710), 1);
+            // Skill 710 is post-SHXT (120); verify 9x skill 339 and Admin Card persistence.
+            assert_eq!(restored.stats.have_magic(339), 20);
             let want = ores(&role.stats);
             assert!(want.len() > 12 && want[..3] == [(147, 9, 0, 0); 3], "{want:?}");
             assert!(want[3..9].iter().map(|o| o.0).eq(149..=154) && want[9..].iter().all(|o| o.0 >= 200 && o.3 > 0));
@@ -9110,7 +9113,8 @@ fail admin_card_denied
             assert_eq!(blue.quality, 1);
             assert_eq!(blue.detail, u16::from(detail));
         }
-        assert_eq!(world.item_catalog.templates.iter().filter(|it| it.detail == 10 && it.req_level >= 80).count(), 37);
+        // Authentic SHXT 2006 horse.txt contains 10 level-80+ mounts (37 was post-SHXT).
+        assert_eq!(world.item_catalog.templates.iter().filter(|it| it.detail == 10 && it.req_level >= 80).count(), 10);
 
         let stats = || world.accounts.lock().unwrap()["cardtest"].role.as_ref().unwrap().stats.clone();
         let open_page = |page: usize| {
@@ -9142,7 +9146,8 @@ fail admin_card_denied
         assert_eq!((stats().level, stats().skill_points, stats().attr_points), (200, 199, 995));
         open_page(8);
         let down = run("choose 0");
-        assert!(down.contains("level=60 ") && down.contains("skill 710 0 20 120"), "{down}");
+        // Skill 710 is post-SHXT (120); verify level-down resets 9x skill 339 instead.
+        assert!(down.contains("level=60 ") && down.contains("skill 339 0 20"), "{down}");
         open_page(8);
         run("choose 9");
         assert_eq!(stats().level, 61);

@@ -653,8 +653,9 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 
 | Hàm / Dữ liệu | Địa chỉ | Kết luận từ 6.0 Bạch Kim | Cài đặt Rust |
 |---|---|---|---|
-| `KPlayer::GetEngergyDamage()` | `0x080bf2a0` | `return this->m_nCurEngergy;` — cộng điểm Nội công trực tiếp vào sát thương lửa nội công | `player.rs` (`evaluate_skill_damage_with_passives_and_energy`) |
+| `KPlayer::GetEngergyDamage()` | `0x080bf2a0` | `return this->m_nCurEngergy;` — cộng điểm Nội công trực tiếp vào sát thương lửa và băng nội công. Bản `KNpc::GetEngergyDamage()` (`0x080927e0`) trả 0 khi không phải người chơi | `player.rs` (`evaluate_skill_damage_with_passives_and_energy`) |
 | `KNpc::CalcFireAttribDamage(...)` | `0x08092c10` | `synergy_pct` (`nAddDamagePercent`) chỉ nhân lên `firedamage_v` gốc của skill. Sau đó: nội công (`bIsPhysical == 0`) cộng `m_MagicFireDamage` (`addfiremagic_v`) + `GetEngergyDamage()`; ngoại công (`bIsPhysical != 0`) cộng `m_CurrentFireDamage` (`addfiredamage_v`), **không** cộng `addfiremagic_v` hay Nội công | `player.rs` |
+| `KNpc::CalcColdAttribDamage(...)` | `0x08092810` | Giống hàm lửa: nhân `synergy_pct` vào `colddamage_v`, rồi nội công cộng `addcoldmagic_v` + `GetEngergyDamage()` vào cả min và max, chỉ khi `colddamage_v` của skill > 0; ngoại công cộng `addcolddamage_v`, **không** cộng Nội công | `player.rs` |
 | `KNpc::CalcPhysicsAttribDamage(...)` | `0x080925f0` | `base = (weapon_phys + add_phys_v) * (100 + enh_pct) / 100`, nhân `synergy_pct`, **rồi mới** cộng `GetWeaponEnhance()` (`addphysicsdamage_p`, ví dụ Bổng pháp) — không bị nhân chồng `synergy_pct` | `player.rs` |
 | `KNpc::ReceiveDamage(...)` | `0x080a1dd0` | Không có hệ số +25% cho hệ Hỏa; áp giảm kháng ngũ hành tương khắc (`seriesdamage_p`, bảng `0x0808b420`: Kim→Mộc→Thổ→Thủy→Hỏa→Kim); chí mạng chỉ nhân đôi phần vật lý (bỏ cho nội công) | `combat.rs` (`apply_split_resist_channels`), `listen.rs` (`compute_npc_hit_damage`, `hit_deadly_pct`), `pk.rs` (`strike`) |
 | `KNpc::CalcDamage(...)` | `0x0809e790` | Nhân `m_nPKDamageRate` (`pkrate.ini` `rate=20`) cho mọi đòn giữa người chơi | `pk.rs` (`PkConfig::scale`, `strike`) |
@@ -709,7 +710,7 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 | `KItemValuator::CalcItemValue` | `0x08169900`, `0x08169d30` | Chọn dòng của `itemvaluescript.txt`, gọi `CalcItemValue(phiên bản, phẩm chất, genre, detail, particular, cấp, hệ, may mắn, 6 cấp dòng, 24 số dòng, tham số)`. Vật phẩm xếp chồng nhân theo số lượng | `item_value` |
 | `ITEM_CalcItemValue`, `AddItemEx`, `RemoveItemByIndex` | `0x0816b470`, `0x0812dd20`, `0x081270e0` | Chỉ sửa bàn khảm nạm tạm, `enchase.rs` chuyển kết quả vào hành trang trong một bước | `lua_vm/enchase.rs` |
 | `GetItemProp`, `GetItemAllParams`, `GetItemParam`, `GetItemMagicAttrib` | `0x081399a0`, `0x0811a1a0`, `0x08117530`, `0x08138770` | Khoáng thạch có thuộc tính giữ mã thuộc tính ở `nGeneratorLevel[0]` | `lua_vm/enchase.rs` |
-| `TabFile_Search` | `0x0815f8b0` | `(file, cột, giá trị, dòng đầu = 2)`, trả về dòng đầu tiên khớp hoặc -1. Cột là tên hoặc số | `lua_vm.rs` |
+| `TabFile_Search` | `0x0815f8b0` | `(file, cột, giá trị, dòng đầu = 2)`, trả về dòng đầu tiên khớp hoặc -1. Cột là tên hoặc số | `lua_vm/api/misc.rs` |
 
 - Mã vật phẩm của server 6.0 và client SHXT 2006 (`6,1,x`): Huyền Tinh 147, khoáng thạch trống 149-154, khoáng thạch có thuộc tính 200-205. VLOFFLINE dùng mã nhỏ hơn 1.
 - Phí và tỉ lệ nằm trong script. Trong script, phẩm chất 0 là đồ trắng hoặc xanh, 1 là Hoàng Kim, 2 là đồ tím.
@@ -722,7 +723,7 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 
 | Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
 |---|---|---|---|
-| `LuaFoundryItem` (`FoundryItem()`), `jx_linux_y` | `0x08128450` | Báo client mở cửa sổ. Thợ rèn gọi qua `onFoundryItem` | `lua_vm.rs` (`cb_foundry_item`), dòng `enchase_open` |
+| `LuaFoundryItem` (`FoundryItem()`), `jx_linux_y` | `0x08128450` | Báo client mở cửa sổ. Thợ rèn gọi qua `onFoundryItem` | `lua_vm/api/item.rs` (`cb_foundry_item`), dòng `enchase_open` |
 | Nạp 5 trang | `0x47a350`-`0x47b850` | `分页图谱` (Nâng cấp), `分页合成` (Tinh luyện), `分页提取` (Lấy), `分页打造` (Chế tạo), `分页镶嵌` (Khảm nạm). `UiCompoundItem_*.ini` không được dùng | `enchase_ui.rs` (`Page::load`) |
 | Menu của thẻ Tinh luyện | `0x47c600` | Ba mục: luyện Huyền Tinh (thao tác 0), nâng Huyền Tinh (1), nâng khoáng thạch (2) | `enchase_ui.rs` (`MENU`) |
 | Xem tỷ lệ | `0x47d100` | Gửi `preview%d`; server trả phí và tỉ lệ bằng tin chat, không trừ gì | `enchase_preview`, `lua_vm/enchase.rs` (`preview_enchase`) |
