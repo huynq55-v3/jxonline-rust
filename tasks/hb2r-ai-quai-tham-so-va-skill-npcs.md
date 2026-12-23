@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: yztn
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [AI quái] Đọc tham số AI và kỹ năng Skill1..4 từ npcs.txt
