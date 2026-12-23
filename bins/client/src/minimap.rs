@@ -26,8 +26,9 @@ pub const MAP_SCALE_V: f32 = 32.0;
 const REGION_SCENE_W: f32 = 512.0;
 const REGION_SCENE_H: f32 = 1024.0;
 
-const COMPACT_VP_W: f32 = 168.0;
-const COMPACT_VP_H: f32 = 136.0;
+const COMPACT_VP_W: f32 = 128.0;
+const COMPACT_VP_H: f32 = 128.0;
+const COMPACT_PANEL_W: f32 = 130.0;
 const MAX_NPC_DOTS: usize = 64;
 const MAX_PATH_DOTS: usize = 48;
 
@@ -393,8 +394,26 @@ pub fn spawn_minimap_ui(
     files: &crate::files::Files,
     images: &mut Assets<Image>,
 ) {
-    let switch_icon = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\小地图\小地图－切换按钮0.spr", 0);
-    let world_icon = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\小地图\小地图－世界大地图按钮.spr", 0);
+    let minimap_ini = files
+        .text(r"\Ui\ui3\小地图_小.ini")
+        .or_else(|| files.text(r"\Ui\ui3\UiMiniMapSmall.ini"))
+        .unwrap_or_default();
+    let ini_secs = crate::ui::parse_ini(&minimap_ini);
+    let ini_sec = |name: &str| ini_secs.iter().find(|s| s.name.eq_ignore_ascii_case(name));
+    let switch_path = ini_sec("SwitchBtn")
+        .and_then(|s| s.str("Image"))
+        .unwrap_or(r"\Spr\Ui3\小地图\小地图－切换按钮0.spr");
+    let world_path = ini_sec("WorldMapBtn")
+        .and_then(|s| s.str("Image"))
+        .unwrap_or(r"\Spr\Ui3\小地图\小地图－世界大地图按钮.spr");
+    let switch_icon = crate::ui::load_spr_frame(files, images, switch_path, 0);
+    let world_icon = crate::ui::load_spr_frame(files, images, world_path, 0);
+    let small_w = ini_sec("MiniMap").and_then(|s| s.num("Width")).unwrap_or(COMPACT_PANEL_W);
+    let map_rect = ini_sec("MapRect");
+    let small_vp_w = map_rect.and_then(|s| s.num("Width")).unwrap_or(COMPACT_VP_W);
+    let small_vp_h = map_rect.and_then(|s| s.num("Height")).unwrap_or(COMPACT_VP_H);
+    let shadow_color = Color::srgba_u8(38, 25, 13, 120);
+    let shxt_green = Color::srgb_u8(0, 255, 0);
     commands
         .spawn((
             Node {
@@ -411,12 +430,11 @@ pub fn spawn_minimap_ui(
         .with_children(|wrap| {
             wrap.spawn((
                 Node {
-                    width: Val::Px(COMPACT_VP_W + 14.0),
+                    width: Val::Px(small_w),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(4.0),
-                    padding: UiRect::all(Val::Px(6.0)),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                    row_gap: Val::Px(1.0),
+                    padding: UiRect::all(Val::Px(1.0)),
+                    border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
                 BackgroundColor(BG_PANEL),
@@ -425,95 +443,99 @@ pub fn spawn_minimap_ui(
                 MinimapRoot,
             ))
             .with_children(|root| {
-                // Header: Title + Expand/Collapse [Tab] button with original UI3 icon
+                // Header: Title + Expand/Collapse [Tab] + WorldMap button
                 root.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                        padding: UiRect::axes(Val::Px(3.0), Val::Px(1.0)),
                         justify_content: JustifyContent::SpaceBetween,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(8.0),
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        column_gap: Val::Px(2.0),
                         ..default()
                     },
-                    BackgroundColor(BG_HEADER),
+                    BackgroundColor(shadow_color),
                 ))
                 .with_children(|hdr| {
                     hdr.spawn((
-                        BitmapText::label("Bản đồ", 12.5, TEXT_GOLD),
+                        BitmapText::label("Bản đồ", 12.0, shxt_green),
                         MinimapTitle,
                     ));
                     hdr.spawn((
                         Node {
-                            padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
                             flex_direction: FlexDirection::Row,
-                            column_gap: Val::Px(4.0),
-                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(2.0),
                             align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(1.0)),
-                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             ..default()
                         },
-                        BackgroundColor(BG_BTN),
-                        BorderColor::all(BORDER_DIM),
-                        MinimapToggleBtn,
                     ))
-                    .with_children(|btn| {
-                        if let Some(h) = switch_icon {
-                            btn.spawn((
-                                ImageNode::new(h),
-                                Node {
-                                    width: Val::Px(14.0),
-                                    height: Val::Px(14.0),
-                                    ..default()
-                                },
-                            ));
-                        }
-                        btn.spawn((
-                            BitmapText::label("", 11.0, TEXT_MAIN),
-                            MinimapToggleLabel,
-                        ));
-                    });
-                    if let Some(wh) = world_icon {
-                        hdr.spawn((
+                    .with_children(|btns| {
+                        btns.spawn((
                             Node {
-                                width: Val::Px(18.0),
-                                height: Val::Px(18.0),
+                                padding: UiRect::all(Val::Px(0.0)),
+                                flex_direction: FlexDirection::Row,
+                                column_gap: Val::Px(2.0),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::all(Val::Px(3.0)),
                                 ..default()
                             },
                             BackgroundColor(BG_BTN),
                             BorderColor::all(BORDER_DIM),
-                            MinimapWorldBtn,
+                            MinimapToggleBtn,
                         ))
-                        .with_children(|wb| {
-                            wb.spawn((
-                                ImageNode::new(wh),
+                        .with_children(|btn| {
+                            if let Some(h) = switch_icon {
+                                btn.spawn((
+                                    ImageNode::new(h),
+                                    Node {
+                                        width: Val::Px(14.0),
+                                        height: Val::Px(14.0),
+                                        ..default()
+                                    },
+                                ));
+                            }
+                            btn.spawn((
+                                BitmapText::label("", 11.0, TEXT_MAIN),
+                                MinimapToggleLabel,
+                            ));
+                        });
+                        if let Some(wh) = world_icon {
+                            btns.spawn((
                                 Node {
                                     width: Val::Px(14.0),
                                     height: Val::Px(14.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    border: UiRect::all(Val::Px(1.0)),
                                     ..default()
                                 },
-                            ));
-                        });
-                    }
+                                BackgroundColor(BG_BTN),
+                                BorderColor::all(BORDER_DIM),
+                                MinimapWorldBtn,
+                            ))
+                            .with_children(|wb| {
+                                wb.spawn((
+                                    ImageNode::new(wh),
+                                    Node {
+                                        width: Val::Px(14.0),
+                                        height: Val::Px(14.0),
+                                        ..default()
+                                    },
+                                ));
+                            });
+                        }
+                    });
                 });
 
-                // Map viewport (clipped)
+                // Map viewport (clipped, 128x128 in SHXT 2006 compact mode)
                 root.spawn((
                     Node {
-                        width: Val::Px(COMPACT_VP_W),
-                        height: Val::Px(COMPACT_VP_H),
+                        width: Val::Px(small_vp_w),
+                        height: Val::Px(small_vp_h),
                         overflow: Overflow::clip(),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(6.0)),
                         ..default()
                     },
                     BackgroundColor(BG_VP),
-                    BorderColor::all(BORDER_DIM),
                     MinimapViewport,
                 ))
                 .with_children(|vp| {
@@ -523,8 +545,8 @@ pub fn spawn_minimap_ui(
                             position_type: PositionType::Absolute,
                             left: Val::Px(0.0),
                             top: Val::Px(0.0),
-                            width: Val::Px(COMPACT_VP_W),
-                            height: Val::Px(COMPACT_VP_H),
+                            width: Val::Px(small_vp_w),
+                            height: Val::Px(small_vp_h),
                             ..default()
                         },
                         Visibility::Hidden,
@@ -1136,7 +1158,7 @@ pub fn sync_minimap_ui(
     }
 
     for mut node in &mut root_q {
-        node.width = Val::Px(vp_w + 14.0);
+        node.width = Val::Px(if state.expanded { vp_w + 14.0 } else { COMPACT_PANEL_W });
     }
 
     for mut node in &mut vp_q {
