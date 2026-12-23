@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 2
 parent: yztn
@@ -21,8 +21,8 @@ Sau khi server cho phép quái tung `Skill1..4` (task `k71u`), client cần nh�
 
 ## Hoàn thành khi
 
-- [ ] Quái đánh kỹ năng tầm xa hiển thị đúng đạn bay và hiệu ứng nổ trên client.
-- [ ] `cargo test -p client` đạt.
+- [x] Quái đánh kỹ năng tầm xa hiển thị đúng đạn bay và hiệu ứng nổ trên client.
+- [x] `cargo test -p client` đạt.
 
 ## Ngoài phạm vi
 
