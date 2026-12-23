@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent:
 deps: []
-owner:
+owner: hukadev
 ---
 
 # [Client] Bảng gợi ý kỹ năng theo VLOFFLINE ở ô kỹ năng, danh sách và cửa sổ
