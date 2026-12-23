@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: uolr
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [KMissle] Va chạm, chiều cao Z, DamageInterval và bán kính DmgRange theo bản gốc
