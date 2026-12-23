@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: yztn
 deps: [k71u]
-owner:
+owner: huynq55-v3
 ---
 
 # [Client] Vẽ kỹ năng tầm xa và hiệu ứng chiêu của quái
