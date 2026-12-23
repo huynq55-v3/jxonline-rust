@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: sh4n
 deps: [fyee]
-owner:
+owner: huynq55-v3
 ---
 
 # [Client] Bỏ vòng sáng Hoàng Kim, ngoại hình và tên đồ rơi theo VLOFFLINE
