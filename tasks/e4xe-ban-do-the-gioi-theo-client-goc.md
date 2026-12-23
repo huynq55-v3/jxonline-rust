@@ -4,7 +4,7 @@ type: task
 priority: 3
 parent: oaq6
 deps: []
-owner:
+owner: yaiba1997
 ---
 
 # [Client] Bản đồ thế giới theo client gốc
