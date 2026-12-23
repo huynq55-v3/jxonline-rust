@@ -4,7 +4,7 @@ type: task
 priority: 3
 parent:
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [Gameserver] Tách `listen.rs` (10.346 dòng) thành module directory
