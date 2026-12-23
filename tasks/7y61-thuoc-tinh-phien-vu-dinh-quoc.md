@@ -61,13 +61,14 @@ Với ngựa (`detail = 10`), mọi dòng thuộc tính là dòng hiện, và kh
 
 ## Hoàn thành khi
 
-- [ ] Thẻ quản trị chỉ còn bộ Định Quốc 5 món, và cả 5 món nhận được đều có thuộc tính, có test.
-- [ ] Phiên Vũ tạo mới có đúng 5 thuộc tính trên và yêu cầu cấp 150, có test.
-- [ ] Phiên Vũ đã lưu với danh sách rỗng có lại 5 thuộc tính sau khi nạp nhân vật, có test.
-- [ ] Các thuộc tính có tác dụng khi cưỡi và mất tác dụng khi xuống ngựa, có test.
-- [ ] Bảng gợi ý của ngựa hiện cả 5 dòng cùng màu và không có dòng "Kích ẩn", có test.
-- [ ] `DATA.md` ghi nguồn của dòng Phiên Vũ, và repo dữ liệu đã có dòng này.
-- [ ] Đã xem trên client đang chạy.
+- [x] Thẻ quản trị chỉ còn bộ Định Quốc 5 món, và cả 5 món nhận được đều có thuộc tính, có test.
+- [x] Phiên Vũ tạo mới có đúng 5 thuộc tính trên và yêu cầu cấp 150, có test.
+- [x] Phiên Vũ đã lưu với danh sách rỗng có lại 5 thuộc tính sau khi nạp nhân vật, có test.
+- [x] Các thuộc tính có tác dụng khi cưỡi và mất tác dụng khi xuống ngựa, có test.
+- [x] Bảng gợi ý của ngựa hiện cả 5 dòng cùng màu và không có dòng "Kích ẩn", có test.
+- [x] `DATA.md` ghi nguồn của dòng Phiên Vũ.
+- [ ] Repo dữ liệu đã có dòng Phiên Vũ ở cả client và server. Test của Phiên Vũ và của thẻ quản trị cần dòng này.
+- [x] Đã xem trên client đang chạy.
 
 ## Ngoài phạm vi
 

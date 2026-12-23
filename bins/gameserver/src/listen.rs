@@ -9055,7 +9055,7 @@ fail admin_card_denied
         run("choose 0");
         assert!(run("choose 1").contains("skill 339 20"));
 
-        for (choice, count) in [6, 5, 9, 4, 4].into_iter().enumerate() {
+        for (choice, count) in [5, 9, 4, 4].into_iter().enumerate() {
             run(&use_card);
             assert!(run("choose 2").contains("An Bang"));
             let reply = run(&format!("choose {choice}"));
@@ -9123,8 +9123,8 @@ fail admin_card_denied
             assert_eq!(blue.quality, 1);
             assert_eq!(blue.detail, u16::from(detail));
         }
-        // Authentic SHXT 2006 horse.txt contains 10 level-80+ mounts (37 was post-SHXT).
-        assert_eq!(world.item_catalog.templates.iter().filter(|it| it.detail == 10 && it.req_level >= 80).count(), 10);
+        // SHXT 2006 horse.txt has 10 mounts of level 80 and more; Phiên Vũ is the approved exception.
+        assert_eq!(world.item_catalog.templates.iter().filter(|it| it.detail == 10 && it.req_level >= 80).count(), 11);
 
         let stats = || world.accounts.lock().unwrap()["cardtest"].role.as_ref().unwrap().stats.clone();
         let open_page = |page: usize| {
@@ -9233,7 +9233,7 @@ fail admin_card_denied
         };
         run(&use_card);
         run("choose 2");
-        assert!(run("choose 4").contains("không đủ chỗ"));
+        assert!(run("choose 3").contains("không đủ chỗ"));
         assert_eq!(run("inv"), format!("{before}ok inv
 "));
 

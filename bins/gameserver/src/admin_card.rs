@@ -67,8 +67,8 @@ const FACTIONS: [(u8, &str, i32, &str); 10] = [
     (4, "kunlun", 3, "Côn Lôn"),
 ];
 
-const GOLD_SETS: [(&str, u16); 5] = [
-    ("Định Quốc (6 món)", 32),
+/// Set 32, the "Định Quốc" of 6 pieces, is left out: its rows have no options.
+const GOLD_SETS: [(&str, u16); 4] = [
     ("Định Quốc (5 món)", 33),
     ("Kim Phong", 36),
     ("Nhu Tình", 38),
@@ -877,4 +877,26 @@ fn grant(role: &mut Role, world: &World, action: Action) -> (String, bool) {
         ),
         true,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_piece_of_the_offered_gold_sets_has_options() {
+        let Ok(root) = jx_data::DataRoot::open("../../data/server") else {
+            return;
+        };
+        let cat = crate::item::ItemCatalog::load(&root);
+        for (name, set_id) in GOLD_SETS {
+            let pieces: Vec<_> = cat.gold_equips.iter().filter(|tpl| tpl.set_id == set_id).collect();
+            assert!(!pieces.is_empty(), "{name}");
+            for tpl in pieces {
+                let item = cat.make_gold_equip_by_id(i32::from(tpl.gold_id), 1, 1).expect("gold item");
+                assert!(!item.magic.is_empty(), "{name}: {}", item.name);
+            }
+        }
+        assert_eq!(cat.gold_equips.iter().filter(|tpl| tpl.set_id == 33).count(), 5);
+    }
 }

@@ -5572,6 +5572,25 @@ mod tests {
     }
 
     #[test]
+    fn phien_vu_options_work_only_while_riding() {
+        let Ok(root) = jx_data::DataRoot::open("../../data/server") else {
+            return;
+        };
+        let cat = crate::item::ItemCatalog::load(&root);
+        let mut stats = CharacterStats::new_wood(&PlayerTables::load(&root));
+        stats.equipped[10] = cat.make_lua_item(0, 10, 7, 10, 0, 7);
+        assert!(stats.equipped[10].is_some());
+        let of = |stats: &CharacterStats| {
+            let b = stats.compute_equip_bonuses();
+            [b.speed_pct, b.sp, b.hp, b.def_flat, b.rphy, b.rcold, b.rfire, b.rlight, b.rpois]
+        };
+        stats.horse = true;
+        assert_eq!(of(&stats), [100, 1000, 500, 500, 10, 10, 10, 10, 10]);
+        stats.horse = false;
+        assert_eq!(of(&stats), [0; 9]);
+    }
+
+    #[test]
     fn skill_def_loads_kmissle_fields_and_generate_styles() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         let Ok(root) = DataRoot::open(path) else { return };

@@ -2502,6 +2502,15 @@ impl ItemCatalog {
             }
         }
         if it.genre == ITEM_GENRE_EQUIP {
+            // A horse saved before its row had options gets them from the row.
+            if it.detail == 10 && it.magic.is_empty() {
+                let row = self.templates.iter().find(|t| {
+                    t.detail == 10 && u16::from(t.particular) == it.particular && t.level == it.level
+                });
+                if let Some(row) = row {
+                    it.magic = Self::build_equip_instance(row, it.series, Vec::new(), it.uid).magic;
+                }
+            }
             let tpl = if it.detail < 10 {
                 let d8 = it.detail as u8;
                 let p8 = it.particular.min(255) as u8;
@@ -3897,6 +3906,33 @@ mod tests {
         it.detail = 0;
         it.genre = ITEM_GENRE_MEDICINE;
         assert!(!it.can_be_repaired());
+    }
+
+    #[test]
+    fn phien_vu_has_its_options_and_a_saved_one_gets_them_back() {
+        let Ok(root) = DataRoot::open("../../data/server") else {
+            return;
+        };
+        let cat = ItemCatalog::load(&root);
+        let lines = |it: &ItemInstance| it.magic.iter().map(|m| (m.attr_id, m.val)).collect::<Vec<_>>();
+        let options = [(111, 100), (93, 1000), (85, 500), (150, 500), (114, 10)];
+
+        let horse = cat.make_lua_item(ITEM_GENRE_EQUIP, 10, 7, 10, 0, 7).expect("Phiên Vũ in horse.txt");
+        assert_eq!((horse.name.as_str(), horse.req_level), ("Phiên Vũ", 150));
+        assert_eq!(lines(&horse), options);
+
+        let mut saved = ItemInstance { magic: Vec::new(), ..horse.clone() };
+        cat.hydrate_item(&mut saved);
+        assert_eq!(lines(&saved), options);
+
+        let mut own = horse.clone();
+        own.magic.truncate(1);
+        cat.hydrate_item(&mut own);
+        assert_eq!(lines(&own), options[..1], "a horse that has options keeps them");
+
+        let mut unknown = ItemInstance { magic: Vec::new(), particular: 200, ..horse };
+        cat.hydrate_item(&mut unknown);
+        assert!(unknown.magic.is_empty(), "no row, no options");
     }
 
     #[test]
