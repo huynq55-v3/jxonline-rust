@@ -730,3 +730,18 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 - Trong script 6.0, `previewProb` trả về ngay nên không có số liệu. Rust chạy chính `Compound`, thay bước cuối `finalCompound` bằng phần đọc tỉ lệ mà script đã tính.
 - Thẻ Nâng cấp của VLOFFLINE nâng cấp trang bị, là hệ thống đời sau. Ở đây thẻ này nâng 3 Huyền Tinh hoặc 3 khoáng thạch: hai viên ở ô lớn, một viên ở ô nhỏ.
 - Nguyên liệu vẫn nằm trong hành trang trên server cho đến khi thao tác xong. Client chỉ ẩn chúng khỏi hành trang.
+
+## Phần 15 - Cửa sổ giao dịch (`Game.exe` của VLOFFLINE, `yaia`)
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KUiTrade::LoadScheme` | `0x45e5b0` | Đọc `UiTrade.ini`. 5 thẻ hành trang rộng 30x22, cách nhau 34 px, nằm trên ô hành trang 23 px | `trade_ui.rs` (hằng số, có test so với ini) |
+| `KUiTrade::UpdateOperData` | `0x45f050` | Chọn dòng trạng thái và nút được bấm, xem bên dưới | `trade_ui.rs` |
+| Nút thêm và bớt tiền | `0x45e930` | Mỗi bước 1 lượng, lặp lại khi giữ nút | `trade_ui.rs` |
+| Lời mời giao dịch | `0x4ac9f4` | "... mời được giao dịch với bạn." | `team_ui/mod.rs` |
+| `KItemList::Init`, `jx_linux_y` | `0x080778f0` | Khung giao dịch của mỗi bên rộng 8x4 ô | `trade.rs` (`room_cell`) |
+
+- Dòng trạng thái theo thứ tự: mình đã xác nhận là "Chờ xác nhận"; đối phương đã xác nhận là "Đối phương đã xác nhận"; đối phương đã khóa là "Đối phương đã khóa giao dịch"; còn lại là "Chờ đối phương khóa giao dịch".
+- Nút Xác nhận chỉ bấm được khi hai bên đã khóa. Sau khi mình khóa, hành trang, khung đồ và tiền của mình không đổi được.
+- Hình nền có sẵn chữ "Chờ xác nhận" trên thanh trạng thái. Rust xóa chữ này khi nạp hình để dòng trạng thái đọc được.
+- `UiTradeConfirmWnd.ini` là hộp mua, bán và sửa của cửa hàng, không thuộc cửa sổ giao dịch.

@@ -27,6 +27,8 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/item/GoldEquipRes.txt` | Bộ phận ngoại hình của đồ Hoàng Kim (`9mch`) | `Client VLOFFLINE` | Bản 6.0 khác ở vài dòng. Thiếu file thì dùng bộ phận theo loại và cấp |
 | `Ui/ui3/{UiShop,UiTradeConfirmWnd,UiItem,UiStatus}.ini` | Bố cục cửa hàng, hộp mua, hành trang và nhân vật (`tozz`) | `Client VLOFFLINE` | Chủ dự án chọn giao diện VLOFFLINE. `UiItem.ini` và `UiStatus.ini` chỉ dùng trong test |
 | `Spr/Ui3/vltk_vi/{npcshop,confirm}_*.spr` | Hình cửa hàng và hộp mua (`tozz`) | `SHXT 2006` | Lấy từ pak của client, giống hình trong VLOFFLINE. Đặt ở `vltk_vi` vì thư mục gốc có hình khác cùng tên |
+| `Ui/ui3/UiTrade.ini` | Bố cục cửa sổ giao dịch (`yaia`) | `Client VLOFFLINE` | Chủ dự án chọn giao diện VLOFFLINE. Chỉ dùng trong test |
+| `Spr/Ui3/vltk_vi/trade_*.spr` | Hình cửa sổ giao dịch (`yaia`) | `SHXT 2006` | Lấy từ pak của client, giống hình trong VLOFFLINE |
 | `Ui/ui3/UiEnchase.ini`, `Ui/ui3/分页{合成,提取,打造,镶嵌,图谱}.ini`, `Spr/Ui3/铸造装备/*.spr` | Cửa sổ khảm nạm: vị trí, hướng dẫn, thông báo, hình (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này |
 | `Spr/item/script/item_*.spr` (7 file) | Hình Huyền Tinh và khoáng thạch (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có |
 | `Spr/item/medecine/fuyuanlu_*.spr`, `Spr/item/christmas/perfect.spr` | Hình Phúc Duyên Lộ và Thần bí khoáng thạch (`9hqy`) | `SHXT 2006` | Lấy từ pak của client |

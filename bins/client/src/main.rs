@@ -1627,6 +1627,8 @@ fn network(
                     | ["ok", "datau_reward"]
                     | ["ok", "datau_cancel"]
                     | ["ok", "say"]
+                    | ["ok", "trade" | "trade_accept" | "trade_decline" | "trade_cancel" | "trade_offer" | "trade_move"]
+                    | ["ok", "trade_remove" | "trade_cash" | "trade_lock" | "trade_unlock" | "trade_confirm" | "trade_unconfirm"]
             )
         {
             if parts[..2] == ["ok", "revive"] {
@@ -1756,6 +1758,12 @@ fn network(
                 "fail no_team" | "fail no_faction" | "fail channel_closed" | "fail no_space" | "fail bag_no_space"
                 | "fail box_no_space" => "",
                 "fail enchase_script" | "fail enchase_changed" => "",
+                "fail trade_locked" | "fail offer_full" | "fail quest_item" | "fail not_locked" => "",
+                "fail trade_too_far" => "Khoảng cách quá xa, hãy tiến lại gần hơn!",
+                "fail not_enough_cash" => "Không đủ ngân lượng!",
+                m if m.starts_with("fail trade_pending ") => "Đã gửi lời mời giao dịch, hãy chờ trả lời!",
+                m if m.starts_with("fail trade_busy ") => "Bạn đang có giao dịch khác!",
+                m if m.starts_with("fail target_busy ") => "Đối phương đang có giao dịch khác!",
                 "fail wrong_weapon" | "fail horse_limit" | "fail no_horse" | "fail aura_skill" => "",
                 "fail not_attack_skill" => "Khinh công không dùng để tấn công — hãy nhấn Chuột phải hoặc Space để nhảy!",
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
