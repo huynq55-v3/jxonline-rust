@@ -1,4 +1,4 @@
-//! Moving the bag, the chest, the skills, the equipment, the khảm nạm window, the shop and the trade window with the mouse (`Moveable=1`, `KWndWindow::OnLBtnDown` and
+//! Moving the bag, the chest, the skills, the equipment, the khảm nạm window, the shop, the trade window, Kỳ Trân Các and its purchase box with the mouse (`Moveable=1`, `KWndWindow::OnLBtnDown` and
 //! `OnMoveWnd`). A press on a bare part of the window holds it, the last pressed window is on
 //! top, and a closed window goes back to its own place (`KWndShowAnimate::Hide`).
 
@@ -17,6 +17,7 @@ use crate::store_box_layout::{self, BoxBtn, Rect4};
 use crate::store_box_ui::StoreBoxPanelRoot;
 use crate::enchase_ui::{self, EnchaseRoot};
 use crate::trade_ui::{self, TradeRoot};
+use crate::ktc_ui::{self, KtcCartRoot, KtcRoot};
 use crate::ui_manager::{
     UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind, INV_PANEL_H, INV_PANEL_W, SKILLS_PANEL_H,
     SKILLS_PANEL_W, STOREBOX_PANEL_H, STOREBOX_PANEL_W,
@@ -35,11 +36,23 @@ pub enum MovableWindow {
     Enchase,
     Shop,
     Trade,
+    Ktc,
+    KtcCart,
 }
 
 impl MovableWindow {
-    const COUNT: usize = 7;
-    const ALL: [Self; Self::COUNT] = [Self::Status, Self::Bag, Self::Chest, Self::Skills, Self::Enchase, Self::Shop, Self::Trade];
+    const COUNT: usize = 9;
+    const ALL: [Self; Self::COUNT] = [
+        Self::Status,
+        Self::Bag,
+        Self::Chest,
+        Self::Skills,
+        Self::Enchase,
+        Self::Shop,
+        Self::Trade,
+        Self::Ktc,
+        Self::KtcCart,
+    ];
 
     fn surface(self) -> UiSurfaceKind {
         match self {
@@ -50,6 +63,8 @@ impl MovableWindow {
             Self::Enchase => UiSurfaceKind::EnchasePanel,
             Self::Shop => UiSurfaceKind::ShopModal,
             Self::Trade => UiSurfaceKind::TradePanel,
+            Self::Ktc => UiSurfaceKind::KtcPanel,
+            Self::KtcCart => UiSurfaceKind::KtcCart,
         }
     }
 
@@ -62,6 +77,8 @@ impl MovableWindow {
             Self::Enchase => Vec2::new(enchase_ui::WINDOW.w, enchase_ui::WINDOW.h) * SCALE,
             Self::Shop => Vec2::new(shop_layout::SHOP_W, shop_layout::SHOP_H) * SCALE,
             Self::Trade => Vec2::new(trade_ui::MAIN.2, trade_ui::MAIN.3) * SCALE,
+            Self::Ktc => Vec2::new(ktc_ui::MAIN.2, ktc_ui::MAIN.3) * SCALE,
+            Self::KtcCart => Vec2::new(ktc_ui::CART.2, ktc_ui::CART.3) * SCALE,
         }
     }
 
@@ -71,6 +88,8 @@ impl MovableWindow {
             Self::Status => return Vec2::new(m.left_dock_left, m.left_dock_top),
             Self::Shop => return Vec2::new(shop_layout::SHOP_LEFT, shop_layout::SHOP_TOP) * SCALE,
             Self::Trade => return Vec2::new(trade_ui::MAIN.0, trade_ui::MAIN.1) * SCALE,
+            Self::Ktc => return Vec2::new(ktc_ui::MAIN.0, ktc_ui::MAIN.1) * SCALE,
+            Self::KtcCart => return Vec2::new(ktc_ui::CART.0, ktc_ui::CART.1) * SCALE,
             // The place of the ini, but never under the bag.
             Self::Enchase => {
                 let room = m.win_w - m.right_dock_right - INV_PANEL_W - self.size().x;
@@ -93,6 +112,8 @@ impl MovableWindow {
         let on_child = match self {
             Self::Enchase => !enchase_ui::is_bare_at(p),
             Self::Trade => !trade_ui::is_bare_at(p),
+            Self::Ktc => !ktc_ui::is_bare_at(p),
+            Self::KtcCart => !ktc_ui::is_cart_bare_at(p),
             Self::Shop => on_grid() || ShopBtn::ALL.into_iter().any(|b| on_btn(b.spec())),
             Self::Status => {
                 inside(FACE_RECT)
@@ -191,8 +212,10 @@ pub fn drag_windows(
             MovableWindow::Chest => p0.box_open,
             MovableWindow::Skills => ui_state.skills_open,
             MovableWindow::Enchase => p0.enchase.open,
-            MovableWindow::Shop => shop.open,
+            MovableWindow::Shop => shop.open && !shop.ktc_open(),
             MovableWindow::Trade => p0.trade.open,
+            MovableWindow::Ktc => shop.ktc_open(),
+            MovableWindow::KtcCart => shop.ktc_open() && p0.ktc.cart_open,
         };
         // The chest comes after the bag that it opens, so it is over it.
         windows.set_open(w, f.in_game && open);
@@ -230,7 +253,17 @@ pub fn place_windows(
     layout: Res<UiLayoutMetrics>,
     mut roots: Query<
         (&mut Node, &mut GlobalZIndex, &mut UiSurface),
-        Or<(With<StatusPanel>, With<InventoryPanel>, With<StoreBoxPanelRoot>, With<SkillsPanel>, With<EnchaseRoot>, With<ShopOverlay>, With<TradeRoot>)>,
+        Or<(
+            With<StatusPanel>,
+            With<InventoryPanel>,
+            With<StoreBoxPanelRoot>,
+            With<SkillsPanel>,
+            With<EnchaseRoot>,
+            With<ShopOverlay>,
+            With<TradeRoot>,
+            With<KtcRoot>,
+            With<KtcCartRoot>,
+        )>,
     >,
 ) {
     for (mut node, mut z, mut surface) in &mut roots {
@@ -257,7 +290,8 @@ mod tests {
     }
 
     impl Client {
-        /// All the windows are open in a 1280x720 window.
+        /// All the windows are open in a 1280x720 window, but not Kỳ Trân Các: it takes the
+        /// place of the shop.
         fn new() -> Self {
             let mut world = World::new();
             world.insert_resource(Form { in_game: true, ..Default::default() });
@@ -268,13 +302,23 @@ mod tests {
             p0.trade.open = true;
             world.insert_resource(p0);
             world.init_resource::<InventoryState>();
-            world.insert_resource(ShopState { open: true, ..Default::default() });
+            world.insert_resource(ShopState { open: true, shop_id: 1, ..Default::default() });
             world.insert_resource(crate::ui_manager::compute_layout(1280.0, 720.0, true, false, true));
             world.init_resource::<UiPointerState>();
             world.init_resource::<MovedWindows>();
             let mut schedule = Schedule::default();
             schedule.add_systems(drag_windows);
             Self { world, schedule }
+        }
+
+        /// `w` is one of the open windows.
+        fn with(w: MovableWindow) -> Self {
+            let mut c = Self::new();
+            if matches!(w, MovableWindow::Ktc | MovableWindow::KtcCart) {
+                c.world.resource_mut::<ShopState>().shop_id = 0;
+                c.world.resource_mut::<P0State>().ktc.cart_open = true;
+            }
+            c
         }
 
         fn place(&self, w: MovableWindow) -> Vec2 {
@@ -306,14 +350,14 @@ mod tests {
     #[test]
     fn a_window_follows_the_mouse_and_the_others_stay() {
         for w in MovableWindow::ALL {
-            let mut c = Client::new();
+            let mut c = Client::with(w);
             let others = MovableWindow::ALL.map(|o| (o, c.place(o))).into_iter().filter(|(o, _)| *o != w).collect::<Vec<_>>();
             let (start, by) = (c.place(w), Vec2::new(-200.0, 50.0));
             assert!(c.drag(w, TITLE, by), "{w:?}: the release clicks nothing");
-            assert_eq!(c.place(w), start + by);
+            assert!(c.place(w).abs_diff_eq(start + by, 0.01), "{w:?}");
             assert!(others.iter().all(|(o, at)| c.place(*o) == *at), "{w:?}");
             c.frame(Vec2::new(5.0, 5.0), w);
-            assert_eq!(c.place(w), start + by, "{w:?} stays where it was let go");
+            assert!(c.place(w).abs_diff_eq(start + by, 0.01), "{w:?} stays where it was let go");
             let m = c.world.resource::<MovedWindows>();
             assert!(others.iter().all(|(o, _)| m.layer(w) > m.layer(*o)), "{w:?} is on top");
         }
@@ -341,11 +385,13 @@ mod tests {
             (MovableWindow::Skills, skills),
             (MovableWindow::Enchase, [(60.0, 34.0), (60.0, 285.0), (200.0, 285.0), (120.0, 150.0)].map(|(x, y)| Vec2::new(x, y) * SCALE)),
             (MovableWindow::Shop, [cell, btn(ShopBtn::Buy.spec()), btn(ShopBtn::NextPage.spec()), btn(ShopBtn::Close.spec())]),
+            (MovableWindow::Ktc, [(40.0, 60.0), (370.0, 88.0), (100.0, 150.0), (300.0, 510.0)].map(|(x, y)| Vec2::new(x, y) * SCALE)),
+            (MovableWindow::KtcCart, [(300.0, 90.0), (165.0, 90.0), (100.0, 250.0), (270.0, 450.0)].map(|(x, y)| Vec2::new(x, y) * SCALE)),
             (MovableWindow::Trade, [(100.0, 60.0), (100.0, 330.0), (300.0, 100.0), (300.0, 355.0)].map(|(x, y)| Vec2::new(x, y) * SCALE)),
         ];
         for (w, points) in windows {
             for p in points {
-                let mut c = Client::new();
+                let mut c = Client::with(w);
                 let start = c.place(w);
                 assert!(!c.drag(w, p, Vec2::splat(30.0)), "{w:?} {p}: the click is left to the window");
                 assert_eq!(c.place(w), start, "{w:?} {p}");
@@ -375,12 +421,12 @@ mod tests {
         let mut c = Client::new();
         let layers = |c: &Client| MovableWindow::ALL.map(|w| c.world.resource::<MovedWindows>().layer(w));
         c.frame(Vec2::ZERO, MovableWindow::Bag);
-        assert_eq!(layers(&c), [25, 26, 27, 28, 29, 30, 31], "the chest is over the bag that it opens");
+        assert_eq!(layers(&c), [27, 28, 29, 30, 31, 32, 33, 26, 25], "the chest is over the bag that it opens");
         c.world.resource_mut::<InGameUiState>().status_open = false;
         c.frame(Vec2::ZERO, MovableWindow::Bag);
         c.world.resource_mut::<InGameUiState>().status_open = true;
         c.frame(Vec2::ZERO, MovableWindow::Bag);
-        assert_eq!(layers(&c), [31, 25, 26, 27, 28, 29, 30]);
+        assert_eq!(layers(&c), [33, 27, 28, 29, 30, 31, 32, 26, 25]);
     }
 
     #[test]

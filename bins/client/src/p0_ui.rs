@@ -182,13 +182,14 @@ pub struct P0State {
     pub datau: DaTauState,
     pub enchase: crate::enchase_ui::EnchaseState,
     pub trade: crate::trade_ui::TradeState,
+    pub ktc: crate::ktc_ui::KtcState,
     pub ui_dirty: bool,
     pub bar_sig: (bool, bool),
 }
 
 impl P0State {
     pub fn blocks_keyboard(&self) -> bool {
-        self.money_prompt().is_some() || self.split.is_some() || self.trade.has_keyboard()
+        self.money_prompt().is_some() || self.split.is_some() || self.trade.has_keyboard() || self.ktc.has_keyboard()
     }
 
     /// The shown number box. The ones for money need the open chest.

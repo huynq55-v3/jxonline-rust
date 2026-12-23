@@ -35,10 +35,10 @@ impl UiLayer {
     pub const DOCK_RIGHT: i32 = 26;
     pub const DOCK_RIGHT_AUX: i32 = 27;
     /// The front one of the movable windows (`window_drag`), which take the layers from `DOCK_LEFT`.
-    pub const DOCK_FRONT: i32 = 31;
-    pub const SHOP_CONFIRM: i32 = 32;
-    pub const RANK: i32 = 33;
-    pub const POPUP: i32 = 35;
+    pub const DOCK_FRONT: i32 = 33;
+    pub const SHOP_CONFIRM: i32 = 34;
+    pub const RANK: i32 = 35;
+    pub const POPUP: i32 = 37;
     pub const MODAL_MAP: i32 = 50;
     pub const MODAL_SHOP: i32 = 52;
     pub const MONEY_BOX: i32 = 58;
@@ -68,6 +68,9 @@ pub enum UiSurfaceKind {
     StoreBoxPanel,
     EnchasePanel,
     TradePanel,
+    /// Kỳ Trân Các and its purchase box.
+    KtcPanel,
+    KtcCart,
     SkillPicker,
     WorldMapModal,
     ShopModal,
@@ -708,6 +711,10 @@ pub fn handle_escape_key(mut p: EscapeParams) {
         return;
     }
     if p.p0.trade.stop_editing() {
+        return;
+    }
+    if p.p0.ktc.close_cart() {
+        p.audio.play_ui(UiSound::WndOpenClose);
         return;
     }
     // Only the focus goes; the draft stays for the next Enter (original `KUiPlayerBar`).

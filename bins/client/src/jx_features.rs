@@ -1287,7 +1287,6 @@ impl ShopCatalog {
 
 #[derive(Clone, Debug)]
 pub struct ShopConfirmState {
-    pub shop_id: i32,
     pub key: String,
     pub name: String,
     pub unit_price: i32,
@@ -1314,6 +1313,13 @@ pub struct ShopState {
     pub held_click: HeldClickGuard,
 }
 
+impl ShopState {
+    /// Kỳ Trân Các (shop 0) has its own window (`ktc_ui`).
+    pub fn ktc_open(&self) -> bool {
+        self.open && self.shop_id == 0
+    }
+}
+
 #[derive(Component)]
 pub struct ShopConfirmOverlay;
 
@@ -1325,9 +1331,6 @@ pub struct ShopConfirmQtyText;
 
 #[derive(Component)]
 pub struct ShopConfirmPriceText;
-
-#[derive(Component)]
-pub struct ShopConfirmCurrencyText;
 
 #[derive(Component)]
 pub struct ShopConfirmBtnArt {
@@ -1474,8 +1477,7 @@ fn rebuild_shop_contents(
     commands.entity(container_entity).with_children(|grid| {
         for pl in &pages[clamped] {
             let entry = &entries[pl.index];
-            let unit_label = if shop_id == 0 { "Xu" } else { "lượng" };
-            let label = format!("{} — {} {unit_label}", entry.name, entry.price);
+            let label = format!("{} — {} lượng", entry.name, entry.price);
             grid.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -1679,10 +1681,7 @@ fn spawn_shop_confirm_ui(
                 },
             ))
             .with_children(|t| {
-                t.spawn((
-                    BitmapText::label("lượng", CONFIRM_FONT * sc, rgb_u8(CONFIRM_CURRENCY_RGB)),
-                    ShopConfirmCurrencyText,
-                ));
+                t.spawn(BitmapText::label("lượng", CONFIRM_FONT * sc, rgb_u8(CONFIRM_CURRENCY_RGB)));
             });
 
             for btn in ConfirmBtn::ALL {
@@ -1732,7 +1731,7 @@ pub struct ShopUiQueries<'w, 's> {
     mode_q: Query<
         'w,
         's,
-        (&'static ShopModeBtn, &'static ComputedNode, &'static UiGlobalTransform, &'static mut Node),
+        (&'static ShopModeBtn, &'static ComputedNode, &'static UiGlobalTransform),
         (
             Without<ShopOverlay>,
             Without<ShopItemsContainer>,
@@ -1767,7 +1766,7 @@ pub struct ShopUiQueries<'w, 's> {
     repair_mode_q: Query<
         'w,
         's,
-        (&'static ComputedNode, &'static UiGlobalTransform, &'static mut Node),
+        (&'static ComputedNode, &'static UiGlobalTransform),
         (
             With<ShopRepairAllBtn>,
             Without<ShopOverlay>,
@@ -1815,9 +1814,9 @@ pub fn update_shop_ui(
     }
 
     for mut n in &mut q.overlay_q {
-        n.display = if inp.shop.open { Display::Flex } else { Display::None };
+        n.display = if inp.shop.open && !inp.shop.ktc_open() { Display::Flex } else { Display::None };
     }
-    if !inp.shop.open {
+    if !inp.shop.open || inp.shop.ktc_open() {
         inp.shop.sell_mode = false;
         inp.shop.repair_mode = false;
         inp.shop.hovered_entry = None;
@@ -1836,13 +1835,6 @@ pub fn update_shop_ui(
     }
     if inp.shop.loaded_shop_id != inp.shop.shop_id {
         inp.shop.page = 0;
-        inp.shop.sell_mode = false;
-        inp.shop.repair_mode = false;
-    }
-
-    let is_ktc = inp.shop.shop_id == 0;
-    if is_ktc {
-        // Kỳ Trân Các: chỉ mua, không bán/sửa
         inp.shop.sell_mode = false;
         inp.shop.repair_mode = false;
     }
@@ -1882,12 +1874,7 @@ pub fn update_shop_ui(
     let mut dirty = false;
     let mut buy_hot = false;
     let mut sell_hot = false;
-    for (mbtn, cn, tf, mut node) in &mut q.mode_q {
-        if mbtn.0 && is_ktc {
-            node.display = Display::None;
-            continue;
-        }
-        node.display = Display::Flex;
+    for (mbtn, cn, tf) in &q.mode_q {
         let hot = cursor.is_some_and(|pt| cn.size.x > 0.0 && cn.contains_point(*tf, pt));
         if mbtn.0 {
             sell_hot = hot;
@@ -1913,12 +1900,7 @@ pub fn update_shop_ui(
     }
 
     let mut repair_hot = false;
-    for (cn, tf, mut node) in &mut q.repair_mode_q {
-        if is_ktc {
-            node.display = Display::None;
-            continue;
-        }
-        node.display = Display::Flex;
+    for (cn, tf) in &q.repair_mode_q {
         if cursor.is_some_and(|pt| cn.size.x > 0.0 && cn.contains_point(*tf, pt)) {
             repair_hot = true;
         }
@@ -2020,7 +2002,6 @@ pub fn update_shop_ui(
                     {
                         let init_qty = 1u16;
                         inp.shop.confirm = Some(ShopConfirmState {
-                            shop_id: inp.shop.shop_id,
                             key: entry.buy_key.clone(),
                             name: entry.name.clone(),
                             unit_price: entry.price,
@@ -2048,7 +2029,6 @@ pub struct ShopConfirmQueries<'w, 's> {
             With<ShopConfirmNameText>,
             Without<ShopConfirmQtyText>,
             Without<ShopConfirmPriceText>,
-            Without<ShopConfirmCurrencyText>,
         ),
     >,
     qty_q: Query<
@@ -2059,7 +2039,6 @@ pub struct ShopConfirmQueries<'w, 's> {
             With<ShopConfirmQtyText>,
             Without<ShopConfirmNameText>,
             Without<ShopConfirmPriceText>,
-            Without<ShopConfirmCurrencyText>,
         ),
     >,
     price_q: Query<
@@ -2070,18 +2049,6 @@ pub struct ShopConfirmQueries<'w, 's> {
             With<ShopConfirmPriceText>,
             Without<ShopConfirmNameText>,
             Without<ShopConfirmQtyText>,
-            Without<ShopConfirmCurrencyText>,
-        ),
-    >,
-    currency_q: Query<
-        'w,
-        's,
-        &'static mut BitmapText,
-        (
-            With<ShopConfirmCurrencyText>,
-            Without<ShopConfirmNameText>,
-            Without<ShopConfirmQtyText>,
-            Without<ShopConfirmPriceText>,
         ),
     >,
     btn_q: Query<
@@ -2236,7 +2203,6 @@ pub fn update_shop_confirm_ui(
         let total = (cfg.unit_price.max(1) as i64).saturating_mul(cfg.qty.max(1) as i64);
         let can_afford = (stats.cash as i64) >= total;
         let qty_str = if cfg.input.is_empty() { "1".to_string() } else { cfg.input.clone() };
-        let currency = if cfg.shop_id == 0 { "Xu" } else { "lượng" };
         let price_color = rgb_u8(if can_afford {
             CONFIRM_PRICE_RGB
         } else {
@@ -2259,11 +2225,6 @@ pub fn update_shop_confirm_ui(
             }
             if t.color != price_color {
                 t.color = price_color;
-            }
-        }
-        for mut t in &mut q.currency_q {
-            if t.text != currency {
-                t.text = currency.to_string();
             }
         }
     }

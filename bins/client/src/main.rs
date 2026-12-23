@@ -19,6 +19,7 @@ mod inv_ui;
 mod item_face;
 mod item_hover;
 mod jx_features;
+mod ktc_ui;
 mod minimap;
 mod options;
 mod options_ui;
@@ -696,7 +697,7 @@ fn main() {
                         jx_features::update_shop_confirm_ui,
                         jx_features::update_world_map,
                         p0_ui::handle_p0_buttons_and_keys,
-                        (store_box_ui::update_store_box, enchase_ui::update_enchase.run_if(resource_exists::<enchase_ui::EnchaseLayout>), trade_ui::update_trade).chain(),
+                        (store_box_ui::update_store_box, enchase_ui::update_enchase.run_if(resource_exists::<enchase_ui::EnchaseLayout>), trade_ui::update_trade, ktc_ui::update_ktc).chain(),
                         quest_ui::update_quest_input,
                         inv_ui::update_inventory_ui,
                         (skill_ui::update_skill_ui, hud_ui::sync_button_states).chain(),
@@ -735,7 +736,7 @@ fn main() {
                         inv_ui::sync_inventory_ui,
                         store_box_ui::sync_store_box,
                         enchase_ui::sync_enchase.run_if(resource_exists::<enchase_ui::EnchaseLayout>),
-                        trade_ui::sync_trade,
+                        (trade_ui::sync_trade, ktc_ui::sync_ktc),
                         item_hover::sync_carried_item,
                         item_hover::sync_item_hover,
                     )
@@ -1882,6 +1883,7 @@ fn enter_game(
     store_box_ui::spawn_store_box(&mut commands, &files, &mut images);
     enchase_ui::spawn_enchase_ui(&mut commands, &files, &mut images);
     trade_ui::spawn_trade_ui(&mut commands, &files, &mut images);
+    ktc_ui::spawn_ktc_ui(&mut commands, &files, &mut images);
     item_hover::spawn_item_hover(&mut commands);
     skill_tooltip::spawn_skill_tooltip(&mut commands);
     minimap::spawn_minimap_ui(&mut commands, &files, &mut images);

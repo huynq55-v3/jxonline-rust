@@ -610,8 +610,10 @@ impl HoverSources<'_, '_> {
                 None => {}
             }
         }
-        if self.shop.open && self.pointer.allows(UiSurfaceKind::ShopModal) {
-            if let Some((shop_id, idx)) = self.shop.hovered_entry {
+        let on_ktc = [UiSurfaceKind::KtcPanel, UiSurfaceKind::KtcCart].into_iter().any(|s| self.pointer.allows(s));
+        if self.shop.open && (on_ktc || self.pointer.allows(UiSurfaceKind::ShopModal)) {
+            let ktc = || self.p0.ktc.hovered_good(&self.catalog).map(|i| (0, i));
+            if let Some((shop_id, idx)) = if on_ktc { ktc() } else { self.shop.hovered_entry } {
                 if let Some(entry) = self.catalog.shops.get(&shop_id).and_then(|v| v.get(idx)) {
                     let item = &entry.preview;
                     let mut lines = item_lines(item, self.stories.of(item), None, &self.stats, false);
