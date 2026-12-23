@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent:
 deps: []
-owner:
+owner: hukadev
 ---
 
 # [Vật phẩm] Thuộc tính ngựa Phiên Vũ, bỏ bộ Định Quốc 6 món khỏi thẻ quản trị
