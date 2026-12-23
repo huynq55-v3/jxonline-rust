@@ -1262,7 +1262,7 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
         .expect("Thần Hành Phù (6, 1, 1266) must exist in 004/magicscript.txt");
     assert_eq!(item.genre, ITEM_GENRE_MAGIC);
     assert_eq!((item.detail, item.particular), (1, 1266));
-    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal_l.spr");
+    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal.spr");
 
     // Verify shenxingfu.lua loads and opens main dialog in Lua VM for a level 10 player.
     let mut pv = crate::lua_vm::ScriptPlayerView {
