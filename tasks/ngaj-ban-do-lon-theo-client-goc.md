@@ -20,9 +20,9 @@ Bản đồ lớn khi bấm `Tab` (`bins/client/src/minimap.rs`) hiện đang v�
 
 ## Hoàn thành khi
 
-- [ ] Bản đồ lớn dùng kích thước, vị trí và sprite từ `小地图_浏览版.ini`.
-- [ ] Click tìm đường, nhập tọa độ và `Tab`/`Esc` hoạt động đúng.
-- [ ] `cargo check -p client` và `cargo test -p client minimap` đạt.
+- [x] Bản đồ lớn dùng kích thước, vị trí và sprite từ `小地图_浏览版.ini`.
+- [ ] Click tìm đường, nhập tọa độ và `Tab`/`Esc` hoạt động đúng. *(Chưa chạy client GUI thực tế để kiểm tra thủ công.)*
+- [x] `cargo check -p client` và `cargo test -p client minimap` đạt.
 
 ## Ngoài phạm vi
 

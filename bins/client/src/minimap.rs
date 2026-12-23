@@ -29,6 +29,9 @@ const REGION_SCENE_H: f32 = 1024.0;
 const COMPACT_VP_W: f32 = 128.0;
 const COMPACT_VP_H: f32 = 128.0;
 const COMPACT_PANEL_W: f32 = 130.0;
+const BIG_VP_W: f32 = 368.0;
+const BIG_VP_H: f32 = 298.0;
+const BIG_PANEL_W: f32 = 370.0;
 const MAX_NPC_DOTS: usize = 64;
 const MAX_PATH_DOTS: usize = 48;
 
@@ -111,33 +114,27 @@ impl MinimapState {
     }
 
     /// Compute `(vp_w, vp_h, scale, offset_x, offset_y)` for the current mode and player position.
-    pub fn compute_layout(&self, win_w: f32, win_h: f32, player_pos: Vec2) -> (f32, f32, f32, f32, f32) {
+    pub fn compute_layout(&self, _win_w: f32, _win_h: f32, player_pos: Vec2) -> (f32, f32, f32, f32, f32) {
         let img_w = self.img_w.max(1.0);
         let img_h = self.img_h.max(1.0);
-        if self.expanded {
-            let max_w = (win_w - 84.0).clamp(280.0, 760.0);
-            let max_h = (win_h - 150.0).clamp(220.0, 540.0);
-            let scale = (max_w / img_w).min(max_h / img_h).clamp(0.25, 1.5);
-            let vp_w = (img_w * scale).round();
-            let vp_h = (img_h * scale).round();
-            (vp_w, vp_h, scale, 0.0, 0.0)
+        let (vp_w, vp_h) = if self.expanded {
+            (BIG_VP_W, BIG_VP_H)
         } else {
-            let vp_w = COMPACT_VP_W;
-            let vp_h = COMPACT_VP_H;
-            let scale = 1.0;
-            let p_px = self.scene_to_map_px(player_pos.x, player_pos.y);
-            let ox = if img_w <= vp_w {
-                (vp_w - img_w) * 0.5
-            } else {
-                (vp_w * 0.5 - p_px.x).clamp(vp_w - img_w, 0.0)
-            };
-            let oy = if img_h <= vp_h {
-                (vp_h - img_h) * 0.5
-            } else {
-                (vp_h * 0.5 - p_px.y).clamp(vp_h - img_h, 0.0)
-            };
-            (vp_w, vp_h, scale, ox, oy)
-        }
+            (COMPACT_VP_W, COMPACT_VP_H)
+        };
+        let scale = 1.0;
+        let p_px = self.scene_to_map_px(player_pos.x, player_pos.y);
+        let ox = if img_w <= vp_w {
+            (vp_w - img_w) * 0.5
+        } else {
+            (vp_w * 0.5 - p_px.x).clamp(vp_w - img_w, 0.0)
+        };
+        let oy = if img_h <= vp_h {
+            (vp_h - img_h) * 0.5
+        } else {
+            (vp_h * 0.5 - p_px.y).clamp(vp_h - img_h, 0.0)
+        };
+        (vp_w, vp_h, scale, ox, oy)
     }
 }
 
@@ -1138,27 +1135,17 @@ pub fn sync_minimap_ui(
     state.offset_y = oy;
 
     for (mut node, mut z) in &mut wrap_q {
-        if state.expanded {
-            node.left = Val::Px(0.0);
-            node.right = Val::Px(0.0);
-            node.top = Val::Px(0.0);
-            node.bottom = Val::Px(0.0);
-            node.width = Val::Percent(100.0);
-            node.height = Val::Percent(100.0);
-            z.0 = UiLayer::MODAL_MAP;
-        } else {
-            node.left = Val::Auto;
-            node.right = Val::Px(4.0);
-            node.top = Val::Px(layout.minimap_top);
-            node.bottom = Val::Auto;
-            node.width = Val::Auto;
-            node.height = Val::Auto;
-            z.0 = UiLayer::HUD_MINIMAP;
-        }
+        node.left = Val::Auto;
+        node.right = Val::Px(4.0);
+        node.top = Val::Px(layout.minimap_top);
+        node.bottom = Val::Auto;
+        node.width = Val::Auto;
+        node.height = Val::Auto;
+        z.0 = if state.expanded { UiLayer::MODAL_MAP } else { UiLayer::HUD_MINIMAP };
     }
 
     for mut node in &mut root_q {
-        node.width = Val::Px(if state.expanded { vp_w + 14.0 } else { COMPACT_PANEL_W });
+        node.width = Val::Px(if state.expanded { BIG_PANEL_W } else { COMPACT_PANEL_W });
     }
 
     for mut node in &mut vp_q {
@@ -1369,9 +1356,8 @@ mod tests {
         let mut expanded = st;
         expanded.expanded = true;
         let (evw, evh, esc, eox, eoy) = expanded.compute_layout(1280.0, 720.0, Vec2::new(sx, sy));
-        assert!(evw > COMPACT_VP_W && evh > COMPACT_VP_H);
-        assert!(esc > 0.25 && esc <= 1.5);
-        assert_eq!((eox, eoy), (0.0, 0.0));
+        assert_eq!((evw, evh, esc), (BIG_VP_W, BIG_VP_H, 1.0));
+        assert!(eox <= 0.0 && eoy <= 0.0);
     }
 
     #[test]
