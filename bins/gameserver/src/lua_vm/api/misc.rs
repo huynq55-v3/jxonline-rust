@@ -1,7 +1,7 @@
 use super::*;
 
-lua_cb!(cb_get_last_faction_number, |ctx, lib, l| {
-    let num = match ctx.player.stats.faction.as_str() {
+pub(in crate::lua_vm) fn last_faction_number(stats: &CharacterStats) -> i32 {
+    match stats.faction.as_str() {
         "少林派" | "shaolin" => 0,
         "天王帮" | "tianwang" => 1,
         "唐门" | "tangmen" => 2,
@@ -12,8 +12,19 @@ lua_cb!(cb_get_last_faction_number, |ctx, lib, l| {
         "天忍教" | "tianren" => 7,
         "武当派" | "wudang" => 8,
         "昆仑派" | "kunlun" => 9,
-        _ => -1,
-    };
+        _ => {
+            let task1 = stats.tasks.get(&1).copied().unwrap_or(0);
+            if task1 >= 70 * 256 && task1 != 75 * 256 {
+                4
+            } else {
+                -1
+            }
+        }
+    }
+}
+
+lua_cb!(cb_get_last_faction_number, |ctx, lib, l| {
+    let num = last_faction_number(&ctx.player.stats) as i64;
     (lib.pushinteger)(l, num);
     1
 });

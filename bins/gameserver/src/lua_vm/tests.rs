@@ -2125,3 +2125,160 @@ end
         ctx.outcome.messages
     );
 }
+
+#[test]
+fn last_faction_number_helper_matches_emei_graduation_rule() {
+    let dir = std::env::temp_dir().join(format!("jx_last_faction_helper_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = DataRoot::open(&dir).unwrap();
+    let tables = PlayerTables::load(&root);
+
+    let make = |faction: &str, tasks: &[(i32, i32)]| -> CharacterStats {
+        let mut s = CharacterStats::new_wood(&tables);
+        s.faction = faction.to_string();
+        for &(id, val) in tasks {
+            s.tasks.insert(id, val);
+        }
+        s
+    };
+
+    assert_eq!(api::misc::last_faction_number(&make("", &[(1, 70 * 256)])), 4);
+    assert_eq!(api::misc::last_faction_number(&make("", &[(1, 80 * 256)])), 4);
+    assert_eq!(api::misc::last_faction_number(&make("", &[])), -1);
+    assert_eq!(api::misc::last_faction_number(&make("", &[(1, 60 * 256)])), -1);
+    assert_eq!(api::misc::last_faction_number(&make("", &[(1, 75 * 256)])), -1);
+
+    for (name, expected) in [
+        ("少林派", 0),
+        ("天王帮", 1),
+        ("唐门", 2),
+        ("五毒教", 3),
+        ("翠烟门", 5),
+        ("丐帮", 6),
+        ("天忍教", 7),
+        ("武当派", 8),
+        ("昆仑派", 9),
+    ] {
+        assert_eq!(api::misc::last_faction_number(&make(name, &[])), expected);
+    }
+    for other_task_id in [2, 3, 4, 5, 6, 7, 8, 9, 10] {
+        assert_eq!(api::misc::last_faction_number(&make("", &[(other_task_id, 70 * 256)])), -1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn get_last_faction_number_returns_4_after_emei_graduation_and_keeps_other_sects_unchanged() {
+    let dir = std::env::temp_dir().join(format!("jx_last_faction_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("script")).unwrap();
+    std::fs::write(
+        dir.join("script").join("last_faction_probe.lua"),
+        "function main()\n\
+         Msg2Player(tostring(GetLastFactionNumber()))\n\
+         end\n",
+    )
+    .unwrap();
+    let root = DataRoot::open(&dir).unwrap();
+    let tables = PlayerTables::load(&root);
+    let worlds = HashMap::new();
+
+    let run_probe = |faction: &str, tasks: &[(i32, i32)]| -> Option<i32> {
+        let mut stats = CharacterStats::new_wood(&tables);
+        stats.faction = faction.to_string();
+        for &(id, val) in tasks {
+            stats.tasks.insert(id, val);
+        }
+        let mut pv = ScriptPlayerView {
+            team: Default::default(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats,
+        };
+        match run_script(&root, &tables, &worlds, r"\script\last_faction_probe.lua", "main", &mut pv) {
+            Ok(out) => Some(out.messages[0].parse::<i32>().unwrap()),
+            Err(e) if e.contains("cannot load Lua") => None,
+            Err(e) => panic!("{e}"),
+        }
+    };
+
+    // 1. Không có phái + task 1 >= 70*256 và != 75*256 -> trả 4 (Nga My)
+    let Some(v70) = run_probe("", &[(1, 70 * 256)]) else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    };
+    assert_eq!(v70, 4);
+    assert_eq!(run_probe("", &[(1, 80 * 256)]), Some(4));
+
+    // 2. Chưa xuất sư hoặc task 1 == 75*256 -> trả -1
+    assert_eq!(run_probe("", &[]), Some(-1));
+    assert_eq!(run_probe("", &[(1, 60 * 256)]), Some(-1));
+    assert_eq!(run_probe("", &[(1, 75 * 256)]), Some(-1));
+
+    // 3. Chín phái khác không đổi khi đang ở trong phái hoặc khi không có phái với task của phái khác
+    for (name, expected) in [
+        ("少林派", 0),
+        ("天王帮", 1),
+        ("唐门", 2),
+        ("五毒教", 3),
+        ("翠烟门", 5),
+        ("丐帮", 6),
+        ("天忍教", 7),
+        ("武当派", 8),
+        ("昆仑派", 9),
+    ] {
+        assert_eq!(run_probe(name, &[]), Some(expected));
+    }
+    for other_task_id in [2, 3, 4, 5, 6, 7, 8, 9, 10] {
+        assert_eq!(run_probe("", &[(other_task_id, 70 * 256)]), Some(-1));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn emei_enroll_only_grants_skills_85_and_80_at_lv10_60_90() {
+    let Some(root) = server_data() else { return };
+    let tables = PlayerTables::load(&root);
+    let worlds = HashMap::new();
+    let script = r"\script\global\各派接引弟子\峨嵋接引弟子.lua";
+
+    for level in [10, 60, 90] {
+        let mut stats = CharacterStats::new_wood(&tables);
+        stats.series = 2; // Hệ Thủy
+        stats.sex = 1;
+        stats.level = level;
+        let mut pv = ScriptPlayerView {
+            team: Default::default(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats,
+        };
+
+        let mut next_cb = Some("main".to_string());
+        for _ in 0..4 {
+            let Some(cb) = next_cb.take() else { break };
+            let out = match run_script(&root, &tables, &worlds, script, &cb, &mut pv) {
+                Ok(o) => o,
+                Err(e) if e.contains("cannot load Lua") => return,
+                Err(e) => panic!("{e}"),
+            };
+            next_cb = match out.dialog {
+                Some(LuaDialog::Talk { callback, .. }) if !callback.is_empty() => Some(callback),
+                Some(LuaDialog::Select { options, .. }) => {
+                    options.first().map(|(_, cb)| cb.clone())
+                }
+                _ => None,
+            };
+        }
+
+        let mut skill_ids: Vec<u16> = pv.stats.skills.iter().map(|s| s.id).collect();
+        skill_ids.sort_unstable();
+        assert_eq!(
+            skill_ids,
+            vec![80, 85],
+            "nhập môn Nga My ở cấp {level} chỉ được có skill 80 và 85"
+        );
+    }
+}

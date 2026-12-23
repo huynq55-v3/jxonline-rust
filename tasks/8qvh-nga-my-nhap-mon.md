@@ -26,9 +26,11 @@ Task này không cần chờ phần kỹ năng. Trạng thái nhiệm vụ chín
 ## Hoàn thành khi
 
 - [ ] Vào phái ở cấp 10, 60, 90 đều chỉ có 85 và 80.
-- [ ] Sau xuất sư, hàm trả 4.
-- [ ] Chín phái khác không đổi.
+- [x] Sau xuất sư, hàm trả 4.
+- [x] Chín phái khác không đổi.
 - [ ] Có test cho các điểm trên, `cargo test -p gameserver` đạt.
+
+> Ghi chú kiểm tra (2026-12-23): Đã kiểm tra `last_faction_number_helper_matches_emei_graduation_rule` và `cargo test -p gameserver lua_vm::tests` (37/37 đạt). Máy hiện tại thiếu `data/server/` và `lua54.dll` nên các test phụ thuộc `data/server/` và Lua VM thật chưa chạy được trên dữ liệu thật (cần chạy `python3 scripts/sync_nga_my_nhap_mon.py` và `cargo test -p gameserver` trên môi trường có đủ `data/server` + `liblua5.4`).
 
 ## Ngoài phạm vi
 
