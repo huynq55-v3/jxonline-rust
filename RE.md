@@ -682,8 +682,8 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 | Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
 |---|---|---|---|
 | `KItemList::GetFeatureType(...)` | `0x08077410` | Đồ Hoàng Kim chỉ lấy bộ phận từ `GetGoldEquipRes`, không theo loại và cấp của món | `npcres.rs` (`PlayerAppearance::with_gold`) |
-| `KItemChangeRes::GetGoldEquipRes(...)`, `GetEquipRes(...)` | `0x08070dc0`, `0x08070cf0` | Khóa là `nRecordIndex + 1`, tức số dòng tính từ 1 của `goldequip.txt`. Kết quả là mã bộ phận trừ 2 | `npcres.rs` (`gold_res`) |
-| `KItemChangeRes::LoadEquipRes(...)` | `0x080710b0` | Dòng không có mã bộ phận được đọc là 2, tức bộ phận 0. Mũ, áo và vũ khí trong 207 món SHXT đều có mã | `npcres.rs` (`gold_res`) |
+| `KItemChangeRes::GetGoldEquipRes(...)`, `GetEquipRes(...)` | `0x08070dc0`, `0x08070cf0` | Khóa là `nRecordIndex + 1`, tức số dòng tính từ 1 của `goldequip.txt`. Kết quả là mã bộ phận trừ 2. Không có dòng cho vị trí bộ phận thì dùng dòng vị trí 0 | `npcres.rs` (`gold_equip_res`) |
+| `KItemChangeRes::LoadEquipRes(...)` | `0x080710b0` | Dòng không có mã bộ phận được đọc là 2, tức bộ phận 0. Mũ, áo và vũ khí trong 207 món SHXT đều có mã. Cột 3 là vị trí bộ phận, bảng của VLOFFLINE chỉ dùng vị trí 0 | `npcres.rs` (`parse_gold_equip_res`) |
 | `KObjSet::MakeObjItemInfo(...)` | `0x080be550` | Màu tên trong `ObjNameColor.ini`: Hoàng Kim 2, tím 4, có dòng ma pháp 3, còn lại 0. Tiền là 0 | `main.rs` (`drop_label_color`) |
 | Nạp và vẽ màu tên đồ rơi | `CoreClient.dll` `0x100624da`, `0x10062410`, `0x10060a89` | Tên vẽ bằng màu đã lưu, không đổi khi trỏ chuột | `main.rs` |
 
