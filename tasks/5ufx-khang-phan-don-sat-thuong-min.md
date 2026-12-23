@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: c3t3
 deps: [q32w]
-owner:
+owner: huynq55-v3
 ---
 
 # [Sát thương] Chuẩn hóa giới hạn kháng, phản đòn và sát thương tối thiểu
