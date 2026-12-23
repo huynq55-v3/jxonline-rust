@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 2
 parent:
@@ -67,7 +67,7 @@ Với ngựa (`detail = 10`), mọi dòng thuộc tính là dòng hiện, và kh
 - [x] Các thuộc tính có tác dụng khi cưỡi và mất tác dụng khi xuống ngựa, có test.
 - [x] Bảng gợi ý của ngựa hiện cả 5 dòng cùng màu và không có dòng "Kích ẩn", có test.
 - [x] `DATA.md` ghi nguồn của dòng Phiên Vũ.
-- [ ] Repo dữ liệu đã có dòng Phiên Vũ ở cả client và server. Test của Phiên Vũ và của thẻ quản trị cần dòng này.
+- [x] Repo dữ liệu đã có dòng Phiên Vũ ở cả client và server. Test của Phiên Vũ và của thẻ quản trị cần dòng này.
 - [x] Đã xem trên client đang chạy.
 
 ## Ngoài phạm vi
