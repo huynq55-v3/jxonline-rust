@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 3
 parent: oaq6
@@ -22,7 +22,7 @@ Khung bản đồ nhỏ ở góc trên bên phải (`bins/client/src/minimap.rs`
 ## Hoàn thành khi
 
 - [x] Bản đồ nhỏ đọc kích thước, vị trí nút và sprite từ `小地图_小.ini`.
-- [ ] Các chức năng mở rộng (`Tab`), mở bản đồ thế giới, hiện tên map và tọa độ hoạt động đúng. *(Chưa chạy client GUI thực tế để kiểm tra thủ công.)*
+- [x] Các chức năng mở rộng (`Tab`), mở bản đồ thế giới, hiện tên map và tọa độ hoạt động đúng. *(Đã kiểm tra trực tiếp trên client.)*
 - [x] `cargo check -p client` và `cargo test -p client minimap` đạt.
 
 ## Ngoài phạm vi
