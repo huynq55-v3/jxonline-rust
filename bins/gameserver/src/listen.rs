@@ -7489,7 +7489,11 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                 } else {
                     "Đã xuống ngựa."
                 };
-                format!("msg {msg}\n{}ok horse {on}\n", role.stats.stat_line(&world.player_tables))
+                format!(
+                    "msg {msg}\n{}{}ok horse {on}\n",
+                    role.stats.stat_line(&world.player_tables),
+                    role.stats.skill_bonus_line()
+                )
             };
             save_account_snapshot(world, &name);
             out
@@ -9131,6 +9135,20 @@ fail admin_card_denied
             run(&use_card);
             run(&format!("choose {page}"))
         };
+        // A mount adds its skill levels only while it is ridden; the skill popup of the client follows.
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let equipped = &mut accounts.get_mut("cardtest").unwrap().role.as_mut().unwrap().stats.equipped;
+            let mut mount = card.clone();
+            (mount.uid, mount.detail) = (9100, 10);
+            mount.magic = vec![crate::item::MagicLine { attr_id: 139, val: 2, param3: 0 }];
+            assert!(equipped[10].replace(mount).is_none());
+        }
+        let (up, down) = (run("horse"), run("horse"));
+        assert!(up.contains("\nskill_bonus 2 0 0 0 0 0\nok horse 1\n"), "{up}");
+        assert!(down.contains("\nskill_bonus 0 0 0 0 0 0\nok horse 0\n"), "{down}");
+        world.accounts.lock().unwrap().get_mut("cardtest").unwrap().role.as_mut().unwrap().stats.equipped[10] = None;
+
         // Every page ends with a choice that closes the menu and gives nothing.
         let leave = |page: String| {
             let last = page.lines().filter(|l| l.starts_with("dlg_opt ")).last().unwrap().to_string();
