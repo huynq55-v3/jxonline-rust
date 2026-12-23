@@ -351,9 +351,13 @@ pub fn popup_position(cursor: Vec2, size: Vec2, screen: Vec2) -> Vec2 {
 /// `KWndObjectMatrix::DropObject`: the item is centred on the cell under the cursor, then
 /// kept inside the grid. Returns its top left cell.
 pub fn put_down_cell(item: &ClientItem, cell: (u8, u8)) -> (u8, u8) {
+    put_down_cell_in(item, cell, (BAG_GRID_W, BAG_GRID_H))
+}
+
+fn put_down_cell_in(item: &ClientItem, cell: (u8, u8), (cols, rows): (usize, usize)) -> (u8, u8) {
     let (w, h) = item.dims();
     let first = |at: u8, size: usize, grid: usize| (at as usize + size.div_ceil(2)).min(grid).saturating_sub(size) as u8;
-    (first(cell.0, w, BAG_GRID_W), first(cell.1, h, BAG_GRID_H))
+    (first(cell.0, w, cols), first(cell.1, h, rows))
 }
 
 /// The cells that a carried item would take in a grid.
@@ -432,6 +436,20 @@ impl DropPreview {
         Self::new(item, (bag, BAG_TABS), tab, cell, Some((&[], 0)))
     }
 
+    /// The free cells for an item in a box of `cols` x `rows` cells that has one page.
+    pub fn in_room(item: &ClientItem, items: &[ClientItem], cell: (u8, u8), (cols, rows): (usize, usize)) -> Self {
+        let cell = put_down_cell_in(item, cell, (cols, rows));
+        let (x, y) = (cell.0 as usize, cell.1 as usize);
+        let (w, h) = item.dims();
+        let ok = x + w <= cols
+            && y + h <= rows
+            && items.iter().filter(|it| it.uid != item.uid).all(|it| {
+                let (ix, iy, (iw, ih)) = (it.grid_x as usize, it.grid_y as usize, it.dims());
+                x + w <= ix || ix + iw <= x || y + h <= iy || iy + ih <= y
+            });
+        Self { x, y, w, h, ok }
+    }
+
     /// Top left cell of the place.
     pub fn place(&self) -> (u8, u8) {
         (self.x as u8, self.y as u8)
@@ -446,7 +464,7 @@ impl DropPreview {
 
 /// The item on the mouse. While there is one, it is drawn and the cursor is hidden.
 pub fn carried_item<'a>(f: &Form, inv: &'a InventoryState, p0: &'a P0State) -> Option<&'a ClientItem> {
-    inv.find_held_item(&p0.box_items).filter(|_| f.in_game)
+    inv.find_held_item(p0).filter(|_| f.in_game)
 }
 
 /// Lets go of the carried item when its window closes, a shop opens, the player dies or talks,
@@ -471,7 +489,7 @@ pub fn release_held_item(
         || dialog.open
         || dialog.dead
         || mouse.just_released(MouseButton::Right)
-        || inv.find_held_item(&p0.box_items).is_none()
+        || inv.find_held_item(&p0).is_none()
     {
         inv.held = None;
         p0.ui_dirty = true;
@@ -612,6 +630,9 @@ impl HoverSources<'_, '_> {
         if self.pointer.allows(UiSurfaceKind::EnchasePanel) {
             let uid = self.p0.enchase.hovered_uid()?;
             return of_item(self.inv.bag.iter().find(|it| it.uid == uid)?);
+        }
+        if self.pointer.allows(UiSurfaceKind::TradePanel) {
+            return of_item(self.p0.trade.hovered_item(&self.inv.bag)?);
         }
         if self.p0.box_open && self.pointer.allows(UiSurfaceKind::StoreBoxPanel) {
             let uid = self.p0.hovered_box_uid?;

@@ -67,6 +67,7 @@ pub enum UiSurfaceKind {
     SkillsPanel,
     StoreBoxPanel,
     EnchasePanel,
+    TradePanel,
     SkillPicker,
     WorldMapModal,
     ShopModal,
@@ -443,6 +444,7 @@ pub struct ExclusivityPrev {
     skills: bool,
     storebox: bool,
     enchase: bool,
+    trade: bool,
     shop: bool,
     world_map: bool,
     minimap_expanded: bool,
@@ -565,6 +567,32 @@ pub fn enforce_window_exclusivity(mut p: ExclusivityParams, mut prev: Local<Excl
         p.ui_state.skill_picker = None;
     }
 
+    // 4. The trade window has its own page of the bag, so it closes the other item windows for as
+    // long as it is open, and all windows when it opens (`UiCloseWndsInGame`).
+    if p.p0.trade.open {
+        if !prev.trade {
+            p.ui_state.skills_open = false;
+            p.ui_state.skill_picker = None;
+            p.quest.open = false;
+            p.p0.auto.settings_open = false;
+            p.p0.datau.open = false;
+            p.p0.ui_dirty = true;
+            p.wm.open = false;
+            p.minimap.expanded = false;
+            p.inv.held = None;
+        }
+        p.ui_state.inventory_open = false;
+        p.ui_state.status_open = false;
+        p.p0.enchase.close();
+        if std::mem::take(&mut p.shop.open) {
+            let _ = p.net.tx.send("shop_close".into());
+        }
+        if p.p0.box_open {
+            let _ = p.net.tx.send("box_close".into());
+            p.p0.close_box();
+        }
+    }
+
     *prev = ExclusivityPrev {
         status: p.ui_state.status_open,
         quest: p.quest.open,
@@ -574,6 +602,7 @@ pub fn enforce_window_exclusivity(mut p: ExclusivityParams, mut prev: Local<Excl
         skills: p.ui_state.skills_open,
         storebox: p.p0.box_open,
         enchase: p.p0.enchase.open,
+        trade: p.p0.trade.open,
         shop: p.shop.open,
         world_map: p.wm.open,
         minimap_expanded: p.minimap.expanded,
@@ -609,6 +638,7 @@ fn close_windows_in_game(p: &mut EscapeParams) -> bool {
         || p.ui_state.skill_picker.is_some()
         || p.p0.box_open
         || p.p0.enchase.open
+        || p.p0.trade.open
         || p.p0.auto.settings_open
         || p.p0.datau.open
         || p.shop.open
@@ -628,6 +658,10 @@ fn close_windows_in_game(p: &mut EscapeParams) -> bool {
         p.p0.close_box();
     }
     p.p0.enchase.close();
+    if p.p0.trade.open {
+        let _ = p.net.tx.send("trade_cancel".into());
+        p.p0.trade.close();
+    }
     // A held item is only marked on the client: it is still in the bag or the chest.
     p.inv.held = None;
     p.ui_state.status_open = false;
@@ -673,6 +707,9 @@ pub fn handle_escape_key(mut p: EscapeParams) {
         p.audio.play_ui(UiSound::WndOpenClose);
         return;
     }
+    if p.p0.trade.stop_editing() {
+        return;
+    }
     // Only the focus goes; the draft stays for the next Enter (original `KUiPlayerBar`).
     if p.chat.typing {
         p.chat.typing = false;
@@ -688,7 +725,7 @@ pub fn handle_escape_key(mut p: EscapeParams) {
     }
     // Both need an answer, and the original gives them the keyboard and ignores Esc
     // (`KUiMsgSel` for the NPC dialog, `KUiInformation` for the invite).
-    if p.dialog.open || p.team.invite.is_some() {
+    if p.dialog.open || p.team.invite.is_some() || p.team.trade_invite.is_some() {
         return;
     }
     if !close_windows_in_game(&mut p) {

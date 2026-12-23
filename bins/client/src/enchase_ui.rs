@@ -816,7 +816,7 @@ pub fn sync_enchase(
         let uid = state.at(slot).filter(|_| tab == state.tab)?;
         inv.bag.iter().find(|i| i.uid == uid)
     };
-    let held = inv.held.and_then(|h| Some((h.origin, inv.find_held_item(&p0.box_items)?)));
+    let held = inv.held.and_then(|h| Some((h.origin, inv.find_held_item(&p0)?)));
     for (tile, mut face) in &mut tiles {
         let hot = tile.0 == state.tab && state.hot == Some(Hot::Slot(tile.1));
         let it = item(tile.0, tile.1);

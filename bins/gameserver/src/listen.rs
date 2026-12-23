@@ -7072,7 +7072,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             };
             crate::team::command(world, &name, verb, &mut parts)
         }
-        "trade" | "trade_accept" | "trade_decline" | "trade_offer" | "trade_remove"
+        "trade" | "trade_accept" | "trade_decline" | "trade_offer" | "trade_move" | "trade_remove"
         | "trade_cash" | "trade_lock" | "trade_unlock" | "trade_confirm" | "trade_unconfirm"
         | "trade_cancel" => {
             let Some(name) = account.clone() else {
