@@ -388,6 +388,7 @@ impl ClientItem {
                     let gtot = segs.get(14).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
                     let m_lv_sum = segs.get(15).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
                     let b_price = segs.get(16).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+                    let g_id = segs.get(17).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
                     (
                         g,
                         c.max(1),
@@ -406,7 +407,7 @@ impl ClientItem {
                         gtot,
                         m_lv_sum,
                         b_price,
-                        segs.get(17).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0),
+                        g_id,
                         segs.get(18).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0).min(6),
                         16usize,
                     )

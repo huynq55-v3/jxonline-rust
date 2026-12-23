@@ -370,13 +370,14 @@ struct NetRemotePlayer {
     weapon: Option<(u8, u8, i32)>,
     name: String,
     sex: i32,
-    /// Gold ids of the helm, the armour and the weapon; 0 is not Hoàng Kim.
-    gold: [u16; 3],
     camp: i32,
     curse_state_ids: Vec<u16>,
     dir: usize,
     pk_mode: u8,
     status_flags: u8,
+    helm_gold: u16,
+    armor_gold: u16,
+    weapon_gold: u16,
 }
 
 #[derive(Resource, Default)]
@@ -413,9 +414,10 @@ struct RemotePlayerMark {
     helm: Option<(u8, i32)>,
     armor: Option<(u8, i32)>,
     weapon: Option<(u8, u8, i32)>,
+    helm_gold: u16,
+    armor_gold: u16,
+    weapon_gold: u16,
     sex: i32,
-    /// Gold ids of the helm, the armour and the weapon; 0 is not Hoàng Kim.
-    gold: [u16; 3],
     dir: usize,
     anim_t: f32,
     move_grace: f32,
@@ -1149,7 +1151,6 @@ fn network(
                 weapon,
                 name: parts[17].replace('_', " "),
                 sex: if parts.len() >= 19 { n(18) } else { 0 },
-                gold: parts.get(19).map_or([0; 3], |s| gold_ids(s)),
                 camp: if parts.len() >= 21 { n(20) } else { 0 },
                 curse_state_ids: if parts.len() >= 22 && parts[21] != "none" {
                     parts[21]
@@ -1163,6 +1164,9 @@ fn network(
                 dir: if parts.len() >= 23 { (n(22).clamp(0, 7)) as usize } else { 0 },
                 pk_mode: if parts.len() >= 24 { n(23).clamp(0, 2) as u8 } else { 0 },
                 status_flags: if parts.len() >= 25 { n(24).clamp(0, 255) as u8 } else { 0 },
+                helm_gold: if parts.len() >= 26 { n(25).max(0) as u16 } else { 0 },
+                armor_gold: if parts.len() >= 27 { n(26).max(0) as u16 } else { 0 },
+                weapon_gold: if parts.len() >= 28 { n(27).max(0) as u16 } else { 0 },
             });
             continue;
         }
@@ -3734,14 +3738,18 @@ fn animate_player(
     } else {
         None
     };
-    let appearance = player_res.appearance_from_equipped(
+    let appearance = player_res.appearance_from_equipped_with_gold(
         inv.equipped[0].as_ref().map(|i| (i.particular as u8, i.level)),
         inv.equipped[3].as_ref().map(|i| (i.particular as u8, i.level)),
         inv.equipped[2].as_ref().map(|i| (i.detail as u8, i.particular as u8, i.level)),
+        (
+            inv.equipped[0].as_ref().map(|i| i.gold_id).unwrap_or(0),
+            inv.equipped[3].as_ref().map(|i| i.gold_id).unwrap_or(0),
+            inv.equipped[2].as_ref().map(|i| i.gold_id).unwrap_or(0),
+        ),
         horse_idx,
         stats.sex,
-    )
-    .with_gold(&player_res, [0, 3, 2].map(|slot| inv.equipped[slot].as_ref().map_or(0, |i| i.gold_id)));
+    );
     if p.attack_anim_init && p.attack_anim_t > 0.0 {
         p.attack_anim_init = false;
         let spr_dur = player_res.action_cycle_secs(action, appearance, &files);
@@ -4430,15 +4438,6 @@ fn sync_map_objs(
     }
 }
 
-/// Gold ids of a `player` line: `helm:armour:weapon`.
-fn gold_ids(field: &str) -> [u16; 3] {
-    let mut ids = field.split(':').map(|v| v.parse().unwrap_or(0));
-    match field.matches(':').count() {
-        2 => std::array::from_fn(|_| ids.next().unwrap_or(0)),
-        _ => [0; 3],
-    }
-}
-
 /// `KObjSet::MakeObjItemInfo` (`0x080be550`) picks the entry of `ObjNameColor.ini`; money has
 /// entry 0. The mouse does not change the colour.
 fn drop_label_color(is_money: bool, quality: u8) -> Color {
@@ -4959,8 +4958,10 @@ fn sync_remote_players(
                 m.helm = rp.helm;
                 m.armor = rp.armor;
                 m.weapon = rp.weapon;
+                m.helm_gold = rp.helm_gold;
+                m.armor_gold = rp.armor_gold;
+                m.weapon_gold = rp.weapon_gold;
                 m.sex = rp.sex;
-                m.gold = rp.gold;
             }
             continue;
         }
@@ -4979,8 +4980,10 @@ fn sync_remote_players(
                     helm: rp.helm,
                     armor: rp.armor,
                     weapon: rp.weapon,
+                    helm_gold: rp.helm_gold,
+                    armor_gold: rp.armor_gold,
+                    weapon_gold: rp.weapon_gold,
                     sex: rp.sex,
-                    gold: rp.gold,
                     dir: rp.dir,
                     anim_t: 0.0,
                     move_grace: 0.0,
@@ -5249,8 +5252,14 @@ fn animate_remote_players(
             (m.anim_t / cycle).rem_euclid(1.0)
         };
         let horse_idx = if m.horse { Some(1) } else { None };
-        let appearance = player_res.appearance_from_equipped(m.helm, m.armor, m.weapon, horse_idx, m.sex)
-            .with_gold(&player_res, m.gold);
+        let appearance = player_res.appearance_from_equipped_with_gold(
+            m.helm,
+            m.armor,
+            m.weapon,
+            (m.helm_gold, m.armor_gold, m.weapon_gold),
+            horse_idx,
+            m.sex,
+        );
         state_map.insert(m.id, (action, m.dir, frac, m.horse, appearance));
     }
 
@@ -5360,13 +5369,6 @@ mod tests {
         assert_eq!(rgb(false, 2), [234, 189, 11]);
         assert_eq!(rgb(false, 3), [188, 64, 255]);
         assert_eq!(rgb(true, 0), [255, 255, 255]);
-    }
-
-    #[test]
-    fn a_player_line_has_three_gold_ids() {
-        assert_eq!(gold_ids("1:2:6"), [1, 2, 6]);
-        assert_eq!(gold_ids("0:0:0"), [0; 3]);
-        assert_eq!(gold_ids("1"), [0; 3], "a server without the ids");
     }
 
     #[test]

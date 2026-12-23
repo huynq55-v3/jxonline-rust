@@ -187,20 +187,6 @@ pub struct PlayerAppearance {
     pub sex: i32,
 }
 
-impl PlayerAppearance {
-    /// `KItemList::GetFeatureType` (`0x08077410`): a Hoàng Kim item has its own part, whatever
-    /// its kind and level. `gold` has the ids of the helm, the armour and the weapon.
-    /// All rows of the table have part position 0.
-    pub fn with_gold(mut self, res: &PlayerRes, gold: [u16; 3]) -> Self {
-        for (part, id) in [&mut self.helm, &mut self.armor, &mut self.weapon].into_iter().zip(gold) {
-            if let Some(own) = res.gold_equip_res(id, 0) {
-                *part = own;
-            }
-        }
-        self
-    }
-}
-
 pub struct GenderRes {
     /// `part_id -> equip_idx -> action_name -> spr_vpath`
     part_tables: HashMap<u8, Vec<HashMap<String, String>>>,
@@ -766,11 +752,34 @@ impl PlayerRes {
         horse: Option<usize>,
         sex: i32,
     ) -> PlayerAppearance {
+        self.appearance_from_equipped_with_gold(helm, armor, weapon, (0, 0, 0), horse, sex)
+    }
+
+    /// `KItemList::GetFeatureType` (`0x08077410`): a Hoàng Kim item has its own part, whatever
+    /// its kind and level. `gold_ids` has the ids of the helm, the armour and the weapon.
+    /// All rows of the table have part position 0.
+    pub fn appearance_from_equipped_with_gold(
+        &self,
+        helm: Option<(u8, i32)>,
+        armor: Option<(u8, i32)>,
+        weapon: Option<(u8, u8, i32)>,
+        gold_ids: (u16, u16, u16),
+        horse: Option<usize>,
+        sex: i32,
+    ) -> PlayerAppearance {
+        let (helm_gold, armor_gold, weapon_gold) = gold_ids;
         PlayerAppearance {
-            helm: helm.map(|(p, lv)| self.helm_res(p, lv)).unwrap_or(self.default_helm),
-            armor: armor.map(|(p, lv)| self.armor_res(p, lv)).unwrap_or(self.default_armor),
-            weapon: weapon
-                .map(|(d, p, lv)| self.weapon_res(d, p, lv))
+            helm: self
+                .gold_equip_res(helm_gold, 0)
+                .or_else(|| helm.map(|(p, lv)| self.helm_res(p, lv)))
+                .unwrap_or(self.default_helm),
+            armor: self
+                .gold_equip_res(armor_gold, 0)
+                .or_else(|| armor.map(|(p, lv)| self.armor_res(p, lv)))
+                .unwrap_or(self.default_armor),
+            weapon: self
+                .gold_equip_res(weapon_gold, 0)
+                .or_else(|| weapon.map(|(d, p, lv)| self.weapon_res(d, p, lv)))
                 .unwrap_or(self.default_weapon),
             horse,
             sex,
@@ -1031,12 +1040,12 @@ mod tests {
         if res.gold_equip_res_tbl.is_empty() {
             return;
         }
+        let worn = |ids, sex| res.appearance_from_equipped_with_gold(Some((0, 1)), Some((0, 1)), Some((0, 0, 1)), ids, None, sex);
         let plain = res.appearance_from_equipped(Some((0, 1)), Some((0, 1)), Some((0, 0, 1)), None, 0);
-        assert_eq!(plain.with_gold(&res, [0; 3]), plain, "no Hoàng Kim item");
         // Rows 1, 2 and 6 of `GoldEquipRes.txt` are 4, 4 and 29; the parts start at 2.
-        let gold = plain.with_gold(&res, [1, 2, 6]);
+        let gold = worn((1, 2, 6), 0);
         assert_eq!((gold.helm, gold.armor, gold.weapon), (2, 2, 27));
-        assert_eq!(plain.with_gold(&res, [0, 2, 0]), PlayerAppearance { armor: 2, ..plain });
+        assert_eq!(worn((0, 2, 0), 0), PlayerAppearance { armor: 2, ..plain });
 
         // Kind of each row of `goldequip.txt`: 0-1 weapon, 2 armour, 7 helm.
         let items = files.text("settings/item/goldequip.txt").expect("goldequip.txt");
@@ -1047,11 +1056,10 @@ mod tests {
                 Some("7") => (0, 0),
                 _ => continue,
             };
-            let mut ids = [0; 3];
+            let mut ids = [0u16; 3];
             ids[slot] = id as u16;
             for sex in [0, 1] {
-                let worn = PlayerAppearance { sex, ..plain }.with_gold(&res, ids);
-                let path = res.part_path(PlayerAction::Stand, part, worn);
+                let path = res.part_path(PlayerAction::Stand, part, worn(ids.into(), sex));
                 assert!(path.is_some(), "gold id {id}, sex {sex}: no part {part}");
             }
         }
@@ -1284,5 +1292,15 @@ mod shxt_tests {
         assert_eq!(res.gold_equip_res(6, 2), Some(29));
         assert_eq!(res.gold_equip_res(6, 1), Some(27));
         assert_eq!(res.gold_equip_res(999, 0), None);
+        // Equipped appearance uses GoldEquipRes.txt when gold_id has a row.
+        let app = res.appearance_from_equipped_with_gold(
+            Some((0, 1)),
+            Some((0, 1)),
+            Some((0, 0, 1)),
+            (1, 3, 6),
+            None,
+            0,
+        );
+        assert_eq!((app.helm, app.armor, app.weapon), (2, 0, 27));
     }
 }
