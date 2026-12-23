@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: c3t3
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [Client/Server] Hiệu ứng choáng (vòng trên đầu + đứng yên) và kiểm tra màu băng sát
