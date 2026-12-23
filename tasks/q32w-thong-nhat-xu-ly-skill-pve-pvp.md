@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: c3t3
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [Kiến trúc] Thống nhất đường xử lý skill (sát thương, hiệu ứng, bùa) giữa PvE và PvP
