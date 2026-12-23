@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: uolr
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [KMissle] Đối chiếu OnFly, các MoveKind còn thiếu và CheckBeyondRegion
