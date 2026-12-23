@@ -437,7 +437,7 @@ pub fn spawn_world_map_ui(
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct WorldMapQueries<'w, 's> {
-    overlay_q: Query<'w, 's, &'static mut Node, With<WorldMapOverlay>>,
+    overlay_q: Query<'w, 's, &'static mut Node, (With<WorldMapOverlay>, Without<WorldMapSign>)>,
     canvas_q: Query<
         'w,
         's,
@@ -482,7 +482,7 @@ pub struct WorldMapQueries<'w, 's> {
         'w,
         's,
         (&'static mut Node, &'static mut Visibility),
-        (With<WorldMapSign>, Without<WorldMapCanvas>, Without<WorldMapCloseBtn>),
+        (With<WorldMapSign>, Without<WorldMapOverlay>, Without<WorldMapCanvas>, Without<WorldMapCloseBtn>),
     >,
 }
 
