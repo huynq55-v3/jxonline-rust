@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: yztn
 deps: [hb2r]
-owner:
+owner: huynq55-v3
 ---
 
 # [AI quái] Cài đặt 6 kiểu AI ProcessAIType01..06 theo bản gốc
