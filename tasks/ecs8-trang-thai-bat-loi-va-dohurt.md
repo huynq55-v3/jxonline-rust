@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: c3t3
 deps: [q32w]
-owner:
+owner: huynq55-v3
 ---
 
 # [Hiệu ứng] Trạng thái bất lợi đầy đủ (DoHurt người chơi, thiêu đốt, hiển thị icon)
