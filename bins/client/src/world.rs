@@ -815,24 +815,29 @@ fn resolve_line_foot(
 
 fn resolve_region_line_depths(commands: &mut Commands, view: &mut MapView, center: (i32, i32)) {
     let mut keys = Vec::with_capacity(9);
-    let mut points = Vec::new();
     for dy in -1..=1 {
         for dx in -1..=1 {
             let rk = (center.0 + dx, center.1 + dy);
-            if let Some(entries) = view.region_bios.get(&rk) {
+            if view.region_bios.contains_key(&rk) {
                 keys.push(rk);
-                for b in entries {
-                    if !b.is_line {
-                        points.push((b.op1, b.x0, b.x1, b.base_foot));
+            }
+        }
+    }
+    for rk in keys {
+        // Gather point props from `rk`'s own 3×3 neighborhood so updating `rk`
+        // triggered by a far neighbor never drops props on `rk`'s opposite edge.
+        let mut points = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(entries) = view.region_bios.get(&(rk.0 + dx, rk.1 + dy)) {
+                    for b in entries {
+                        if !b.is_line {
+                            points.push((b.op1, b.x0, b.x1, b.base_foot));
+                        }
                     }
                 }
             }
         }
-    }
-    if points.is_empty() {
-        return;
-    }
-    for rk in keys {
         let Some(entries) = view.region_bios.get_mut(&rk) else {
             continue;
         };
