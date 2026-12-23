@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: uolr
 deps: [oqhc]
-owner:
+owner: huynq55-v3
 ---
 
 # [KMissle] Chuẩn hóa StartEvent, FlyEvent, CollideEvent, VanishedEvent dùng chung
