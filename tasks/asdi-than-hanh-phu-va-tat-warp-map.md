@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: 0uix
 deps: []
-owner:
+owner: huynq55-v3
 ---
 
 # [Client/Server] Tắt warp trực tiếp trên map G, thêm Thần Hành Phù và chuẩn hóa tọa độ warp
