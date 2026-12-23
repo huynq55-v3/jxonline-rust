@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: 7a4k
 deps: []
-owner:
+owner: hukadev
 ---
 
 # [KMissle] Sửa MoveKind 7 và 100, góc hình quạt của Đường Môn
