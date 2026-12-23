@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: c3t3
 deps: [q32w]
-owner:
+owner: huynq55-v3
 ---
 
 # [Bùa chú] Hoàn thiện cơ chế bùa chú dùng chung mọi phái
