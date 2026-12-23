@@ -757,9 +757,10 @@ pub fn sync_ktc(
         t.set_if_neq(want);
     }
 
-    let xu = |n: i64| format!("{n} Xu");
+    // `0x413e60` writes the unit of the money that the shop takes. Our server takes lượng.
+    let money = |n: i64| format!("{n} lượng");
     let bill = state.bill(&view, &stats);
-    let of_bill = |value: fn(&Bill) -> i64| bill.as_ref().map(value).map(xu).unwrap_or_default();
+    let of_bill = |value: fn(&Bill) -> i64| bill.as_ref().map(value).map(money).unwrap_or_default();
     let of_card = |i: usize, value: &dyn Fn(&ShopEntryView) -> String| shown(Some(i)).map(value).unwrap_or_default();
     for (kind, mut t, back) in &mut texts {
         let mut want = t.clone();
@@ -770,9 +771,9 @@ pub fn sync_ktc(
             KtcText::ListLabel(i) => of_card(i, &|_| "Giá gốc:".into()),
             KtcText::PriceLabel(i) => of_card(i, &|_| "Giá thực:".into()),
             // SHXT 2006 has no discounts, so both prices are the same.
-            KtcText::List(i) | KtcText::Price(i) => of_card(i, &|e| xu(e.price as i64)),
+            KtcText::List(i) | KtcText::Price(i) => of_card(i, &|e| money(e.price as i64)),
             KtcText::RowName => good.map(|e| e.name.clone()).unwrap_or_default(),
-            KtcText::RowPrice => good.map(|e| xu(e.price as i64)).unwrap_or_default(),
+            KtcText::RowPrice => good.map(|e| money(e.price as i64)).unwrap_or_default(),
             KtcText::Count => state.good.map(|g| g.count.to_string()).unwrap_or_default(),
             KtcText::Own => of_bill(|b| b.own),
             KtcText::Cost => of_bill(|b| b.cost),
@@ -966,7 +967,7 @@ mod tests {
     }
 
     impl Client {
-        /// 20 potions (goods 0 to 19) of 10 Xu, a dress of 100 (good 20) and a stone of 15 (good 21).
+        /// 20 potions (goods 0 to 19) of 10 lượng, a dress of 100 (good 20) and a stone of 15 (good 21).
         fn new(cash: i32) -> Self {
             let mut world = World::new();
             let (tx, sent) = std::sync::mpsc::channel();
@@ -1148,11 +1149,11 @@ mod tests {
         };
         assert_eq!(text(&mut c, |k| matches!(k, KtcText::Page)).text, "1/2");
         assert_eq!(text(&mut c, |k| matches!(k, KtcText::Name(14))).text, "Good 14");
-        assert_eq!(text(&mut c, |k| matches!(k, KtcText::Price(0))).text, "10 Xu");
+        assert_eq!(text(&mut c, |k| matches!(k, KtcText::Price(0))).text, "10 lượng");
         assert_eq!(text(&mut c, |k| matches!(k, KtcText::Count)).text, "15");
-        assert_eq!(text(&mut c, |k| matches!(k, KtcText::Cost)).text, "150 Xu");
+        assert_eq!(text(&mut c, |k| matches!(k, KtcText::Cost)).text, "150 lượng");
         let left = text(&mut c, |k| matches!(k, KtcText::Left));
-        assert_eq!((left.text.as_str(), left.color), ("-125 Xu", rgb(SHORT_RGB)));
+        assert_eq!((left.text.as_str(), left.color), ("-125 lượng", rgb(SHORT_RGB)));
 
         let shown = |c: &mut Client| {
             let mut roots = c.world.query_filtered::<(&Node, Has<KtcCartRoot>), Or<(With<KtcRoot>, With<KtcCartRoot>)>>();

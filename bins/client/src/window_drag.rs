@@ -205,10 +205,13 @@ pub fn drag_windows(
     mut pointer: ResMut<UiPointerState>,
     mut windows: ResMut<MovedWindows>,
 ) {
+    // Kỳ Trân Các opens the bag and then goes over it (`0x45ccb0`). `enforce_window_exclusivity`
+    // opens the bag only later in this frame.
+    let ktc_opens = shop.ktc_open() && !windows.open[MovableWindow::Ktc as usize];
     for w in MovableWindow::ALL {
         let open = match w {
             MovableWindow::Status => ui_state.status_open,
-            MovableWindow::Bag => ui_state.inventory_open,
+            MovableWindow::Bag => ui_state.inventory_open || ktc_opens,
             MovableWindow::Chest => p0.box_open,
             MovableWindow::Skills => ui_state.skills_open,
             MovableWindow::Enchase => p0.enchase.open,
@@ -427,6 +430,19 @@ mod tests {
         c.world.resource_mut::<InGameUiState>().status_open = true;
         c.frame(Vec2::ZERO, MovableWindow::Bag);
         assert_eq!(layers(&c), [33, 27, 28, 29, 30, 31, 32, 26, 25]);
+    }
+
+    #[test]
+    fn ktc_opens_over_the_bag_that_it_opens() {
+        let mut c = Client::new();
+        c.world.resource_mut::<InGameUiState>().inventory_open = false;
+        c.frame(Vec2::ZERO, MovableWindow::Bag);
+        c.world.resource_mut::<ShopState>().shop_id = 0;
+        c.frame(Vec2::ZERO, MovableWindow::Bag);
+        c.world.resource_mut::<InGameUiState>().inventory_open = true;
+        c.frame(Vec2::ZERO, MovableWindow::Bag);
+        let m = c.world.resource::<MovedWindows>();
+        assert!(m.layer(MovableWindow::Ktc) > m.layer(MovableWindow::Bag));
     }
 
     #[test]

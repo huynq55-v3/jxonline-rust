@@ -617,9 +617,8 @@ impl HoverSources<'_, '_> {
                 if let Some(entry) = self.catalog.shops.get(&shop_id).and_then(|v| v.get(idx)) {
                     let item = &entry.preview;
                     let mut lines = item_lines(item, self.stories.of(item), None, &self.stats, false);
-                    let unit = if shop_id == 0 { "Xu" } else { "lượng" };
                     let insert_at = usize::from(!lines.is_empty());
-                    lines.insert(insert_at, line(format!("Giá: {} {unit}", entry.price), YELLOW));
+                    lines.insert(insert_at, line(format!("Giá: {} lượng", entry.price), YELLOW));
                     let tip = ItemTip {
                         icon: item.icon.clone(),
                         cells: item.dims(),

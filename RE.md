@@ -746,3 +746,21 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 - Nút Xác nhận chỉ bấm được khi hai bên đã khóa. Sau khi mình khóa, hành trang, khung đồ và tiền của mình không đổi được.
 - Hình nền có sẵn chữ "Chờ xác nhận" trên thanh trạng thái. Rust xóa chữ này khi nạp hình để dòng trạng thái đọc được.
 - `UiTradeConfirmWnd.ini` là hộp mua, bán và sửa của cửa hàng, không thuộc cửa sổ giao dịch.
+
+## Phần 16 - Cửa sổ Kỳ Trân Các (`Game.exe` và `CoreClient.dll` của VLOFFLINE, `yfwc`)
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KUiSuperShop::LoadScheme` | `0x45c0d0`, `0x45c4e0` | Đọc `UiSuperShop.ini`. Có tối đa 8 thẻ, thẻ sau cách thẻ trước 1 px. Mỗi trang 15 món: 3 cột, 5 hàng | `ktc_ui.rs` (hằng số, có test so với ini) |
+| Mở cửa sổ | `0x45ccb0` | Mở hành trang, rồi đưa Kỳ Trân Các lên trên | `window_drag.rs` |
+| Trang và nút | `0x45cd90`, `0x45cfd0` | Chữ `%d/%d`, hoặc `_/_` khi không có hàng. Chọn thẻ thì về trang đầu | `ktc_ui.rs` |
+| Điền một món | `0x45d6e0` | "Giá gốc:" và "Giá thực:". Hình giảm giá chỉ hiện khi giá thực thấp hơn giá gốc | `ktc_ui.rs` |
+| Nút Mua | `0x45dfa0` | Mở hộp mua cho món đó. Nút Giỏ hàng mở lại hộp này | `ktc_ui.rs` |
+| `KUiShoppingCart` | `0x45cb60`, `0x45dbb0` | Chỉ giữ một món. Món khác thì số lượng về 1. Enter xác nhận, Esc đóng | `ktc_ui.rs` |
+| Tính tiền | `0x45b2a0` | Nút Xác nhận chỉ bấm được khi đủ tiền và số lượng lớn hơn 0. Tiền còn lại âm thì đổi màu | `ktc_ui.rs` |
+| Chữ số tiền | `0x413e60` | Đơn vị theo loại tiền: 1 Xu, 2 p.duyên, 3 d.vọng, 4 t.lũy, 5 vinh dự, 6 uy danh, còn lại lượng | `ktc_ui.rs` (server trừ lượng) |
+| Vẽ hàng trong ô 22x22 | `CoreClient.dll` `0x10093ab9`, `0x10093f10` | Hình không quá 20 px thì đặt giữa ô, lớn hơn thì thu nhỏ | `ktc_ui.rs` (`icon_size`) |
+
+- Tên thẻ là cột đầu của `buysell.txt` trong VLOFFLINE. Bảng của SHXT 2006 không có tên.
+- Server bán tối đa 20 món cho mỗi lệnh `buy`, trang bị chỉ 1 món. Hộp mua chia số lượng thành nhiều lệnh.
+- Chưa đọc cách `0x10093f10` giữ tỉ lệ khi thu nhỏ. Rust giữ đúng tỉ lệ của hình.
