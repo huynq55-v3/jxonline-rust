@@ -267,6 +267,14 @@ void KNpcAttribModify::MixPoisonDamage(KMagicAttrib *pDes, KMagicAttrib *pSrc) {
 **Ghi nhận thực tế từ bản 6.0 Bạch Kim:**
 - `KMissle::ProcessCollision()` (`0x0808ca10`) kiểm tra `m_byClientSend == 0` rồi mới gọi overload 6 tham số (`m_nLauncher`, `m_nRegionId`, `m_nCurrentMapX`, `m_nCurrentMapY`, `m_nDamageRange`, `m_eRelation`).
 - `~/jxser_6_bachkim/server1/settings/missles.txt` có **57 cột** (gồm cột `MissRate`), nhưng **0 dòng nào có `MissRate > 0`** (tất cả đều `0`/trống).
+- `KMissle::ProcessCollision` (6 tham số): khi có `DmgInterval`, đạn bị chặn nếu `m_ulNextCalDamageTime >= GameTime`, sau đó đặt `next = GameTime + DmgInterval`. Vậy hai lần gây tác dụng cách nhau `DmgInterval + 1` khung, và mốc này là **chung cho cả viên đạn**, không riêng từng mục tiêu.
+- `KMissle::CheckCollision` (`0x0808ca60`): chỉ xét va chạm khi độ cao `1..=20`. Độ cao `<= 0` là chạm đất: `AutoExplode` gây sát thương một lần rồi đạn biến mất.
+- `KMissle::OnFly` (`0x0808d8e0`): khi `Zacc != 0`, mỗi khung `height += zspeed`, `z = height >> 10`, `zspeed -= Zacc`.
+- `KSkill::CastZone` (`0x08107340`): `ChildSkillNum = N > 1` tạo lưới `N x N` viên, cách nhau một ô 32 px, bắt đầu từ `ref - N * 32 / 2`.
+- `KSkill::OnStartEvent` (`0x08107780`): gọi `Cast` của `StartSkillId` với đúng tham số mục tiêu của skill cha. `EventSkillLevel == -1` thì dùng cấp của skill cha.
+- `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`): với nội công, `addphysicsmagic_v` chỉ được cộng khi skill có sát thương vật lý (`nValue[0] > 0`).
+- `KNpc::SetStateSkillEffect` (`0x080a11b0`): cùng skill và cùng cấp chỉ đặt lại thời gian. `KNpc::ProcessState` (`0x0809f6f0`) cộng `m_CurrentLifeReplenish` mỗi 10 khung **trước khi** trừ thời gian trạng thái, nên trạng thái `n` khung có mặt trong `n + 1` lần xét (`replenish.rs`, #131).
+- `KNpcAttribModify::LifeReplenishV` (`0x080ae390`) cộng vào `m_CurrentLifeReplenish`. `MeleeDamageReturnP` (`0x080ae180`) và `RangeDamageReturnP` (`0x080adfb0`) cộng vào `%` phản đòn.
 
 ---
 
@@ -451,7 +459,7 @@ Trích trực tiếp từ bảng `TLua_Funcs` (cặp `{const char *name, lua_CFu
 | `AddGoldItem` | `LuaAddGoldItem` | `0x812d400` | ✅ Có | `cb_add_gold_item` |
 | `DelItem` | `LuaDelItem` | `0x812cb20` | ✅ Có | `cb_del_item` |
 | `HaveItem` | `LuaHaveItem` | `0x812c7b0` | ✅ Có | `cb_have_item` |
-| `GetItemCount` | `LuaGetTaskItemCount` | `0x812cc30` | ✅ Có | `cb_have_item` |
+| `GetItemCount` | `LuaGetTaskItemCount` | `0x812cc30` | ✅ Có | `cb_get_item_count` |
 | `Sale` | `LuaSale` | `0x812f920` | ✅ Có | `cb_sale` |
 | `OpenBox` | `LuaOpenBox` | `0x813ee70` | ✅ Có | `cb_open_box` |
 | `SetTimer` | `LuaSetTimer` | `0x812f670` | 🟡 Một phần | Stub (`cb_noop_zero`) |
@@ -821,3 +829,13 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra
 | `KNpcAI::KeepAttackRange(nEnemy, nRange)` | `0x080a7020` | Chọn điểm quanh mục tiêu ở khoảng cách `nRange` theo 1 trong 4 góc phần tư ngẫu nhiên. | `combat.rs` (`NpcInstance::keep_attack_range`) |
 | `KNpcAI::FollowAttack(i)` | `0x080a72c0` | `dist² <= 0x400` thì lùi/điều chỉnh vị trí qua `KeepAttackRange`; trong cả `AttackRadius` lẫn `VisionRadius` và không ẩn thân thì gửi `do_skill`; ngược lại bước tới cách `min(atk_r, vis_r) / 2`. | `combat.rs` (`NpcInstance::follow_attack`) |
 | `KNpcAI::CheckAttackTarget()` | `0x080a3640` | Chuyển mục tiêu về `m_nLastDamageIdx` khi `m_Kind == 0`; xóa mục tiêu nếu chết/hồi sinh hoặc người chơi tắt chiến đấu (`m_FightMode == 0`). | `combat.rs` (`NpcInstance::check_attack_target`, `is_hostile_camp`) |
+
+---
+
+## Phần 22 — Vật phẩm nhiệm vụ và vật thể bản đồ trong Lua (`jx_linux_y`, nhiệm vụ Thúy Yên)
+
+| Hàm C++ (`jx_linux_y`) | Địa chỉ | Hành vi xác minh |
+|---|---|---|
+| `LuaHaveItem` | `0x0812c7b0` | Gọi `KItemList::IsTaskItemExist` (`0x08078160`) và trả về đúng `1` hoặc `0`, không trả về số lượng. Script so sánh `HaveItem(x) == 1`, nên trả về số lượng sẽ làm kẹt nhiệm vụ khi người chơi có 2 vật phẩm. |
+| `LuaGetTaskItemCount` | `0x0812cc30` | Tên Lua là `GetItemCount`. Gọi `KItemList::GetTaskItemNum` (`0x080780e0`) và trả về số lượng. |
+| `LuaSetObjPropState` | `0x0811cfc0` | Tên Lua là `SetPropState`. Không có tham số thì trạng thái là `1`; có tham số thì là `tham số != 0`. Gọi `KObj::SetState(state, 0)` (`0x080bc8d0`) trên vật thể đang chạy script. **Rust còn là stub**: vật thể đã nhặt không biến mất. |
