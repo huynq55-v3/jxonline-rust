@@ -2061,11 +2061,12 @@ fn every_trap_blows_up_once_as_sixteen_missiles_90bg() {
         let Some(world) = world_for_caster(trap) else { return };
         let rx = listen_to_pushes(&world);
         run_cmd(&world, &format!("cast {trap}"));
+        let (x, y) = world.missiles.lock().unwrap().iter().map(|m| (m.x as i32, m.y as i32)).next().unwrap();
         // Outside of 2 cells: nothing happens.
-        add_target(&world, 1, FLY_ORIGIN.0 + 80, FLY_ORIGIN.1);
+        add_target(&world, 1, x + 80, y);
         tick_to(&world, 1, 20);
         assert_eq!(live_skills(&world), [trap]);
-        world.npcs.lock().unwrap()[0].x = FLY_ORIGIN.0 + 40;
+        world.npcs.lock().unwrap()[0].x = x + 40;
         tick_to(&world, 21, 21);
         assert_eq!(live_skills(&world), [blast; 16], "{trap}");
         assert!(world.npcs.lock().unwrap()[0].hp < 1_000_000, "{trap}: the trap itself hurts");
@@ -2276,4 +2277,30 @@ fn storm_302_sends_eight_knives_in_a_ring_from_level_11_r5mj() {
         assert_eq!((f[4] as i32, f[5] as i32), at);
         assert!((f[6].hypot(f[7]) - 31.0).abs() < 0.1 && f[10] == 16.0, "{f:?}");
     }
+}
+
+#[test]
+fn trap_351_lies_two_cells_in_front_and_the_others_at_the_feet_r5mj() {
+    // (dir, scene offset): south, west, north, east, and south-west on the 2:1 screen.
+    let ahead = [(0, (0, 64)), (2, (-64, 0)), (4, (0, -64)), (6, (64, 0)), (1, (-29, 57))];
+    for (skill_id, moved) in [(351, true), (303, false), (349, false)] {
+        for (dir, (dx, dy)) in ahead {
+            let Some(world) = world_for_caster(skill_id) else { return };
+            world.accounts.lock().unwrap().get_mut("acc").unwrap().role.as_mut().unwrap().dir = dir;
+            run_cmd(&world, &format!("cast {skill_id}"));
+            let at = world.missiles.lock().unwrap().iter().map(|m| (m.x as i32, m.y as i32)).next();
+            let want = if moved { (dx, dy) } else { (0, 0) };
+            assert_eq!(at, Some((FLY_ORIGIN.0 + want.0, FLY_ORIGIN.1 + want.1)), "{skill_id} dir {dir}");
+        }
+    }
+}
+
+#[test]
+fn trap_351_hits_an_enemy_out_of_reach_of_the_feet_r5mj() {
+    let Some(world) = world_for_caster(351) else { return };
+    world.accounts.lock().unwrap().get_mut("acc").unwrap().role.as_mut().unwrap().dir = 6;
+    add_target(&world, 1, FLY_ORIGIN.0 + 120, FLY_ORIGIN.1);
+    run_cmd(&world, "cast 351");
+    tick_to(&world, 1, 3);
+    assert!(world.npcs.lock().unwrap()[0].hp < 1_000_000);
 }
