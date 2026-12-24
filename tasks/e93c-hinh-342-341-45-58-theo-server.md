@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: 7a4k
 deps: [afwf]
-owner:
+owner: hukadev
 ---
 
 # [Client] Hình của 342, 341, 45, 58 theo server
