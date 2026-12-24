@@ -1,0 +1,18 @@
+id = "b002-feng-shu-1"
+name = "Phong đỏ 1"   # the Vietnamese name with marks
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use b002-feng-shu-1 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/两湖/室外/树木/枫树1.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 330
+size = [330, 282]
+center = [155, 202]
+ref = [155, 202]
+density = 1
+dirs = 1
+header_dirs = 9
+frames = 9
+interval = 1
