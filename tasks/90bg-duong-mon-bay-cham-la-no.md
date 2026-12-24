@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: 7a4k
 deps: [afwf]
-owner:
+owner: hukadev
 ---
 
 # [Kỹ năng] Bẫy Đường Môn nằm trên đất và chạm là nổ
