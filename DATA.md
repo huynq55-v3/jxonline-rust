@@ -24,6 +24,16 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/SoundList.txt`, `music/MusicSet.txt` | Bảng mapping âm thanh & nhạc nền | `SHXT 2006` | |
 | `settings/buysell.txt`, `goods.txt` | Bảng cửa hàng NPC & Kỳ Trân Các | `SHXT 2006` | |
 | `settings/item/*.txt` | Trang bị (`meleeweapon`, `rangeweapon`, `armor`, `helm`, `boot`, `belt`, `cuff`, `ring`, `amulet`, `pendant`, `horse`), `potion`, `questkey`, `TownPortal`, `magicscript`, `goldequip`, `*Res.txt` | `SHXT 2006` | |
+| `settings/item/GoldEquipRes.txt` | Bộ phận ngoại hình của đồ Hoàng Kim (`9mch`) | `Client VLOFFLINE` | Chủ dự án chọn bản VLOFFLINE. Bản SHXT 2006 mới nhất (`update01.pak`, 204 dòng) cho ngoại hình khác ở 12 mũ và áo. Bản 6.0 khác ở vài dòng. Thiếu file thì dùng bộ phận theo loại và cấp |
+| `Ui/ui3/{UiShop,UiTradeConfirmWnd,UiItem,UiStatus}.ini` | Bố cục cửa hàng, hộp mua, hành trang và nhân vật (`tozz`) | `Client VLOFFLINE` | Chủ dự án chọn giao diện VLOFFLINE. `UiItem.ini` và `UiStatus.ini` chỉ dùng trong test |
+| `Spr/Ui3/vltk_vi/{npcshop,confirm}_*.spr` | Hình cửa hàng và hộp mua (`tozz`) | `SHXT 2006` | Lấy từ pak của client, giống hình trong VLOFFLINE. Đặt ở `vltk_vi` vì thư mục gốc có hình khác cùng tên |
+| `Ui/ui3/UiTrade.ini` | Bố cục cửa sổ giao dịch (`yaia`) | `Client VLOFFLINE` | Chủ dự án chọn giao diện VLOFFLINE. Chỉ dùng trong test |
+| `Spr/Ui3/vltk_vi/trade_*.spr` | Hình cửa sổ giao dịch (`yaia`) | `SHXT 2006` | Lấy từ pak của client, giống hình trong VLOFFLINE |
+| `Ui/ui3/{UiSuperShop,UiShopPing}.ini`, `Spr/Ui3/vltk_vi/{ktc,cart}_*.spr` | Cửa sổ Kỳ Trân Các và hộp mua (`yfwc`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này. File ini chỉ dùng trong test |
+| `Spr/item/{obj_item_heart,obj_item_mantle}.spr`, `Spr/item/magic/icon_item_baozhu.spr`, `Spr/item/medecine/baijuwan.spr`, `Spr/item/questkey/obj_item_lection.spr` | Hình 33 món hàng của Kỳ Trân Các (`yfwc`) | `SHXT 2006` | Lấy từ pak của client |
+| `Ui/ui3/UiEnchase.ini`, `Ui/ui3/分页{合成,提取,打造,镶嵌,图谱}.ini`, `Spr/Ui3/铸造装备/*.spr` | Cửa sổ khảm nạm: vị trí, hướng dẫn, thông báo, hình (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này |
+| `Spr/item/script/item_*.spr` (7 file) | Hình Huyền Tinh và khoáng thạch (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có |
+| `Spr/item/medecine/fuyuanlu_*.spr`, `Spr/item/christmas/perfect.spr` | Hình Phúc Duyên Lộ và Thần bí khoáng thạch (`9hqy`) | `SHXT 2006` | Lấy từ pak của client |
 | `settings/npc/player/BaseValue.ini` | Chỉ số cơ bản nhân vật | `SHXT 2006` | |
 | `settings/npcres/*` | Mapping sprite NPC/nhân vật (`人物类型.txt`, `状态图形对照表.txt`, `普通npc资源*.txt`, `主角动作*.txt`, ...) | `SHXT 2006` | Đã gộp `NpcRes/` → `npcres/` |
 | `settings/obj/ObjData.txt` | Vật thể trên map | `SHXT 2006` | |
@@ -53,7 +63,9 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `settings/buysell.txt`, `goods.txt` | Dữ liệu shop NPC & KTC | `SHXT 2006` | |
 | `settings/droprate/*.ini`, `settings/item/npcdroprate.ini`, `armydroprate.ini` | Tỉ lệ rơi đồ/tiền | `SHXT 2006` / `Server 6.0` | |
 | `settings/faction/门派设定.ini` | Thiết lập 10 môn phái | `SHXT 2006` | |
-| `settings/item/*.txt`, `AbradeRate.ini`, `004/goldequip.txt`, `004/magicattrib_ge.txt` | Bảng item, thuộc tính ma pháp, HKMP, độ bền | `SHXT 2006` / `Server 6.0` | |
+| `settings/item/*.txt`, `AbradeRate.ini`, `004/goldequip.txt`, `004/magicattrib_ge.txt`, `004/magicattriblevel.txt` (đồ tím; client SHXT 2006 không có, chép từ `settings/item/004/` của server 6.0) | Bảng item, thuộc tính ma pháp, HKMP, độ bền | `SHXT 2006` / `Server 6.0` | |
+| `settings/item/compoundscript.txt`, `itemvaluescript.txt`, `foundryresdemand.ini`, `004/magicattriblevel_index.txt`, `004/itemvalue/*.txt` | Khảm nạm: script của từng thao tác, script giá trị, nguyên liệu của từng ô, bảng giá trị | `Server 6.0` | Client SHXT 2006 không có |
+| `script/item/compound/*.lua`, `script/item/itemvalue/*.lua`, `script/item/{prop_ore,primitive_ore,xuanjing_kuangshi}.lua` | Luật khảm nạm, giá trị vật phẩm, mô tả Huyền Tinh và khoáng thạch | `Server 6.0` | Client SHXT 2006 không có |
 | `settings/npc/NpcGoldTemplate.txt`, `PKRate.ini`, `player/*` | Quái Hoàng Kim, tỉ lệ PK, `BaseValue.ini`, `NewPlayerBaseAttribute.ini`, `PKPunish.txt`, `level_add.txt`, `level_exp.txt`, `level_lead_exp.txt` | `SHXT 2006` / `Server 6.0` | |
 | `settings/npcres/人物类型.txt` | Loại hình nhân vật | `SHXT 2006` | |
 | `settings/obj/MoneyObj.txt`, `ObjData.txt` | Vật thể tiền & obj trên map | `SHXT 2006` | |
@@ -190,7 +202,8 @@ gameserver (bins/gameserver/src/)
 │   └── maps/<folder>.wor                  ──► 35.843 file *_region_s.dat
 │                                              └── (runtime) script NPC / obj / trap nhúng trong region
 ├── item.rs (vật phẩm, shop, drop rate)
-│   ├── settings/item/004/goldequip.txt, 004/magicattrib_ge.txt
+│   ├── settings/item/004/goldequip.txt, 004/magicattrib_ge.txt, 004/magicattriblevel.txt
+│   ├── settings/item/{compoundscript,itemvaluescript}.txt, foundryresdemand.ini, 004/itemvalue/*.txt (khảm nạm, qua lua_vm)
 │   ├── settings/item/magicscript.txt      ──► 5 file script/item/*.lua hiện có trên đĩa
 │   ├── settings/item/npcdroprate.ini, armydroprate.ini
 │   └── (dùng chung các bảng item/*, buysell.txt, goods.txt, npcs.txt, maplist.ini, objdata.txt)
@@ -313,3 +326,24 @@ Lệnh này cần `data/client` và `data/server` có sẵn, và chạy lại nh
 - **Script sửa tay**, theo bản 6.0:
   - `script/Global/各派接引弟子/翠烟接引弟子.lua`: gọi `add_cy(10)` thay cho `add_cy(GetLevel())`.
   - `script/Global/skills_table.lua`, `add_cy(90)`: 336 và 337 ở cấp 1, bỏ 713, 1063, 1065.
+
+---
+
+## Dữ liệu cho nhiệm vụ Võ Đang (3 map mới, 2 map cập nhật NPC, 61 script)
+
+Cũng như phần Thúy Yên, mỗi máy tự thêm phần này bằng một lệnh. Chạy lại nhiều lần vẫn an toàn:
+
+```bash
+python3 scripts/sync_vo_dang.py "$HOME/SHXT 2006" $HOME/jxser_6_bachkim/server1
+```
+
+- **Map mới** 41 (Phục Ngưu Sơn Tây), 42 (Thiên Tâm Động), 232 (chỗ ở của Chu Vân Tuyền). Địa hình và sprite lấy từ `SHXT 2006`, `*_region_s.dat` lấy từ Server 6.0.
+- **NPC của map 81 và 85**: thay `*_region_s.dat` bằng bản Server 6.0. Bản cũ thiếu Lý Thiên Mục (người giao nhiệm vụ 90) và Từ Trung Nguyên.
+- **`maps/WorldSet.ini`**: thêm 42 và 232 (41 đã có tên nhưng thiếu file).
+- **Script** lấy từ Server 6.0, vì client không có script khu vực. Các script này **ghi đè** bản cũ trong `data/`, vì bản cũ dùng số bước đời trước (24, 32, 62) và tên vật phẩm chữ Hán, nên không nối được với script trong Võ Đang phái:
+  - `script/中原南区/伏牛山/`, `script/中原北区/伏牛山/`, `script/中原南区/襄阳/襄阳城衙门秘道/`.
+  - `script/中原南区/襄阳/襄阳/`: Đặng gia tẩu, hai vệ binh nha môn, `obj/wdobj09-11`, và ba chủ tiệm (tạp hóa, dược điếm, thợ rèn). Ba chủ tiệm lấy từ `script/global/pgaming/npc/*/thanhthi/tuongduong.lua`, bỏ phần cấu hình riêng của máy chủ đó.
+- **Script sửa tay**:
+  - `武当接引弟子.lua`: gọi `add_wd(10)` thay cho `add_wd(GetLevel())`, theo bản 6.0.
+  - `skills_table.lua`, `add_wd(90)`: 365 và 368 ở cấp 1, bỏ 716, 1078, 1079 (sau SHXT).
+  - `wdnpc06.lua`: bỏ lựa chọn "Nhiệm vụ kỹ năng cấp 150".

@@ -8,6 +8,7 @@ mod boot;
 mod combat;
 #[cfg(test)]
 mod cuiyan_quest_tests;
+mod enchase;
 mod item;
 mod listen;
 mod lua_vm;
@@ -17,11 +18,15 @@ mod pak_overlay;
 mod pk;
 mod player;
 mod quest_guide;
+#[cfg(test)]
+mod quest_walk;
 mod replenish;
 mod team;
 mod trade;
 mod region;
 mod world;
+#[cfg(test)]
+mod wudang_quest_tests;
 
 use std::env;
 use std::io::Write;
