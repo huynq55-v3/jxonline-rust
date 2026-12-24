@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: 7a4k
 deps: [6qlt]
-owner:
+owner: hukadev
 ---
 
 # [KMissle] Nhịp sát thương, sự kiện và lưới vùng cho skill Đường Môn
