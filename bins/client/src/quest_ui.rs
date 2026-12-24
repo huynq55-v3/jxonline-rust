@@ -9,8 +9,7 @@ use crate::bitmap_font::BitmapText;
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
 use crate::hud_ui::{
-    HudActions, UiBlocker, BG_CARD, BG_CLOSE, BG_PANEL, BORDER_DIM, BORDER_GOLD, TEXT_GOLD,
-    TEXT_MAIN, TEXT_MUTED,
+    HudActions, UiBlocker, BG_CLOSE, BG_PANEL, BORDER_GOLD, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED,
 };
 use crate::ui::{load_spr_frame, load_spr_frames, Ini, Rect4};
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
@@ -501,13 +500,10 @@ pub fn sync_quest_ui(
         }
     }
 
-    let wrap_w = 366.0;
+    let wrap_w = 370.0;
+    let list_green = Color::srgb_u8(218, 255, 165);
     commands.entity(body_entity).with_children(|body| match state.tab {
         QuestTab::System => {
-            body.spawn((
-                BitmapText::label("HƯỚNG DẪN NHIỆM VỤ HIỆN TẠI", 12.0, TEXT_GOLD),
-            ));
-
             let active_entries: Vec<&ClientQuestEntry> = state
                 .entries
                 .iter()
@@ -516,7 +512,7 @@ pub fn sync_quest_ui(
 
             if active_entries.is_empty() {
                 body.spawn((
-                    BitmapText::label("Hiện không có nhiệm vụ nào chưa hoàn thành.", 12.0, TEXT_MUTED)
+                    BitmapText::label("Hiện không có nhiệm vụ nào chưa hoàn thành.", 12.0, list_green)
                         .wrapped(wrap_w),
                 ));
             } else {
@@ -525,30 +521,27 @@ pub fn sync_quest_ui(
                     body.spawn((
                         Node {
                             width: Val::Percent(100.0),
-                            padding: UiRect::all(Val::Px(6.0)),
+                            padding: UiRect::bottom(Val::Px(6.0)),
                             flex_direction: FlexDirection::Column,
                             row_gap: Val::Px(2.0),
-                            border: UiRect::all(Val::Px(1.0)),
                             ..default()
                         },
-                        BackgroundColor(BG_CARD),
-                        BorderColor::all(BORDER_DIM),
                     ))
                     .with_children(|card| {
                         card.spawn((
                             BitmapText::label(format!("{badge} {}", q.title), 12.0, badge_color)
-                                .wrapped(wrap_w - 14.0),
+                                .wrapped(wrap_w),
                         ));
                         if !q.location.is_empty() {
                             card.spawn((
                                 BitmapText::label(format!("Vị trí: {}", q.location), 11.5, TEXT_GOLD)
-                                    .wrapped(wrap_w - 14.0),
+                                    .wrapped(wrap_w),
                             ));
                         }
                         if !q.desc.is_empty() {
                             card.spawn((
-                                BitmapText::label(q.desc.clone(), 11.5, TEXT_MAIN)
-                                    .wrapped(wrap_w - 14.0),
+                                BitmapText::label(q.desc.clone(), 11.5, list_green)
+                                    .wrapped(wrap_w),
                             ));
                         }
                     });
@@ -556,27 +549,21 @@ pub fn sync_quest_ui(
             }
         }
         QuestTab::Personal => {
-            body.spawn((
-                BitmapText::label("GHI CHÚ CÁ NHÂN", 12.0, TEXT_GOLD),
-            ));
             if state.notes.is_empty() {
                 body.spawn((
-                    BitmapText::label("Chưa có ghi chú cá nhân nào.", 12.0, TEXT_MUTED)
+                    BitmapText::label("Chưa có ghi chú cá nhân nào.", 12.0, list_green)
                         .wrapped(wrap_w),
                 ));
             } else {
                 for note in &state.notes {
                     body.spawn((
-                        BitmapText::label(note.clone(), 12.0, Color::srgb_u8(218, 255, 165))
+                        BitmapText::label(note.clone(), 12.0, list_green)
                             .wrapped(wrap_w),
                     ));
                 }
             }
         }
         QuestTab::Bulletin => {
-            body.spawn((
-                BitmapText::label("NHIỆM VỤ ĐÃ HOÀN THÀNH & TIN TỨC", 12.0, TEXT_GOLD),
-            ));
             let done_entries: Vec<&ClientQuestEntry> = state
                 .entries
                 .iter()
@@ -584,7 +571,7 @@ pub fn sync_quest_ui(
                 .collect();
             if done_entries.is_empty() {
                 body.spawn((
-                    BitmapText::label("Chưa có nhiệm vụ nào hoàn thành.", 12.0, TEXT_MUTED)
+                    BitmapText::label("Chưa có nhiệm vụ nào hoàn thành.", 12.0, list_green)
                         .wrapped(wrap_w),
                 ));
             } else {
