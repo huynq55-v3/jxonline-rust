@@ -1,0 +1,20 @@
+# shu-zhuang-2 Khúc gỗ 2
+
+## Soul (must stay)
+
+- Old cut wood on the ground: rough dark bark, pale sawn ends.
+- Muted, worn colours, the mean colours of the original.
+
+## Weak points to improve
+
+- The bark is noise, the sawn ends have no rings.
+
+## Must not change
+
+- Frame boxes, anchor points, frame count, outline and the place of the foot.
+
+## History
+
+| Version | Date | What changed | User's verdict |
+|---|---|---|---|
+| v1 | 2026-12-24 | Own model from `../shu-zhuang.py`, no original pixels | waiting |

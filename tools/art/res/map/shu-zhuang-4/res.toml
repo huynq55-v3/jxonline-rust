@@ -1,0 +1,18 @@
+id = "shu-zhuang-4"
+name = "Khúc gỗ 4"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "old"   # change it with: art use shu-zhuang-4 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/野外/树桩(fz)/树桩4.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 129
+size = [129, 102]
+center = [0, 0]
+ref = [0, 0]
+density = 1
+dirs = 1
+header_dirs = 2
+frames = 2
+interval = 1

@@ -1,0 +1,18 @@
+id = "guan-mu-cong"
+name = "Bụi cây"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "old"   # change it with: art use guan-mu-cong v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/野外/树木/灌木丛.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 361
+size = [361, 246]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 1
+header_dirs = 13
+frames = 13
+interval = 1

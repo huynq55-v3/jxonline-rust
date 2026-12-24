@@ -1,0 +1,18 @@
+id = "tao-shu"
+name = "Cây đào"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "old"   # change it with: art use tao-shu v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/野外/树木/桃树.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 287
+size = [287, 241]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 1
+header_dirs = 12
+frames = 12
+interval = 1
