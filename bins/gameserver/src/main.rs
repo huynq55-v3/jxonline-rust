@@ -6,6 +6,8 @@ mod aura;
 mod bishop_link;
 mod boot;
 mod combat;
+#[cfg(test)]
+mod cuiyan_quest_tests;
 mod item;
 mod listen;
 mod lua_vm;
@@ -15,6 +17,7 @@ mod pak_overlay;
 mod pk;
 mod player;
 mod quest_guide;
+mod replenish;
 mod team;
 mod trade;
 mod region;
