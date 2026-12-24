@@ -175,8 +175,9 @@ pub(crate) fn tick_server_missiles(
     if !form.in_game {
         // Lines that come with the reply to `enter` wait here until the game starts.
         if map.take().is_some() {
+            // The return to the login screen may have removed them already.
             for (_, (e, _)) in live.drain() {
-                commands.entity(e).despawn();
+                commands.entity(e).try_despawn();
             }
             remote.missile_ops.clear();
         }
