@@ -3470,7 +3470,8 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 if let Some(d) = sdef.filter(|d| {
                     !CharacterStats::is_basic_attack(skill_id)
                         && d.child_skill_id > 0
-                        && d.missle_move_kind != 0
+                        && (d.missle_move_kind != 0
+                            || crate::player::is_target_zone_skill(skill_id))
                         && !d.client_send
                 }) {
                     drop(npcs);

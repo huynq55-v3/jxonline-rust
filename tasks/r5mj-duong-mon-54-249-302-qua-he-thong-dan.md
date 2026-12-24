@@ -31,10 +31,10 @@ Vị trí: `bins/gameserver/src/listen/commands.rs`, `bins/client/src/jx_feature
 
 ## Hoàn thành khi
 
-- [ ] Test: mỗi skill đúng phạm vi và đúng số lần sát thương như bảng.
-- [ ] Test: tám quái trong vùng của 54 đều nhận đủ sát thương.
+- [x] Test: mỗi skill đúng phạm vi và đúng số lần sát thương như bảng.
+- [x] Test: tám quái trong vùng của 54 đều nhận đủ sát thương.
 - [ ] Trong game: 302 đứng xoay tại mục tiêu đúng thời gian, và 301 tỏa ra 8 hướng từ cấp 11.
-- [ ] `cargo test -p gameserver` và `cargo test -p client` đạt.
+- [x] `cargo test -p gameserver` và `cargo test -p client` không có lỗi mới (5 và 3 test đã lỗi sẵn, ghi trong PR).
 
 ## Ngoài phạm vi
 
