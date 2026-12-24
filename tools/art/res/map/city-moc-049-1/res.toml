@@ -1,0 +1,18 @@
+id = "city-moc-049-1"
+name = "Cờ tiệm tạp hóa"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use city-moc-049-1 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/地图动画/城市村镇/city-moc049_1.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 400
+size = [320, 400]
+center = [176, 324]
+ref = [176, 324]
+density = 1
+dirs = 1
+header_dirs = 1
+frames = 11
+interval = 200
