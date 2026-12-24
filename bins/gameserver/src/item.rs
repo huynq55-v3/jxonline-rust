@@ -151,6 +151,7 @@ pub fn equip_slots_for_detail(detail: u16) -> &'static [usize] {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct ItemTemplate {
     pub name: String,
     pub detail: u8,
@@ -757,6 +758,7 @@ pub struct MagicAttrRow {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct SimpleItemTemplate {
     pub name: String,
     pub genre: u8,
@@ -773,6 +775,7 @@ pub struct SimpleItemTemplate {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
 pub struct ShopGoodSpec {
     pub goods_id: usize,
     pub genre: u8,
@@ -1304,7 +1307,10 @@ impl ItemCatalog {
                 });
             }
         }
-        if let Ok(txt) = root.read_text(r"\settings\item\magicscript.txt") {
+        if let Ok(txt) = root
+            .read_text(r"\settings\item\004\magicscript.txt")
+            .or_else(|_| root.read_text(r"\settings\item\magicscript.txt"))
+        {
             let tab = TabFile::parse(&txt);
             for row in 2..=tab.height() {
                 let name = tab.get(row, "名称").unwrap_or("").trim().to_string();
@@ -2987,6 +2993,7 @@ impl ItemCatalog {
     }
 
 
+    #[allow(dead_code)]
     pub fn roll_money_drop(npc_level: i16, seed: u64) -> i32 {
         let lv = (npc_level as i32).clamp(1, 100);
         let r = splitmix(seed ^ 0x4D4F_4E45);
@@ -3060,6 +3067,7 @@ impl ItemCatalog {
         self.roll_money_drop_inner(None, drop_file, npc_level, seed)
     }
 
+    #[allow(dead_code)]
     pub fn roll_money_drop_for_world(
         &self,
         world_id: i32,
@@ -3143,6 +3151,7 @@ impl ItemCatalog {
         )
     }
 
+    #[allow(dead_code)]
     pub fn roll_equip_drop_for_world_with_luck(
         &self,
         world_id: i32,

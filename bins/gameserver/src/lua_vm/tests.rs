@@ -1916,6 +1916,7 @@ end
         loaded_worlds: &loaded_worlds,
         included: HashSet::new(),
         tab_files: HashMap::new(),
+        ini_files: HashMap::new(),
         player: &mut pv,
         outcome: ScriptOutcome::default(),
         str_stack: Vec::new(),
@@ -2056,4 +2057,152 @@ fn scan_scripts_reports_unregistered_original_lua_calls() {
     ] {
         assert!(registered.contains(req), "{req} should be registered");
     }
+}
+
+#[test]
+fn inifile_apis_load_and_get_revivepos_data() {
+    let Ok(root) = DataRoot::open("../../data/server") else {
+        return;
+    };
+    if !root.exists(r"\script\lib\file.lua") || !root.exists(r"\settings\revivepos.ini") {
+        return;
+    }
+    let tables = PlayerTables::load(&root);
+    let loaded_worlds = HashMap::from([(11, (51200, 102400))]);
+    let mut pv = ScriptPlayerView {
+        team: Default::default(),
+        world: 11,
+        x: 51200,
+        y: 102400,
+        stats: CharacterStats::new_wood(&tables),
+    };
+
+    // Call GetIniFileData from \script\lib\file.lua which uses IniFile_Load / IniFile_GetData.
+    let lua = r#"
+Include("\\script\\lib\\file.lua")
+function test_inifile()
+    local pos = GetIniFileData("\\settings\\revivepos.ini", "11", "5")
+    if pos == nil or pos == "" then
+        error("revivepos.ini [11] 5 should not be empty")
+    end
+    IniFile_SetData("\\settings\\revivepos.ini", "11", "test_key", "42")
+    local v = GetIniFileData("\\settings\\revivepos.ini", "11", "test_key")
+    if v ~= "42" then
+        error("expected 42, got " .. tostring(v))
+    end
+    Msg2Player("revivepos=" .. pos)
+end
+"#;
+    let st = LuaState::new().expect("state");
+    register_jx_api(&st);
+    let mut ctx = ScriptCtx {
+        lib: lua_lib().expect("lib"),
+        root: &root,
+        tables: &tables,
+        loaded_worlds: &loaded_worlds,
+        included: HashSet::new(),
+        tab_files: HashMap::new(),
+        ini_files: HashMap::new(),
+        player: &mut pv,
+        outcome: ScriptOutcome::default(),
+        str_stack: Vec::new(),
+        bench: None,
+    };
+    unsafe {
+        let lib = ctx.lib;
+        (lib.pushlightuserdata)(st.ptr, &mut ctx as *mut _ as *mut c_void);
+        (lib.setglobal)(st.ptr, CTX_GLOBAL.as_ptr() as *const c_char);
+        st.exec_chunk("test_inifile", lua).expect("load chunk");
+        let _ = (lib.getglobal)(st.ptr, b"test_inifile\0".as_ptr() as *const c_char);
+        let call_rc = (lib.pcallk)(st.ptr, 0, 0, 0, 0, ptr::null());
+        if call_rc != 0 {
+            panic!("lua error: {}", pop_err(lib, st.ptr));
+        }
+    }
+    assert!(
+        ctx.outcome
+            .messages
+            .iter()
+            .any(|m| m.starts_with("revivepos=") && m.contains(',')),
+        "expected revivepos x,y message, got {:?}",
+        ctx.outcome.messages
+    );
+}
+
+#[test]
+fn tianren_lua_grants_stop_before_715_u33b() {
+    let Some(root) = server_data() else { return };
+    if !root.exists(r"\script\global\skills_table.lua") {
+        return;
+    }
+    let tables = PlayerTables::load(&root);
+    assert_tianren_lua_grants(&root, &tables, r"\script\global\skills_table.lua");
+    // The 120 quest book must refuse Tian Ren before consuming the book or teaching it.
+    let book = r"\script\task\lv120skill\item\lv120skillbook.lua";
+    if root.exists(book) {
+        let mut player = ScriptPlayerView {
+            team: Default::default(), world: 53, x: 0, y: 0,
+            stats: CharacterStats::new_wood(&tables),
+        };
+        player.stats.faction = "tianren".into();
+        player.stats.level = 120;
+        let outcome = run_script_with_arg(
+            &root, &tables, &HashMap::new(), book, "main", 1, &mut player,
+        ).unwrap();
+        assert_eq!(outcome.return_int, Some(1), "the book remains unused");
+        assert!(!outcome.skills_changed);
+        assert_eq!(player.stats.have_magic(715), -1);
+        assert_eq!(player.stats.tasks.get(&2463).copied().unwrap_or(0), 0);
+    }
+}
+
+fn assert_tianren_lua_grants(root: &DataRoot, tables: &PlayerTables, script: &str) {
+    let code = root.read_text(script).unwrap();
+    let has_support = code.lines().any(|line| line.trim_start().starts_with("function HoTroSkill("));
+    for (function, argument) in [("add_tr", Some(90)), ("HoTroSkill", None)] {
+        if function == "HoTroSkill" && !has_support {
+            continue; // This support helper does not exist in the original SHXT client script.
+        }
+        let mut player = ScriptPlayerView {
+            team: Default::default(),
+            world: 53,
+            x: 0,
+            y: 0,
+            stats: CharacterStats::new_wood(&tables),
+        };
+        player.stats.faction = "tianren".into();
+        // SHXT only restores curse 391 when it was saved before the skill reset.
+        player.stats.task_temps.insert(20, 391);
+        let result = if let Some(argument) = argument {
+            run_script_with_arg(
+                root, tables, &HashMap::new(), script,
+                function, argument, &mut player,
+            )
+        } else {
+            run_script(
+                root, tables, &HashMap::new(), script,
+                function, &mut player,
+            )
+        };
+        result.unwrap_or_else(|error| panic!("{function}: {error}"));
+        assert_eq!(player.stats.have_magic(715), -1, "{function}");
+        for id in [135, 145, 150, 361, 362, 391] {
+            assert!(player.stats.have_magic(id) >= 0, "{function}: missing {id}");
+        }
+    }
+}
+
+#[test]
+fn tianren_client_shxt_grants_stop_before_715_u33b() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+    let Ok(client) = DataRoot::open(path) else { return };
+    let Ok(code) = client.read_text(r"\script\global\skills_table.lua") else { return };
+    let tables = PlayerTables::load(&client);
+    let directory = std::env::temp_dir().join(format!("jx-u33b-client-{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("script")).unwrap();
+    // Use a distinct virtual path: the VM caches scripts by virtual path across roots.
+    std::fs::write(directory.join("script/u33b_client_skills.lua"), code).unwrap();
+    let root = DataRoot::open(&directory).unwrap();
+    assert_tianren_lua_grants(&root, &tables, r"\script\u33b_client_skills.lua");
+    std::fs::remove_dir_all(directory).unwrap();
 }

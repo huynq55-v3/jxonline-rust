@@ -40,6 +40,7 @@ mod enchase_ui;
 mod trade_ui;
 mod store_box_ui;
 mod ui;
+mod server_missile;
 mod ui_manager;
 mod window_drag;
 mod vi;
@@ -398,7 +399,9 @@ pub(crate) struct RemotePlayers {
     pub(crate) dead: std::collections::HashSet<u32>,
     pending_moves: Vec<(u32, Vec2, String, i32, usize)>,
     pending_jumps: Vec<(u32, JumpMotion, usize)>,
-    pending_casts: Vec<(u32, String, usize, u16, f32, Vec2, Vec2)>,
+    /// The last field is true when the server sends the missiles of the cast (`srv`).
+    pending_casts: Vec<(u32, String, usize, u16, f32, Vec2, Vec2, bool)>,
+    pub(crate) missile_ops: Vec<server_missile::MissileOp>,
     pending_mhit: Vec<(u16, Vec2)>,
     pending_leaves: Vec<u32>,
 }
@@ -460,7 +463,8 @@ struct NetNpc {
 
 #[derive(Clone, Debug)]
 enum CombatEvent {
-    Hit { id: u32, dmg: i32 },
+    /// `srv`: the missile that hit draws the effect itself.
+    Hit { id: u32, dmg: i32, srv: bool },
     Miss { id: u32 },
     Kill { id: u32, exp: i32, levels: i32 },
     PlayerHit { npc_id: u32, dmg: i32 },
@@ -762,6 +766,7 @@ fn main() {
                 (
                     jx_features::handle_horse_and_potions,
                     jx_features::tick_skill_missiles,
+                    server_missile::tick_server_missiles,
                     jx_features::tick_player_buff_effects,
                     jx_features::tick_npc_curse_effects,
                 )
@@ -903,7 +908,10 @@ fn spawn_net_reader(
                         || l.starts_with("pjump ")
                         || l.starts_with("pcurse ")
                         || l.starts_with("pcast ")
+                        || l.starts_with("ncast ")
                         || l.starts_with("mhit ")
+                        || l.starts_with("mnew ")
+                        || l.starts_with("mend ")
                         || l.starts_with("ppk ")
                         || l.starts_with("pstatus ")
                         || l.starts_with("pk_revenge ")
@@ -1241,6 +1249,10 @@ fn network(
             }
             continue;
         }
+        if let Some(op) = server_missile::MissileOp::parse(&parts) {
+            remote_players.missile_ops.push(op);
+            continue;
+        }
         if parts.first() == Some(&"mhit") && parts.len() >= 4 {
             let sid = parts[1].parse::<u16>().unwrap_or(0);
             let hx = parts[2].parse::<i32>().unwrap_or(0) as f32;
@@ -1268,7 +1280,30 @@ fn network(
                 dur_ms as f32 / 1000.0,
                 Vec2::new(sx, sy),
                 Vec2::new(tx, ty),
+                parts.get(10) == Some(&"srv"),
             ));
+            continue;
+        }
+        if parts.first() == Some(&"ncast") && parts.len() >= 8 {
+            let skill_id = parts[2].parse::<u16>().unwrap_or(0);
+            let dir = parts[3].parse::<i32>().unwrap_or(0).clamp(0, 7) as usize;
+            let sx = parts[4].parse::<i32>().unwrap_or(0) as f32;
+            let sy = parts[5].parse::<i32>().unwrap_or(0) as f32;
+            let tx = parts[6].parse::<i32>().unwrap_or(0) as f32;
+            let ty = parts[7].parse::<i32>().unwrap_or(0) as f32;
+            if skill_id > 0 {
+                // `id = 0` skips player animation while reusing `spawn_skill_visuals` identically.
+                remote_players.pending_casts.push((
+                    0,
+                    "magic".to_string(),
+                    dir,
+                    skill_id,
+                    0.4,
+                    Vec2::new(sx, sy),
+                    Vec2::new(tx, ty),
+                    false,
+                ));
+            }
             continue;
         }
         if parts.first() == Some(&"pleave") && parts.len() >= 2 {
@@ -1417,6 +1452,7 @@ fn network(
         if parts.first() == Some(&"warp") && parts.len() >= 4 {
             let n = |i: usize| parts[i].parse::<i32>().unwrap_or(0);
             sync.take_position_reply(&parts);
+            remote_players.missile_ops.push(server_missile::MissileOp::Warp(n(1)));
             p0.auto.anchor = Some(Vec2::new(n(2) as f32, n(3) as f32));
             p0.auto.blacklist.clear();
             p0.auto.stuck_target = None;
@@ -1427,6 +1463,7 @@ fn network(
             sync.combat_events.push(CombatEvent::Hit {
                 id: parts[1].parse::<u32>().unwrap_or(0),
                 dmg: n(2),
+                srv: parts.last() == Some(&"srv"),
             });
             continue;
         }
@@ -1521,6 +1558,8 @@ fn network(
             && !msg.starts_with("pcurse ")
             && !msg.starts_with("pcast ")
             && !msg.starts_with("mhit ")
+            && !msg.starts_with("mnew ")
+            && !msg.starts_with("mend ")
             && !msg.starts_with("ppk ")
             && !msg.starts_with("pstatus ")
             && !msg.starts_with("pleave ")
@@ -2308,22 +2347,13 @@ fn resolve_hud_coord_target(
     best.map(|(_, pt)| pt).unwrap_or(center)
 }
 
-fn plan_path_to(
+fn apply_path_result(
     p: &mut Player,
-    goal: Vec2,
-    path_grid: &pathfind::PathGrid,
-    view: &world::MapView,
+    pts: Option<Vec<Vec2>>,
     chat: &mut chat_ui::ChatState,
     notify_on_fail: bool,
 ) -> bool {
-    let dist = p.pos.distance(goal);
-    // Keep local main-map clicks/holds snappy (<1ms) even on disconnected/blocked cliffs;
-    // allow larger A* budget for long-distance minimap clicks.
-    let budget = if dist > 1200.0 { 35_000 } else { 4_000 };
-    if let Some(pts) = path_grid
-        .map
-        .find_path_with_budget(p.pos, goal, Some(&view.obstacles), budget)
-    {
+    if let Some(pts) = pts {
         p.path = VecDeque::from(pts);
         p.path_goal = p.path.back().copied();
         p.target = p.path.pop_front();
@@ -2337,6 +2367,26 @@ fn plan_path_to(
         }
         false
     }
+}
+
+fn plan_path_to(
+    p: &mut Player,
+    goal: Vec2,
+    path_grid: &pathfind::PathGrid,
+    view: &world::MapView,
+    chat: &mut chat_ui::ChatState,
+    notify_on_fail: bool,
+) -> bool {
+    let dist = p.pos.distance(goal);
+    let (budget, weight) = if dist > pathfind::LONG_PATH_DIST {
+        (pathfind::LONG_PATH_BUDGET, pathfind::LONG_PATH_H_WEIGHT_X10)
+    } else {
+        (pathfind::SHORT_PATH_BUDGET, 10)
+    };
+    let pts = path_grid
+        .map
+        .find_path_with_options(p.pos, goal, Some(&view.obstacles), budget, weight, notify_on_fail);
+    apply_path_result(p, pts, chat, notify_on_fail)
 }
 
 fn step_along_target(p: &mut Player, cur_speed: i32, dt: f32) -> Vec2 {
@@ -2507,6 +2557,10 @@ fn walk(
         }
     }
 
+    if let Some((notify, pts)) = nav.path_grid.poll_path_task() {
+        apply_path_result(&mut p, pts, &mut nav.chat, notify);
+    }
+
     if let Some((hx, hy)) = nav.minimap_state.pending_move_coord.take() {
         let mt = resolve_hud_coord_target(hx, hy, &nav.path_grid, &view);
         nav.minimap_state.pending_move_target = Some(mt);
@@ -2520,7 +2574,13 @@ fn walk(
         p.obj_target = None;
         p.last_click_cell = None;
         p.path_retries = 0;
-        plan_path_to(&mut p, mt, &nav.path_grid, &view, &mut nav.chat, true);
+        if p.pos.distance(mt) > pathfind::LONG_PATH_DIST {
+            nav.path_grid
+                .spawn_long_path(p.pos, mt, view.obstacles.clone(), true);
+        } else {
+            nav.path_grid.cancel_path_task();
+            plan_path_to(&mut p, mt, &nav.path_grid, &view, &mut nav.chat, true);
+        }
     }
 
     let cursor_screen = win
@@ -2804,7 +2864,7 @@ fn walk(
                         .map(|m| {
                             (
                                 m.cooldown_secs(stats.horse),
-                                m.missles_form == 3 && m.target_enemy,
+                                (m.missles_form == 3 && m.target_enemy) || m.is_trap(),
                             )
                         })
                         .unwrap_or((0.0, false));
@@ -3031,6 +3091,7 @@ fn walk(
                         p.sitting = false;
                         p.last_click_cell = Some(goal_cell);
                         p.hold_replan_cd = 0.15;
+                        nav.path_grid.cancel_path_task();
                         if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
                             p.path.clear();
                             p.path_goal = Some(goal);
@@ -3691,6 +3752,12 @@ fn animate_player(
         audio.play_player_oneshot_for(sfx, stats.sex, stats.horse);
     }
     let my_sflags = remote.status_flags.get(&fnv1a_acct(&f.account)).copied().unwrap_or(0);
+    let my_stunned = (my_sflags & 4) != 0 && !dialog.dead && stats.hp > 0;
+    if my_stunned {
+        p.moving = false;
+        p.path_goal = None;
+        p.attack_anim_t = 0.0;
+    }
     let hurt_tint = if p.hurt_flash_t > 0.0 {
         Color::srgb(1.0, 0.42, 0.42)
     } else if p.stealth_t > 0.0 {
@@ -3705,6 +3772,8 @@ fn animate_player(
     let jump_h = p.jump.as_ref().map(JumpMotion::height).unwrap_or(0.0);
     let action = if dialog.dead || stats.hp <= 0 {
         PlayerAction::Dead
+    } else if my_stunned {
+        PlayerAction::Stand
     } else if let Some(ref jm) = p.jump {
         if jm.peak_height > 1.0 {
             PlayerAction::Jump
@@ -4187,14 +4256,14 @@ fn show_npcs(
 
     let selected_id = targeted_id.or(hovered_id);
     for (bg, mut vis) in &mut hp_bg_q {
-        if let Some(&(_, _, action, _, _, _, _, _)) = state_by_id.get(&bg.0) {
-            let show = action != NpcAction::Dead && selected_id == Some(bg.0);
+        if let Some(&(_, _, action, kind, _, _, _, _)) = state_by_id.get(&bg.0) {
+            let show = action != NpcAction::Dead && (kind == 0 || selected_id == Some(bg.0));
             *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
         }
     }
     for (fill, mut sp, mut vis) in &mut hp_fill_q {
-        if let Some(&(hp, hp_max, action, _, _, _, _, _)) = state_by_id.get(&fill.id) {
-            let show = action != NpcAction::Dead && selected_id == Some(fill.id);
+        if let Some(&(hp, hp_max, action, kind, _, _, _, _)) = state_by_id.get(&fill.id) {
+            let show = action != NpcAction::Dead && (kind == 0 || selected_id == Some(fill.id));
             let ratio = (hp as f32 / hp_max.max(1) as f32).clamp(0.0, 1.0);
             *vis = if show && hp > 0 { Visibility::Inherited } else { Visibility::Hidden };
             sp.color = paint_life_color(ratio);
@@ -4214,14 +4283,16 @@ fn show_npcs(
 
     for ev in sync.combat_events.drain(..) {
         match ev {
-            CombatEvent::Hit { id, dmg } => {
+            CombatEvent::Hit { id, dmg, srv } => {
                 if let Some(&(_, _, _, _, nx, ny, tpl, _)) = state_by_id.get(&id) {
                     if let Some(res) = tables.res_type(tpl) {
                         audio.play_npc_action(res, NpcAction::Hurt);
                     }
-                    actions
-                        .pending_hit_impacts
-                        .push((last_attack_skill, Vec2::new(nx as f32, ny as f32)));
+                    if !srv {
+                        actions
+                            .pending_hit_impacts
+                            .push((last_attack_skill, Vec2::new(nx as f32, ny as f32)));
+                    }
                     let (col, px) = if dmg >= 400 {
                         (Color::srgb(1.0, 0.42, 0.12), 21)
                     } else {
@@ -4230,9 +4301,11 @@ fn show_npcs(
                     spawn_float(nx as f32, -(ny as f32) * 0.5 + 68.0, format!("-{dmg}"), col, px);
                 } else if dmg > 0 {
                     if let Some(&rpos) = remote.render_positions.get(&id).or_else(|| remote.positions.get(&id)) {
-                        actions
-                            .pending_hit_impacts
-                            .push((last_attack_skill, rpos));
+                        if !srv {
+                            actions
+                                .pending_hit_impacts
+                                .push((last_attack_skill, rpos));
+                        }
                         let (col, px) = if dmg >= 400 {
                             (Color::srgb(1.0, 0.42, 0.12), 21)
                         } else {
@@ -4590,7 +4663,17 @@ fn animate_npcs(
 ) {
     let dt = time.delta_secs();
     for (mut anim, mut sp, mut tf, mut vis) in &mut q {
-        anim.anim_t += dt;
+        // Mirrors `KNpc::ProcessState` (`0x0809f6f0`):
+        // - Stun (bit 4): stop all action/animation.
+        // - Cold/Freeze (bit 2): skip every odd frame -> 1/2 animation speed.
+        let eff_dt = if anim.action != NpcAction::Dead && (anim.status_flags & 4) != 0 {
+            0.0
+        } else if anim.action != NpcAction::Dead && (anim.status_flags & 2) != 0 {
+            dt * 0.5
+        } else {
+            dt
+        };
+        anim.anim_t += eff_dt;
         let Some(spr) = files.spr(&anim.path) else { continue };
         let dirs = anim.dirs.max(spr.directions as usize).max(1);
         let fpd = (spr.frames.len() / dirs).max(1);
@@ -4848,7 +4931,7 @@ fn sync_remote_players(
     }
     let casts = std::mem::take(&mut remote.pending_casts);
     let my_id = fnv1a_acct(&f.account);
-    for (id, act_str, dir, skill_id, dur, src, dst) in casts {
+    for (id, act_str, dir, skill_id, dur, src, dst, srv) in casts {
         let meta_opt = catalog.0.get(&skill_id);
         if id == my_id {
             if let Ok(mut p) = player_q.single_mut() {
@@ -4931,7 +5014,11 @@ fn sync_remote_players(
             }
         }
         if act_str != "hurt" && skill_id > 0 {
-            actions.pending_missiles.push((skill_id, src, dst));
+            if srv {
+                actions.pending_cast_effects.push((skill_id, src, dst));
+            } else {
+                actions.pending_missiles.push((skill_id, src, dst));
+            }
         }
     }
     let Some(list) = remote.fresh.take() else {
@@ -5220,12 +5307,17 @@ fn animate_remote_players(
                 m.action_anim = Some((act, elapsed, dur));
             }
         }
+        let rp_sflags = remote.status_flags.get(&m.id).copied().unwrap_or(0);
+        let rp_stunned = !is_dead && (rp_sflags & 4) != 0;
         let moving_anim = !is_dead
+            && !rp_stunned
             && !is_jumping
             && active_cast.is_none()
             && (dist > 1.5 || m.move_grace > 0.0 || m.mstate == "run" || m.mstate == "walk");
         let action = if is_dead {
             PlayerAction::Dead
+        } else if rp_stunned {
+            PlayerAction::Stand
         } else if is_jumping {
             PlayerAction::Jump
         } else if let Some((act, _)) = active_cast {

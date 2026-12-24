@@ -10,17 +10,17 @@ const PARTICULAR: u16 = u16::MAX;
 const PAGE_SIZE: usize = 4;
 
 // The ten schools use the same order as GetLastFactionNumber and the VLOFFLINE skill tables.
-const SECT_SKILLS: [(&[u16], u16); 10] = [
-    (&[318, 319, 321], 709),
-    (&[322, 323, 325], 708),
-    (&[339, 342, 302, 351], 710),
-    (&[353, 355, 390], 711),
-    (&[328, 380, 332], 712),
-    (&[336, 337], 713),
-    (&[357, 359], 714),
-    (&[361, 362, 391], 715),
-    (&[365, 368], 716),
-    (&[372, 375, 394], 717),
+const SECT_SKILLS: [(&[u16], Option<u16>); 10] = [
+    (&[318, 319, 321], Some(709)),
+    (&[322, 323, 325], Some(708)),
+    (&[339, 342, 302, 351], Some(710)),
+    (&[353, 355, 390], Some(711)),
+    (&[328, 380, 332], Some(712)),
+    (&[336, 337], Some(713)),
+    (&[357, 359], Some(714)),
+    (&[361, 362, 391], None), // Thiên Nhẫn: SHXT không có kỹ năng 120.
+    (&[365, 368], Some(716)),
+    (&[372, 375, 394], Some(717)),
 ];
 
 const SECT_BASIC_SKILLS: [&[u16]; 10] = [
@@ -163,6 +163,7 @@ enum Action {
     UnlockAllSkills,
     ResetSkills,
     AddCash(i32),
+    GiveShenXingFu,
     SpawnGoldBoss,
     Gold(u16),
     SectGold(u16),
@@ -306,6 +307,9 @@ fn paginated(
 
 fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
     let mut out = String::from("dlg_text Thẻ Admin");
+    let has_120 = faction_id_from_str(&role.stats.faction)
+        .map(|faction| SECT_SKILLS[usize::from(faction)].1.is_some())
+        .unwrap_or(true);
     let status;
     let (title, mut options): (&str, Vec<_>) = match page {
         Page::Levels => {
@@ -342,7 +346,10 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
         Page::Main => (
             "",
             vec![
-                ("Kỹ năng 90 và 120".into(), Action::Open(Page::Skills)),
+                (
+                    if has_120 { "Kỹ năng 90 và 120" } else { "Kỹ năng 90" }.into(),
+                    Action::Open(Page::Skills),
+                ),
                 ("Hoàng Kim môn phái".into(), Action::Open(Page::SectGold)),
                 ("Bộ trang bị Hoàng Kim".into(), Action::Open(Page::Gold)),
                 ("Ngựa yêu cầu cấp 80 trở lên".into(), Action::Open(Page::Horses(0))),
@@ -356,6 +363,7 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                 ("Mở khóa toàn bộ kỹ năng".into(), Action::UnlockAllSkills),
                 ("Reset kỹ năng".into(), Action::ResetSkills),
                 ("Tặng 10 vạn lượng".into(), Action::AddCash(100_000)),
+                ("Nhận Thần Hành Phù".into(), Action::GiveShenXingFu),
                 ("Triệu hồi Boss Hoàng Kim".into(), Action::SpawnGoldBoss),
             ],
         ),
@@ -376,9 +384,8 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                 .map(|(idx, (_, _, _, name))| ((*name).into(), Action::SwitchFaction(idx)))
                 .collect(),
         ),
-        Page::Skills => (
-            "Kỹ năng của môn phái hiện tại",
-            vec![
+        Page::Skills => {
+            let mut options = vec![
                 (
                     "Kỹ năng 90 — cấp 1".into(),
                     Action::Learn {
@@ -393,22 +400,27 @@ fn render(role: &mut Role, world: &World, uid: u32, page: Page) -> String {
                         max: true,
                     },
                 ),
-                (
-                    "Kỹ năng 120 — cấp 1".into(),
-                    Action::Learn {
-                        tier_120: true,
-                        max: false,
-                    },
-                ),
-                (
-                    "Kỹ năng 120 — cấp tối đa".into(),
-                    Action::Learn {
-                        tier_120: true,
-                        max: true,
-                    },
-                ),
-            ],
-        ),
+            ];
+            if has_120 {
+                options.extend([
+                    (
+                        "Kỹ năng 120 — cấp 1".into(),
+                        Action::Learn {
+                            tier_120: true,
+                            max: false,
+                        },
+                    ),
+                    (
+                        "Kỹ năng 120 — cấp tối đa".into(),
+                        Action::Learn {
+                            tier_120: true,
+                            max: true,
+                        },
+                    ),
+                ]);
+            }
+            ("Kỹ năng của môn phái hiện tại", options)
+        }
         Page::SectGold => {
             let mut sets = Vec::new();
             if let Some(faction) = faction_id_from_str(&role.stats.faction) {
@@ -550,6 +562,23 @@ pub(crate) fn choose(
                 ),
                 true,
             )
+        }
+        Action::GiveShenXingFu => {
+            let item_uid = next_uid(world);
+            let Some(item) = world.item_catalog.make_lua_item(ITEM_GENRE_MAGIC, 1, 1266, 1, 0, item_uid) else {
+                return ("dlg_close\nmsg Không tìm thấy Thần Hành Phù (6, 1, 1266) trong 004/magicscript.txt.\n".into(), false);
+            };
+            match role.stats.add_to_bag(item) {
+                Ok((tab, _, _)) => (
+                    format!(
+                        "dlg_close\nmsg Đã nhận Thần Hành Phù ở trang {} hành trang [I]. Nhấp chuột phải để sử dụng.\n{}",
+                        tab + 1,
+                        role.stats.inv_lines()
+                    ),
+                    true,
+                ),
+                Err(_) => ("dlg_close\nmsg Hành trang không đủ chỗ trống!\n".into(), false),
+            }
         }
         Action::SpawnGoldBoss => spawn_gold_boss(role, world),
         Action::SetLevel(level) => set_level(role, world, level),
@@ -700,13 +729,7 @@ fn spawn_gold_boss(role: &Role, world: &World) -> (String, bool) {
     boss.state = crate::combat::NpcState::Stand;
     boss.aggro = None;
     boss.patrol_target = None;
-    boss.slow_until = 0;
-    boss.stun_until = 0;
-    boss.poison_ticks = 0;
-    boss.poison_dmg = 0;
-    boss.poison_interval = 0;
-    boss.poison_caster = None;
-    boss.curses.clear();
+    boss.status.clear();
     let tpl_idx = (now as usize + new_id as usize) % world.gold_templates.rows.len();
     boss.apply_gold_template(tpl_idx, &world.gold_templates.rows[tpl_idx]);
     boss.elite = 2;
@@ -732,7 +755,7 @@ fn unlock_all_skills(role: &mut Role, world: &World) -> (String, bool) {
     for &id in SECT_BASIC_SKILLS[fidx]
         .iter()
         .chain(ids_90.iter())
-        .chain(std::iter::once(&id_120))
+        .chain(id_120.iter())
     {
         if world.player_tables.skill_def(id).is_some() && role.stats.have_magic(id) < 1 {
             role.stats.learn_magic(id, 1);
@@ -777,7 +800,13 @@ fn learn(role: &mut Role, world: &World, tier_120: bool, max: bool) -> (String, 
     };
     let (ids_90, id_120) = SECT_SKILLS[usize::from(faction)];
     let ids = if tier_120 {
-        std::slice::from_ref(&id_120)
+        let Some(id) = id_120.as_ref() else {
+            return (
+                "dlg_close\nmsg Môn phái này chỉ mở kỹ năng đến cấp 90 trong SHXT.\n".into(),
+                false,
+            );
+        };
+        std::slice::from_ref(id)
     } else {
         ids_90
     };

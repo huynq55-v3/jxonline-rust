@@ -1048,7 +1048,14 @@ mod tests {
         assert_eq!(worn((0, 2, 0), 0), PlayerAppearance { armor: 2, ..plain });
 
         // Kind of each row of `goldequip.txt`: 0-1 weapon, 2 armour, 7 helm.
-        let items = files.text("settings/item/goldequip.txt").expect("goldequip.txt");
+        let items = files
+            .text("settings/item/goldequip.txt")
+            .or_else(|| {
+                let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../data/server/settings/item/004/goldequip.txt");
+                std::fs::read(&p).ok().map(|b| jx_data::decode_text_utf8_first(&b))
+            })
+            .expect("goldequip.txt");
         for (id, line) in items.lines().enumerate().skip(1) {
             let (slot, part) = match line.split('\t').nth(2) {
                 Some("0" | "1") => (2, 7),

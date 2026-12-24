@@ -987,6 +987,7 @@ pub enum NpcOp {
 /// Read-only mission snapshot supplied to Lua callbacks during script execution.
 #[derive(Clone, Debug, Default)]
 pub struct MissionSnapshot {
+    #[allow(dead_code)]
     pub mission_id: u32,
     pub values: Vec<i32>,
     pub strings: HashMap<i32, String>,
@@ -1043,6 +1044,11 @@ pub fn push_world_snapshot(snap: LuaWorldSnapshot) -> LuaWorldSnapshotGuard {
 }
 
 #[derive(Clone, Debug, Default)]
+struct IniFileData {
+    sections: HashMap<String, HashMap<String, String>>,
+}
+
+#[derive(Clone, Debug, Default)]
 struct TabFileData {
     rows: Vec<Vec<String>>,
 }
@@ -1054,6 +1060,7 @@ struct ScriptCtx<'a> {
     loaded_worlds: &'a HashMap<i32, (i32, i32)>,
     included: HashSet<String>,
     tab_files: HashMap<String, Rc<TabFileData>>,
+    ini_files: HashMap<String, IniFileData>,
     player: &'a mut ScriptPlayerView,
     outcome: ScriptOutcome,
     /// Engine string stack used by `PushString` / `AppendString` / `ReplaceString` / `PopString`.
@@ -1170,6 +1177,7 @@ fn register_jx_api(st: &LuaState) {
         ("SetRevPos", cb_set_rev_pos),
         ("GetFightState", cb_get_fight_state),
         ("SetFightState", cb_set_fight_state),
+        ("SetProtectTime", cb_set_protect_time),
         ("AddStation", cb_add_station),
         ("AddTermini", cb_add_termini),
         ("GetStation", cb_get_station),
@@ -1195,7 +1203,7 @@ fn register_jx_api(st: &LuaState) {
         ("AddGoldItem", cb_add_gold_item),
         ("DelItem", cb_del_item),
         ("HaveItem", cb_have_item),
-        ("GetItemCount", cb_have_item),
+        ("GetItemCount", cb_get_item_count),
         ("Sale", cb_sale),
         ("OpenBox", cb_open_box),
         ("FoundryItem", cb_foundry_item),
@@ -1263,6 +1271,11 @@ fn register_jx_api(st: &LuaState) {
         ("dofile", cb_dofile),
         ("ST_SyncMiniMapObj", cb_st_sync_minimap_obj),
         ("TabFile_Load", cb_tabfile_load),
+        ("IniFile_Load", cb_inifile_load),
+        ("IniFile_GetData", cb_inifile_get_data),
+        ("IniFile_SetData", cb_inifile_set_data),
+        ("IniFile_Save", cb_inifile_save),
+        ("IniFile_UnLoad", cb_inifile_unload),
         ("TabFile_GetCell", cb_tabfile_get_cell),
         ("TabFile_Search", cb_tabfile_search),
         ("TabFile_GetRowCount", cb_tabfile_get_row_count),
@@ -1314,6 +1327,7 @@ thread_local! {
     static SCRIPT_VMS: RefCell<HashMap<String, LuaState>> = RefCell::new(HashMap::new());
     /// `TabFile_Load` tables live in the engine, so later callbacks can still read them.
     static TAB_FILES: RefCell<HashMap<String, Rc<TabFileData>>> = RefCell::new(HashMap::new());
+    static INI_FILES: RefCell<HashMap<String, IniFileData>> = RefCell::new(HashMap::new());
 }
 
 fn script_cache_key(script_vpath: &str) -> String {
@@ -1384,6 +1398,7 @@ fn run_loaded_script(
         loaded_worlds,
         included: HashSet::new(),
         tab_files: TAB_FILES.with(|t| t.borrow().clone()),
+        ini_files: INI_FILES.with(|t| t.borrow().clone()),
         player,
         outcome: ScriptOutcome::default(),
         str_stack: Vec::new(),
@@ -1449,6 +1464,7 @@ fn run_loaded_script(
     }
 
     TAB_FILES.with(|t| *t.borrow_mut() = ctx.tab_files.clone());
+    INI_FILES.with(|t| *t.borrow_mut() = ctx.ini_files.clone());
     exec_res?;
     call_res?;
     Ok(ctx.outcome)
