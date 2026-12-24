@@ -4,7 +4,7 @@ type: task
 priority: 3
 parent: zgnt
 deps: [lb1t]
-owner:
+owner: hvhai
 ---
 
 # [Art] Nâng cấp khách điếm và nhà dân ở Chu Tiên Trấn

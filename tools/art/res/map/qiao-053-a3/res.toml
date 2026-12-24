@@ -1,0 +1,18 @@
+id = "qiao-053-a3"
+name = "Lan can cầu đá 2"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use qiao-053-a3 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/通用/室外/桥(fz)/building053/垂直/a3.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 74
+size = [74, 71]
+center = [0, 0]
+ref = [0, 0]
+density = 1
+dirs = 1
+header_dirs = 1
+frames = 1
+interval = 1
