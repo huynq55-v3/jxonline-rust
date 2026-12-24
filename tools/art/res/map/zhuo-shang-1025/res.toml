@@ -1,0 +1,18 @@
+id = "zhuo-shang-1025"
+name = "Ấm nhỏ hình hồ lô"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use zhuo-shang-1025 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/通用/室内/附属物件/桌上物品/too1025.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 320
+size = [320, 240]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 1
+header_dirs = 1
+frames = 1
+interval = 1
