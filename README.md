@@ -35,7 +35,7 @@ cargo test
 
 ## Đóng góp
 
-Công việc nằm ở [GitHub Issues](https://github.com/huynq55-v3/jxonline-rust/issues). Xem việc nào còn trống và ai đang làm gì trên [bảng công việc](BOARD_URL).
+Công việc nằm ở [GitHub Issues](https://github.com/huynq55-v3/jxonline-rust/issues). Xem việc nào còn trống và ai đang làm gì trên [bảng công việc](https://github.com/users/hukadev/projects/2).
 
 Fork và clone repo, đăng nhập `gh auth login`, mở agent trong thư mục repo rồi gửi một trong hai câu:
 

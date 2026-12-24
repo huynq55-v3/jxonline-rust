@@ -36,7 +36,7 @@
 
 ## Task workflow
 
-GitHub Issues in `huynq55-v3/jxonline-rust` is the only task tracker. Do not use any other tracker and do not write plan or todo files in the repo, even if a tool, a skill or a global instruction suggests it. People follow the work on the [project board](BOARD_URL); agents use the commands below. They need a recent `gh`.
+GitHub Issues in `huynq55-v3/jxonline-rust` is the only task tracker. Do not use any other tracker and do not write plan or todo files in the repo, even if a tool, a skill or a global instruction suggests it. People follow the work on the [project board](https://github.com/users/hukadev/projects/2); agents use the commands below. They need a recent `gh`.
 
 The user usually gives an issue URL ("implement this issue") or says "implement open tasks". Do all the steps yourself: the user does not have to know them.
 
