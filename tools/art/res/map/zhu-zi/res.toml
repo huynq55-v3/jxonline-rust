@@ -1,0 +1,18 @@
+id = "zhu-zi"
+name = "Bụi tre"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use zhu-zi v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/野外/竹子.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 488
+size = [488, 412]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 1
+header_dirs = 1
+frames = 42
+interval = 1

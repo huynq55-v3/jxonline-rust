@@ -1,0 +1,18 @@
+id = "liu-shu-1"
+name = "Cây liễu 1"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use liu-shu-1 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/江南/室外/树木/柳树/柳树1.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 451
+size = [451, 389]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 1
+header_dirs = 11
+frames = 11
+interval = 1
