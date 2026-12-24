@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: v2d1
 deps: [m9vk]
-owner:
+owner: huynq55-v3
 ---
 
 # [Thúy Yên] Đưa skill đạn và chiêu con lên hệ mnew/mend
