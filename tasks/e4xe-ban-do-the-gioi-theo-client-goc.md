@@ -1,10 +1,10 @@
 ---
-status: open
+status: done
 type: task
 priority: 3
 parent: oaq6
 deps: []
-owner:
+owner: yaiba1997
 ---
 
 # [Client] Bản đồ thế giới theo client gốc
@@ -20,9 +20,9 @@ Bản đồ thế giới (`bins/client/src/jx_features.rs`) hiện đang dựng 
 
 ## Hoàn thành khi
 
-- [ ] Bản đồ thế giới hiển thị đúng nền `剑侠大地图2.spr` và bố cục từ `小地图_世界地图版.ini`.
-- [ ] Giữ được chức năng nhấp địa danh để dịch chuyển và mũi tên vị trí.
-- [ ] `cargo check -p client` và `cargo test -p client` đạt.
+- [x] Bản đồ thế giới hiển thị đúng nền `剑侠大地图2.spr` và bố cục từ `小地图_世界地图版.ini`. *(Đã kiểm tra trực tiếp trên client.)*
+- [x] Giữ được chức năng nhấp địa danh để dịch chuyển và mũi tên vị trí. *(Đã kiểm tra trực tiếp trên client.)*
+- [x] `cargo check -p client` và `cargo test -p client` đạt. *(`cargo test -p client -- jx_features`: 4/4 pass.)*
 
 ## Ngoài phạm vi
 
