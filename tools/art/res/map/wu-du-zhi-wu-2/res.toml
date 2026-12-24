@@ -1,0 +1,18 @@
+id = "wu-du-zhi-wu-2"
+name = "Bụi cây hoa trắng lớn"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use wu-du-zhi-wu-2 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/门派/五毒教/室外/植物(fz)/2.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 142
+size = [77, 142]
+center = [0, 0]
+ref = [0, 0]
+density = 1
+dirs = 1
+header_dirs = 3
+frames = 3
+interval = 1
