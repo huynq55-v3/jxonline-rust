@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 2
 parent: 7a4k
@@ -34,7 +34,7 @@ Vị trí: `bins/gameserver/src/listen/commands.rs`, `bins/client/src/jx_feature
 
 - [x] Test: mỗi skill đúng phạm vi và đúng số lần sát thương như bảng.
 - [x] Test: tám quái trong vùng của 54 đều nhận đủ sát thương.
-- [ ] Trong game: 302 đứng xoay tại mục tiêu đúng thời gian, và 301 tỏa ra 8 hướng từ cấp 11.
+- [x] Trong game: 302 đứng xoay tại mục tiêu đúng thời gian, và 301 tỏa ra 8 hướng từ cấp 11.
 - [x] `cargo test -p gameserver` và `cargo test -p client` không có lỗi mới (5 và 3 test đã lỗi sẵn, ghi trong PR).
 
 ## Ngoài phạm vi
