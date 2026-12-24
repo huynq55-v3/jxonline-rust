@@ -1030,6 +1030,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn loads_novice_player_and_baling_npcs_from_client_tree() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         if !root.is_dir() {
@@ -1097,6 +1098,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn combat_cast_animations_are_distinct_across_weapons_and_sects() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         if !root.is_dir() {
@@ -1190,6 +1192,7 @@ mod shxt_tests {
     use std::path::Path;
 
     #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn player_res_loads_shxt_english_headers_and_resolves_body_head() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         if !root.exists() {
@@ -1216,6 +1219,7 @@ mod shxt_tests {
     }
 
     #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn horse_res_from_item_resolves_horse_res_txt_sprites() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         if !root.exists() {

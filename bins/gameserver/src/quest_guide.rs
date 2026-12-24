@@ -1904,6 +1904,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn wudu_lv10_guide_points_to_mozhuzhai_doorway_and_not_indoor_coords() {
         let Some((_root, tables, idx)) =
             build_index_for_worlds(&[53, 183, 184, 185, 186, 187, 188, 189])
@@ -1960,6 +1961,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn outdoor_npcs_never_get_indoor_exit_doorway() {
         let Some((_root, tables, idx)) = build_index_for_worlds(&[59, 60, 103, 104]) else {
             return;
@@ -2018,6 +2020,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn wudu_lv20_shows_exact_la_tieu_that_quy_coords_and_filters_completed_notes() {
         let Some((_root, tables, idx)) = build_index_for_worlds(&[179, 183, 188]) else {
             return;
@@ -2094,6 +2097,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn wudu_lv30_shows_exact_vu_di_son_coords_for_both_steps() {
         let Some((_root, tables, idx)) = build_index_for_worlds(&[183, 184, 193]) else {
             return;
@@ -2149,6 +2153,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn wudu_lv40_shows_next_step_for_snake_and_return_to_van_bat_ta() {
         let Some((_root, tables, idx)) = build_index_for_worlds(&[80, 183, 185]) else {
             return;
@@ -2203,6 +2208,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn long_wu_hoang_kim_guide_tracks_full_uworld1000_steps_and_prizes() {
         let Some((_root, tables, idx)) = build_index_for_worlds(&[53]) else {
             return;
@@ -2280,6 +2286,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn wudu_lv10_guide_advances_after_spiders_86_and_arsenic_220() {
         let Some(root) = DataRoot::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server")).ok() else {
             return;
@@ -2330,6 +2337,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn uworld1000_city_steps_route_by_faction_camp() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         let Ok(root) = DataRoot::open(path) else { return };
@@ -2417,6 +2425,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn uworld1003_xiepai_main_quest_guide_tracks_all_steps_with_coords() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         let Ok(root) = DataRoot::open(path) else { return };
@@ -2508,6 +2517,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn quest_guide_uses_vietnamese_city_names_from_maplist() {
         let root = DataRoot::open("../../data/server").unwrap();
         let names = load_maplist_names(&root);
@@ -2532,6 +2542,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn cuiyan_guide_gives_the_next_target_of_each_step() {
         let worlds: Vec<i32> = [154, 155, 158, 230].into_iter().chain(160..=173).collect();
         let Some((_root, tables, idx)) = cuiyan_index(&worlds) else { return };
@@ -2585,6 +2596,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn cuiyan_guide_names_each_tower_floor_and_the_graduation_level() {
         let worlds: Vec<i32> = [154].into_iter().chain(160..=166).collect();
         let Some((_root, tables, idx)) = cuiyan_index(&worlds) else { return };
@@ -2615,6 +2627,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn cuiyan_guide_covers_registration_return_and_level_90() {
         let Some((_root, tables, idx)) = cuiyan_index(&[154, 161, 162, 230]) else { return };
         let find = |stats: &CharacterStats, title: &str| {

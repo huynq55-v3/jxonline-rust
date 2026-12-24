@@ -191,6 +191,7 @@ mod tests {
     use crate::files::Files;
 
     #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn shop_shxt_2006_art_exists_and_matches_dimensions() {
         let root = std::path::Path::new("../../data/client");
         if !root.is_dir() {

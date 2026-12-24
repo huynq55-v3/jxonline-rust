@@ -11,6 +11,7 @@ fn team_view_values_match_spec_r9() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn lua_team_functions_and_leave_team() {
     let Some(base) = server_data() else { return };
     let tables = PlayerTables::load(&base);
@@ -55,6 +56,7 @@ fn server_data() -> Option<DataRoot> {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn tangmen_script_blocks_under_lv10_and_requires_sect_entry_quest() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -134,6 +136,7 @@ fn tangmen_script_blocks_under_lv10_and_requires_sect_entry_quest() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn tianren_script_is_identical_across_all_5_starter_villages() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -237,6 +240,7 @@ fn sandbox_blocks_infinite_loop() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn animal_lua_six_arg_computes_nonzero_damage_and_hp() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
     let Ok(root) = jx_data::DataRoot::open(path) else { return };
@@ -257,6 +261,7 @@ fn animal_lua_six_arg_computes_nonzero_damage_and_hp() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn standard_lua_computes_deer_and_hedgehog_stats() {
     let Some(root) = server_data() else { return };
     let mut eval = NpcLevelScriptEvaluator::new(&root);
@@ -275,6 +280,7 @@ fn standard_lua_computes_deer_and_hedgehog_stats() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn baling_east_gate_trap_toggles_fight_state_and_pos() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -299,6 +305,7 @@ fn baling_east_gate_trap_toggles_fight_state_and_pos() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn baling_martial_master_quest_teaches_khinh_cong_210() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -408,6 +415,7 @@ fn baling_martial_master_quest_teaches_khinh_cong_210() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn all_10_sect_masters_run_without_vng_event_errors() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -452,6 +460,7 @@ fn all_10_sect_masters_run_without_vng_event_errors() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn wudu_lv10_sangzhu_accept_and_complete() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -510,6 +519,7 @@ fn wudu_lv10_sangzhu_accept_and_complete() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn wudu_lv20_la_tieu_that_quy_ondeath_and_handin() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -562,6 +572,7 @@ fn wudu_lv20_la_tieu_that_quy_ondeath_and_handin() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn all_117_worlds_dialog_npcs_and_callbacks_work() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -786,6 +797,7 @@ fn all_117_worlds_dialog_npcs_and_callbacks_work() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn describe_strips_tags_and_newtask_hoang_kim_apis_work() {
     assert_eq!(
         strip_describe_tags("<#><link=image[0,13]:\\spr\\foo.spr>Mạc Sầu<link>: Xin chào<enter><color=red>Hoàng Kim<color>"),
@@ -861,6 +873,7 @@ fn describe_strips_tags_and_newtask_hoang_kim_apis_work() {
     assert_eq!(pv.stats.skill_points, 12);
 }
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn collectmeat_pickup_increments_uworld1065_and_consumes_item() {
     let Ok(root) = DataRoot::open("../../data/server") else {
         return;
@@ -902,6 +915,7 @@ fn collectmeat_pickup_increments_uworld1065_and_consumes_item() {
     }
 }
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn long_wu_collectmeat_wushi_to_long_wu_flow() {
     let Ok(root) = DataRoot::open("../../data/server") else {
         return;
@@ -980,6 +994,7 @@ fn long_wu_collectmeat_wushi_to_long_wu_flow() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn yboss_tboss_zboss_grant_real_items_via_add_item_and_catalog() {
     let Ok(root) = DataRoot::open("../../data/server") else {
         return;
@@ -1084,6 +1099,7 @@ fn yboss_tboss_zboss_grant_real_items_via_add_item_and_catalog() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn wushi_uworld1000_high9_grants_blue_sword_and_amulet() {
     let Ok(root) = DataRoot::open("../../data/server") else {
         return;
@@ -1157,6 +1173,7 @@ fn wushi_uworld1000_high9_grants_blue_sword_and_amulet() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn sect_entry_advances_uworld1000_to_260_and_unlocks_long_wu_next_step() {
     let Ok(root) = DataRoot::open("../../data/server") else {
         return;
@@ -1241,6 +1258,7 @@ fn sect_entry_advances_uworld1000_to_260_and_unlocks_long_wu_next_step() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn uworld1000_city_chain_300_to_440_end_to_end() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -1388,6 +1406,7 @@ fn uworld1000_city_chain_300_to_440_end_to_end() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn partner_get_cur_partner_reports_no_summoned_companion() {
     let Some(base) = server_data() else { return };
     let tables = PlayerTables::load(&base);
@@ -1419,6 +1438,7 @@ fn partner_get_cur_partner_reports_no_summoned_companion() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn activity_functionlib_loads_lib_table() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -1441,6 +1461,7 @@ fn activity_functionlib_loads_lib_table() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn baling_grocery_opens_dailog_class_dialog() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -1473,6 +1494,7 @@ fn baling_grocery_opens_dailog_class_dialog() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn baling_blacksmith_opens_task_say_dialog() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -1505,6 +1527,7 @@ fn baling_blacksmith_opens_task_say_dialog() {
 
 /// `repute_head.lua` must win over the stub of the prelude, or reputation opens no quest.
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn reputation_opens_the_quest_that_asks_for_it() {
     let Some(root) = server_data() else { return };
     let script = r"\script\中原北区\汴京\汴京\npc\汴京_路人15刘员外对话.lua";
@@ -1526,6 +1549,7 @@ fn reputation_opens_the_quest_that_asks_for_it() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn clear_skill_island_full_flow() {
     let Some(root) = server_data() else { return };
     if !root.exists(r"\script\global\特殊用地\梦境\npc\路人_叛僧.lua") {
@@ -1638,6 +1662,7 @@ fn clear_skill_island_full_flow() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn all_seven_city_stations_offer_clear_skill_island() {
     let Some(root) = server_data() else { return };
     let tables = PlayerTables::load(&root);
@@ -1721,6 +1746,7 @@ fn all_seven_city_stations_offer_clear_skill_island() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn get_price_to_waypoint_allows_same_station_and_waypoint_id() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
     let Ok(root) = DataRoot::open(path) else { return };
@@ -1750,6 +1776,7 @@ end
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn use_town_portal_and_return_from_portal_match_jx_linux_y() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
     let Ok(root) = DataRoot::open(path) else { return };
@@ -1812,6 +1839,7 @@ end
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn player_timer_mission_and_missing_lua_apis_work() {
     let root_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -1945,6 +1973,7 @@ end
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn scan_scripts_reports_unregistered_original_lua_calls() {
     let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -2058,6 +2087,7 @@ fn scan_scripts_reports_unregistered_original_lua_calls() {
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn inifile_apis_load_and_get_revivepos_data() {
     let Ok(root) = DataRoot::open("../../data/server") else {
         return;
@@ -2127,6 +2157,7 @@ end
 }
 
 #[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn tianren_lua_grants_stop_before_715_u33b() {
     let Some(root) = server_data() else { return };
     if !root.exists(r"\script\global\skills_table.lua") {
@@ -2190,6 +2221,7 @@ fn assert_tianren_lua_grants(root: &DataRoot, tables: &PlayerTables, script: &st
 }
 
 #[test]
+#[cfg_attr(no_client_data, ignore = "cần data/client")]
 fn tianren_client_shxt_grants_stop_before_715_u33b() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
     let Ok(client) = DataRoot::open(path) else { return };

@@ -3078,6 +3078,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn loads_real_jx_equipment_tables_covering_all_slots() {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
@@ -3103,6 +3104,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn rolls_money_and_equippable_lv1_drops() {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
@@ -3131,6 +3133,7 @@ mod tests {
 
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn money_drop_respects_money_rate_and_money_scale_from_ini() {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
@@ -3149,6 +3152,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn loads_potions_from_potion_txt() {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
@@ -3198,6 +3202,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn ktc_shop_zero_loads_magicscript_questkey_and_resolves_coin_as_silver() {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
@@ -3226,6 +3231,7 @@ mod tests {
 
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn map_normal_drop_rate_drops_fresh_meat_on_baling_world_53() {
         let Ok(root) = DataRoot::open("../../data/server") else {
             return;
@@ -3269,6 +3275,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn magic_rate_one_rolls_blue_gear_on_world_53_and_lua_luck_works() {
         let Ok(root) = DataRoot::open("../../data/server") else {
             return;
@@ -3439,6 +3446,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn gold_equip_004_loads_all_207_items_and_rolls_id_184_and_sect_weapon() {
         let root = DataRoot::open(
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/server"),
@@ -3504,6 +3512,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn drop_ownership_money_series_medicine_and_lifetime_match_jx_linux_y() {
         let Some(root) = server_data() else { return };
         let cat = ItemCatalog::load(&root);
@@ -3630,6 +3639,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
     fn issue_65_base_attribs_param3_prices_and_horse() {
         let Ok(root) = DataRoot::open("../../data/server") else {
             return;
