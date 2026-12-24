@@ -1414,9 +1414,9 @@ pub fn sect_skill_list(faction: &str) -> &'static [u16] {
         "峨嵋派" | "emei" | "ngami" => &[
             85, 80, 77, 79, 93, 385, 82, 89, 86, 92, 88, 252, 91, 282, 328, 380, 332, 712, 210,
         ],
-        // Thúy Yên (16 skills: 10x–120x + Khinh Công)
+        // Thúy Yên (15 skills: 10x-90x + Khinh Công)
         "翠烟门" | "cuiyan" | "thuyyen" => &[
-            99, 102, 95, 97, 269, 105, 113, 100, 109, 108, 114, 111, 336, 337, 713, 210,
+            99, 102, 95, 97, 269, 105, 113, 100, 109, 108, 114, 111, 336, 337, 210,
         ],
         // Cái Bang (16 skills: 10x–120x + Khinh Công)
         "丐帮" | "gaibang" | "caibang" => &[
@@ -1576,6 +1576,9 @@ pub struct AuraStateBonus {
     pub add_fire_dmg: i32,
     pub add_fire_magic: i32,
     pub fire_enhance_p: i32,
+    /// `meleedamagereturn_p` / `rangedamagereturn_p` (e.g. 100 Hộ Thể Hàn Băng).
+    pub melee_ret_pct: i32,
+    pub range_ret_pct: i32,
 }
 
 /// `KPlayer::m_sPortalPos` lifetime in frames (`0x708` = 1800 frames = 100s @ 18 FPS in `jx_linux_y`).
@@ -1659,6 +1662,8 @@ pub struct CharacterStats {
     pub skill_states: Vec<SkillStateEntry>,
     /// Runtime stat bonuses evaluated from skill Lua scripts (e.g. `emei.lua`), keyed by `skill_id`.
     pub aura_bonuses: Vec<(u16, AuraStateBonus)>,
+    /// Timed life recovery from healing missiles (269 Băng Tâm Trái Ảnh).
+    pub(crate) life_replenish: crate::replenish::LifeReplenish,
     /// True while Town Portal (`Thổ Địa Phù`) is disabled (e.g. inside Đảo Tẩy Tủy `242..=248`).
     pub disabled_use_town_p: bool,
     /// Active player `KTimerTaskFun` id (0 = none).
@@ -1862,6 +1867,7 @@ impl CharacterStats {
             stamina_potion: PotionState::default(),
             skill_states: Vec::new(),
             aura_bonuses: Vec::new(),
+            life_replenish: Default::default(),
             disabled_use_town_p: false,
             timer_task_id: 0,
             timer_rest_frames: 0,
@@ -2227,6 +2233,8 @@ impl CharacterStats {
             b.cast_speed += ab.cast_speed;
             b.fire_dmg += ab.add_fire_dmg;
             b.in_fire_dmg += ab.add_fire_magic;
+            b.melee_ret_pct += ab.melee_ret_pct;
+            b.range_ret_pct += ab.range_ret_pct;
         }
         b
     }
