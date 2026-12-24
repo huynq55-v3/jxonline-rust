@@ -28,7 +28,7 @@ owner: hukadev
 - Đưa 54, 249, 302 và 301 vào danh sách skill do server vẽ. 249 không có hình bay, chỉ có hiệu ứng trúng.
 
 Vị trí: `bins/gameserver/src/listen/commands.rs`, `bins/client/src/jx_features.rs`.
-- Theo quyết định của chủ dự án, 351 nằm cách 2 ô trước mặt người đánh, khác bản gốc (tại chân). Nếu chỗ đó bị chặn thì đặt tại chân. Bốn bẫy còn lại giữ như bản gốc.
+- Theo quyết định của chủ dự án, cả năm bẫy nằm cách 2 ô trước mặt người đánh, khác bản gốc (tại chân). Nếu chỗ đó bị chặn thì đặt tại chân.
 
 ## Hoàn thành khi
 

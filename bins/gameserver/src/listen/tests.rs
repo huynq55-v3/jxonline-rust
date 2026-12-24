@@ -2280,17 +2280,16 @@ fn storm_302_sends_eight_knives_in_a_ring_from_level_11_r5mj() {
 }
 
 #[test]
-fn trap_351_lies_two_cells_in_front_and_the_others_at_the_feet_r5mj() {
+fn every_trap_lies_two_cells_in_front_r5mj() {
     // (dir, scene offset): south, west, north, east, and south-west on the 2:1 screen.
     let ahead = [(0, (0, 64)), (2, (-64, 0)), (4, (0, -64)), (6, (64, 0)), (1, (-29, 57))];
-    for (skill_id, moved) in [(351, true), (303, false), (349, false)] {
+    for skill_id in [303, 345, 347, 349, 351] {
         for (dir, (dx, dy)) in ahead {
             let Some(world) = world_for_caster(skill_id) else { return };
             world.accounts.lock().unwrap().get_mut("acc").unwrap().role.as_mut().unwrap().dir = dir;
             run_cmd(&world, &format!("cast {skill_id}"));
             let at = world.missiles.lock().unwrap().iter().map(|m| (m.x as i32, m.y as i32)).next();
-            let want = if moved { (dx, dy) } else { (0, 0) };
-            assert_eq!(at, Some((FLY_ORIGIN.0 + want.0, FLY_ORIGIN.1 + want.1)), "{skill_id} dir {dir}");
+            assert_eq!(at, Some((FLY_ORIGIN.0 + dx, FLY_ORIGIN.1 + dy)), "{skill_id} dir {dir}");
         }
     }
 }

@@ -74,7 +74,7 @@ pub fn is_target_zone_skill(skill_id: u16) -> bool {
     matches!(skill_id, 54 | 249 | 302)
 }
 
-/// Tang Men (Đường Môn) traps: missiles that lie at the caster's feet until a monster comes.
+/// Tang Men (Đường Môn) traps: missiles that lie on the ground until a monster comes.
 pub fn is_trap_skill(skill_id: u16) -> bool {
     matches!(skill_id, 303 | 345 | 347 | 349 | 351)
 }
