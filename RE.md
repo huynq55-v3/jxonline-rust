@@ -267,6 +267,14 @@ void KNpcAttribModify::MixPoisonDamage(KMagicAttrib *pDes, KMagicAttrib *pSrc) {
 **Ghi nhận thực tế từ bản 6.0 Bạch Kim:**
 - `KMissle::ProcessCollision()` (`0x0808ca10`) kiểm tra `m_byClientSend == 0` rồi mới gọi overload 6 tham số (`m_nLauncher`, `m_nRegionId`, `m_nCurrentMapX`, `m_nCurrentMapY`, `m_nDamageRange`, `m_eRelation`).
 - `~/jxser_6_bachkim/server1/settings/missles.txt` có **57 cột** (gồm cột `MissRate`), nhưng **0 dòng nào có `MissRate > 0`** (tất cả đều `0`/trống).
+- `KMissle::ProcessCollision` (6 tham số): khi có `DmgInterval`, đạn bị chặn nếu `m_ulNextCalDamageTime >= GameTime`, sau đó đặt `next = GameTime + DmgInterval`. Vậy hai lần gây tác dụng cách nhau `DmgInterval + 1` khung, và mốc này là **chung cho cả viên đạn**, không riêng từng mục tiêu.
+- `KMissle::CheckCollision` (`0x0808ca60`): chỉ xét va chạm khi độ cao `1..=20`. Độ cao `<= 0` là chạm đất: `AutoExplode` gây sát thương một lần rồi đạn biến mất.
+- `KMissle::OnFly` (`0x0808d8e0`): khi `Zacc != 0`, mỗi khung `height += zspeed`, `z = height >> 10`, `zspeed -= Zacc`.
+- `KSkill::CastZone` (`0x08107340`): `ChildSkillNum = N > 1` tạo lưới `N x N` viên, cách nhau một ô 32 px, bắt đầu từ `ref - N * 32 / 2`.
+- `KSkill::OnStartEvent` (`0x08107780`): gọi `Cast` của `StartSkillId` với đúng tham số mục tiêu của skill cha. `EventSkillLevel == -1` thì dùng cấp của skill cha.
+- `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`): với nội công, `addphysicsmagic_v` chỉ được cộng khi skill có sát thương vật lý (`nValue[0] > 0`).
+- `KNpc::SetStateSkillEffect` (`0x080a11b0`): cùng skill và cùng cấp chỉ đặt lại thời gian. `KNpc::ProcessState` (`0x0809f6f0`) cộng `m_CurrentLifeReplenish` mỗi 10 khung **trước khi** trừ thời gian trạng thái, nên trạng thái `n` khung có mặt trong `n + 1` lần xét (`replenish.rs`, #131).
+- `KNpcAttribModify::LifeReplenishV` (`0x080ae390`) cộng vào `m_CurrentLifeReplenish`. `MeleeDamageReturnP` (`0x080ae180`) và `RangeDamageReturnP` (`0x080adfb0`) cộng vào `%` phản đòn.
 
 ---
 
@@ -653,8 +661,9 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 
 | Hàm / Dữ liệu | Địa chỉ | Kết luận từ 6.0 Bạch Kim | Cài đặt Rust |
 |---|---|---|---|
-| `KPlayer::GetEngergyDamage()` | `0x080bf2a0` | `return this->m_nCurEngergy;` — cộng điểm Nội công trực tiếp vào sát thương lửa nội công | `player.rs` (`evaluate_skill_damage_with_passives_and_energy`) |
+| `KPlayer::GetEngergyDamage()` | `0x080bf2a0` | `return this->m_nCurEngergy;` — cộng điểm Nội công trực tiếp vào sát thương lửa và băng nội công. Bản `KNpc::GetEngergyDamage()` (`0x080927e0`) trả 0 khi không phải người chơi | `player.rs` (`evaluate_skill_damage_with_passives_and_energy`) |
 | `KNpc::CalcFireAttribDamage(...)` | `0x08092c10` | `synergy_pct` (`nAddDamagePercent`) chỉ nhân lên `firedamage_v` gốc của skill. Sau đó: nội công (`bIsPhysical == 0`) cộng `m_MagicFireDamage` (`addfiremagic_v`) + `GetEngergyDamage()`; ngoại công (`bIsPhysical != 0`) cộng `m_CurrentFireDamage` (`addfiredamage_v`), **không** cộng `addfiremagic_v` hay Nội công | `player.rs` |
+| `KNpc::CalcColdAttribDamage(...)` | `0x08092810` | Giống hàm lửa: nhân `synergy_pct` vào `colddamage_v`, rồi nội công cộng `addcoldmagic_v` + `GetEngergyDamage()` vào cả min và max, chỉ khi `colddamage_v` của skill > 0; ngoại công cộng `addcolddamage_v`, **không** cộng Nội công | `player.rs` |
 | `KNpc::CalcPhysicsAttribDamage(...)` | `0x080925f0` | `base = (weapon_phys + add_phys_v) * (100 + enh_pct) / 100`, nhân `synergy_pct`, **rồi mới** cộng `GetWeaponEnhance()` (`addphysicsdamage_p`, ví dụ Bổng pháp) — không bị nhân chồng `synergy_pct` | `player.rs` |
 | `KNpc::ReceiveDamage(...)` | `0x080a1dd0` | Không có hệ số +25% cho hệ Hỏa; áp giảm kháng ngũ hành tương khắc (`seriesdamage_p`, bảng `0x0808b420`: Kim→Mộc→Thổ→Thủy→Hỏa→Kim); chí mạng chỉ nhân đôi phần vật lý (bỏ cho nội công) | `combat.rs` (`apply_split_resist_channels`), `listen.rs` (`compute_npc_hit_damage`, `hit_deadly_pct`), `pk.rs` (`strike`) |
 | `KNpc::CalcDamage(...)` | `0x0809e790` | Nhân `m_nPKDamageRate` (`pkrate.ini` `rate=20`) cho mọi đòn giữa người chơi | `pk.rs` (`PkConfig::scale`, `strike`) |
@@ -662,7 +671,169 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) và bảng `~
 
 ---
 
-## Phần 10 — Vật phẩm nhiệm vụ và vật thể bản đồ trong Lua (`jx_linux_y`, nhiệm vụ Thúy Yên)
+## Phần 10 - Viền, nền ô và màu tên vật phẩm (client VLOFFLINE, `fyee`)
+
+Đọc từ mã máy của `Game.exe` và `CoreClient.dll` trong client VLOFFLINE. Client gốc chưa được chạy để đối chiếu.
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| Viền chạy | `Game.exe` `0x405e30` (vệt sáng `0x406060`, pha màu `0x406270`) | Hai đường 1 px quanh món đồ. Vệt sáng dài nửa chu vi, gồm hai đuôi bằng nhau, chạy theo chiều kim đồng hồ 0,6 px mỗi khung hình. Khung nền đổi sắc 1/8 mỗi 2 khung hình | `item_face.rs` (`ring_gradient`, `draw_item_faces`) |
+| Bảng màu viền | `Game.exe` `0x4c0028`, 48 byte mỗi loại | Loại 1 tím, loại 2 Hoàng Kim. Đồ trắng và xanh không có viền | `item_face.rs` (`PURPLE`, `HOANG_KIM`) |
+| Vẽ ô trang bị, lưới đồ | `Game.exe` `0x40fbc0`, `0x40fdf0` | Đều gọi hàm viền ở trên, không xét đồ hỏng hay trỏ chuột. Lưới thụt vào `UnitBorder = 2`, ô trang bị không thụt | `inv_ui.rs`, `status_ui.rs`, `store_box_ui.rs` |
+| Màu nền ô | `CoreClient.dll` `0x10077c3c` | Trỏ chuột, rồi không mặc được, rồi mặc được (`NormalColor`). Vật phẩm không phải trang bị không có nền | `item_face.rs` (`item_back`) |
+| Màu tên | `CoreClient.dll` `0x10055640`, `0x10057750` | Hỏng 255,0,66; trắng 255,255,255; xanh 100,100,255; tím 170,30,255; Hoàng Kim 255,255,0 | `item_hover.rs` (`item_lines`) |
+
+---
+
+## Phần 11 - Ngoại hình đồ Hoàng Kim (`GoldEquipRes.txt`, `9mch`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KItemChangeRes::LoadGoldEquipRes()` | `0x08071260` | Gọi `LoadEquipRes("\\settings\\item\\GoldEquipRes.txt", &m_GoldEquipMap)` | `npcres.rs` (`load_gold_equip_res_table`) |
+| `KItemChangeRes::LoadEquipRes(...)` | `0x080710b0` | Đọc từ dòng 2: cột 1 `nItemIndex` (default 0), cột 2 `nResIndex` (**default `2` khi trống**), cột 3 `nPartPos` (default 0); key `(nPartPos << 16) \| (nItemIndex & 0xffff)` | `npcres.rs` (`parse_gold_equip_res`) |
+| `KItemChangeRes::GetGoldEquipRes(nItemIndex, nPartPos)` | `0x08070dc0` | Gọi `GetEquipRes(nItemIndex, nPartPos, &m_GoldEquipMap)` | `npcres.rs` (`gold_equip_res`) |
+| `KItemChangeRes::GetEquipRes(...)` | `0x08070cf0` | Tìm key `((nItemIndex & 0xffff) + 1) + (nPartPos << 16)`. Nếu không thấy và `nPartPos != 0`, **fallback** về `nPartPos = 0`; vẫn không thấy thì trả `-1` | `npcres.rs` (`gold_equip_res`) |
+
+---
+
+## Phần 12 - Trạng thái choáng & đóng băng (`KNpc::ProcessState`, `ly24`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2 và đối chiếu `settings/npcres/状态图形对照表.txt` (SHXT 2006):
+
+| Hàm / Dữ liệu | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KNpc::ProcessState()` | `0x0809f6f0` | `m_FreezeState.nTime > 0`: giảm 1 mỗi frame, trả `nRet = 1` ở frame lẻ (tốc độ còn **1/2**). `m_StunState.nTime > 0`: giảm 1 mỗi frame, luôn trả `nRet = 1` (chặn hoàn toàn di chuyển/tấn công/hoạt ảnh). | `listen/mod.rs` (`active_visual_state_ids`), `listen/commands.rs` (`move`/`cast`/`attack`/`attack_player_target`), `client/src/main.rs` (`animate_player`, `animate_npcs`, remote player) |
+| `Status50` (Hiệu quả choáng) | SHXT 2006 `状态图形对照表.txt` | `\spr\skill\补充\mag_spe_眩晕.spr` (`Head`, `Loop`, 10 frame, 10 fps). | Server gắn state ID `50` khi `now < stun_until`; client vẽ qua `StateGraphicCatalog` cho NPC, nhân vật mình và người chơi khác. |
+
+---
+
+## Phần 13 - Va chạm và tầm nổ `KMissle` (`oqhc`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KMissle::GetNpcSearcher(nRange)` | `0x0808bb00` | Truyền thẳng `nRange` ô (không chia 2) vào `KRegionSearcher::KRegionSearcher`. | `player.rs` (`cell_range_to_scene_px`) |
+| `KRegionSearcher::GetNextNpcRound()` | `0x0810a4c0` | Kiểm tra hình tròn `dx*dx + dy*dy <= nRange * nRange` (mỗi ô = 32 scene px). | `player.rs` (`aoe_radius`), `listen/combat_tick.rs` (`spawn_skill_missiles`) |
+| `KMissle::CheckCollision()` | `0x0808ca60` | Bỏ qua khi `m_nCurrentMapZ` ngoài `[1, 20]` hoặc `pNpc->m_Height > 20`; `m_nCollideRange < 2` dùng `FindNpc` / `CheckNearestCollision`; khi `m_nDamageRange == 1` đặt tâm nổ tại ô NPC bị chạm. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::CheckNearestCollision()` | `0x0808bc00` | Quét bán kính 2 ô, kiểm tra khoảng cách offset trong từng ô (`cellWidth * 1024`). | (ghi nhận đối chiếu) |
+| `KMissle::ProcessCollision(...)` | `0x0808ca10`, `0x0808c950` | Khi `m_ulDamageInterval != 0`: bỏ qua cả tick nếu `m_nLoopRate <= m_ulNextCalDamageTime`, sau đó cập nhật `m_ulNextCalDamageTime = m_nLoopRate + m_ulDamageInterval`. Dừng sớm khi `MS_DoVanish`. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::DoCollision()` | `0x0808c670` | Gọi `KSkill::Collidsion` khi `m_byCollideEvent != 0`; nếu `m_byCollideVanish != 0` gọi `DoVanish(1)`, ngược lại về `MS_DoFly`. | `listen/combat_tick.rs` (`tick_missiles`) |
+
+---
+
+## Phần 14 - Sự kiện vòng đời `KMissle` (`woee`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KSkill::OnMissleEvent(usEvent, pMissle)` | `0x081057e0` | `usEvent=1` (`Start`) trả `0`; `2` (`Fly`), `3` (`Collide`), `4` (`Vanish`). Kiểm tra `pLauncher->m_SubWorldIndex == pMissle->m_nSubWorldId`, `EventSkillLevel` (`-1` → kế thừa `m_ulLevel`), `1 <= lv < 64`, gốc tọa độ theo `m_bByMissle`. | `player.rs` (`event_skill_for`), `listen/combat_tick.rs` (`tick_missiles`) |
+| `KSkill::Collidsion(pMissle)` | `0x08105ae0` | Gọi `OnMissleEvent(3, pMissle)`. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::DoVanish(bCheckVanishEvent)` | `0x0808c540` | Chống gọi lặp bằng `m_eMissleStatus != MS_DoVanish`; nếu `bCheckVanishEvent != 0 && m_bVanishedEvent != 0` thì gọi `KSkill::Vanish`. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KSkill::CastChildSkill(...)` | `0x08105db0` | `m_nChildSkillLevel == -1` → dùng `this->m_ulLevel`, kiểm tra `1 <= lv < 64`, giữ `nParent` và `eParentType` khi có. | (ghi nhận đối chiếu cho `8jtw` / `570r`) |
+
+---
+
+## Phần 15 - Di chuyển `KMissle::OnFly` / `StepFly` và biên vùng (`nf3h`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KMissle::OnFly()` | `0x0808d8e0` | Xử lý `m_nInteruptTypeWhenMove == 2` (dừng khi người bắn di chuyển), gia tốc trục Z, gating `m_ulDamageInterval`, gọi `StepFly` theo từng bước `MAX_MOVE_PERSTEP` cho `MISSLE_MMK_Line` và `DoCollision` / `DoVanish`. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::StepFly(nMoveSpeed, bCheckColide)` | `0x0808cbd0` | Các `MoveKind` theo enum `eMissleMoveKind` (DWARF): `0` (`Stand`), `1` (`Line`), `3` (`Circle`), `4` (`Helix`, góc 64 hướng `0..=63`, bán kính mở rộng dần), `5` (`Follow`), `7` (`Parabola`), `100` (`RollBack`), `101` (`Toss`). | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::PrePareFly()` | `0x0808d470` | `RollBack`: tính mốc quay đầu `start + (life - start) / 2`; đạn đảo hướng đúng một lần tại mốc này. | `listen/combat_tick.rs` (`MOVE_ROLL_BACK`) |
+| `KSkill::CastExtractiveLineMissle(...)` | `0x08106c30` | `Parabola`: `HeightSpeed = (khoảng cách / Speed - 1) * Zacc / 2`. Mỗi tick `Height += HeightSpeed`, `HeightSpeed -= Zacc`, `Z = Height >> 10`. | `listen/combat_tick.rs` (`spawn_skill_missiles`, `MOVE_PARABOLA`) |
+| `KMissle::CheckCollision()` | `0x0808ca60` | `Z > 20`: không va chạm. `Z < 1`: đạn biến mất, chỉ nổ khi `AutoExplode != 0`. Rust chỉ áp dụng cho `Parabola`. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KSkill::CastSpread(...)` | `0x08105f00` | Đạn thứ `i` lệch `(i - ChildSkillNum / 2) * Param1` bước, một vòng có 64 bước. Rust áp dụng cho 341 và 342. | `listen/combat_tick.rs` (`spawn_skill_missiles`) |
+| `KMissle::Activate()` | `0x0808de30` | Đạn mất, không có sự kiện, khi người đánh thoát, đổi map, đổi phe hoặc đổi chế độ PK. `FlyEvent` chạy khi `(life - start) % FlyEventTime == 0`, gồm cả tick bay đầu tiên. Rust áp dụng phần phe, PK và tick đầu cho skill Đường Môn. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::ProcessCollision(...)` | `0x0808c950` | Bộ đếm `DamageInterval` bắt đầu khi có va chạm. Lần tiếp theo ở tick `t + d + 1`. Rust áp dụng cho skill Đường Môn. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KMissle::DoCollision()` | `0x0808c670` | `CollideEvent` chạy một lần cho mỗi bước va chạm. Đạn xuyên qua hai ô có quái gọi hai lần, kể cả trong cùng một tick. | `listen/combat_tick.rs` (`tick_missiles`) |
+| `KSkill::CastZone(...)` | `0x08107340` | `Zone`, `AtTarget`, `AtFirer`: `ChildSkillNum = n` tạo lưới `n x n` cách nhau 32 px, góc đầu lùi `n * 32 / 2` px. Khi sự kiện gọi từ đạn, tâm lưới là vị trí của đạn. Rust áp dụng cho skill Đường Môn. | `listen/combat_tick.rs` (`spawn_skill_missiles`) |
+| `KSkill::CastMissles(...)` | `0x081039e0` | `SKILL_MF_AtFirer`: đạn nằm tại chân người đánh, không cần mục tiêu. Năm bẫy Đường Môn (303, 345, 347, 349, 351) dùng dạng này với `MoveKind = 0`: nằm yên đến khi quái vào phạm vi va chạm rồi gọi `CollideEvent`, hết giờ thì mất và không nổ. Rust đặt cả năm bẫy cách 2 ô trước mặt người đánh theo quyết định của chủ dự án (khác bản gốc). | `listen/commands.rs` (`lay_trap`), `listen/combat_tick.rs` (`LaidTrap`) |
+| `KMissle::CheckBeyondRegion(dx, dy)` | `0x0808c1d0` | Kiểm tra vùng mới khi đạn bước qua ranh giới `16×32` ô; trả `0` khi `nNewRegion < 0` (xóa đạn sạch, không kích hoạt sát thương va chạm). | `listen/combat_tick.rs` (`is_in_loaded_region`) |
+
+---
+
+## Phần 16 - Tham số AI, `Skill1..4` và hàm nền `KNpcAI` (`hb2r`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KNpcTemplate::InitNpcBaseData` | `0x080bb000` | Đọc `WalkSpeed` (mặc định `5`), `AttackSpeed` (`20`), `CastSpeed` (`20`), `RunSpeed` (`10`), `AIMaxTime` (`25`), `ActiveRadius` (`30`), `VisionRadius` (`40`). | `combat.rs` (`NpcTemplateTable::load`) |
+| `KNpcTemplate::InitNpcLevelData` | `0x080b8fb0` | Đọc `Skill1..4` / `Level1..4`, `AIMode`, `AIParam1..9`, `AuraSkillId/Level`, `PasstSkillId/Level` (hỗ trợ chuỗi `"base\|slope"` qua `GetNpcLevelDataFromScript`). | `combat.rs` (`NpcTemplate`, `NpcInstance`, `parse_pipe_base_int`, `eval_pipe_level_expr`) |
+| `KNpcAI::CommonAction()` | `0x080a6210` | `m_Kind == 3` (`dialoger`) gửi `do_stand`; ngược lại 80% đi về gốc `(m_OriginX, m_OriginY)`, 20% (`g_Random(100) > 79`) đi lệch ngẫu nhiên trong `m_CurrentActiveRadius / 2` (số lẻ lấy âm). | `combat.rs` (`NpcInstance::common_action`) |
+| `KNpcAI::KeepActiveRange()` | `0x080a64a0` | Nếu khoảng cách bình phương tới gốc `> m_ActiveRadius²` thì thu `m_CurrentActiveRadius = m_ActiveRadius >> 1`; nếu `> m_CurrentActiveRadius²` trả `TRUE` (đi về gốc), ngược lại khôi phục `m_CurrentActiveRadius = m_ActiveRadius` và trả `FALSE`. | `combat.rs` (`NpcInstance::keep_active_range`) |
+| `KNpcAI::Flee(nIdx)` | `0x080a6330` | Tính `ratio = (x1 << 10) / (x1 + 1 + y1)`, `xHeft = (ratio * 100) >> 10`, `yHeft = ((0x400 - ratio) * 100) >> 10`, bước ra xa `(x2, y2)` theo dấu từng trục. | `combat.rs` (`NpcInstance::flee_target`) |
+
+---
+
+## Phần 17 - `DoHurt` người chơi và xác minh trạng thái thiêu đốt (`ecs8`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm / Trạng thái | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KNpc::DoHurt(nAntiHitRecover)` | `0x08099270` | Dùng chung cho cả người chơi và quái: bỏ qua nếu đang `do_hurt`/`do_death` hoặc `HitRecover >= 100`; tỉ lệ 50% (`g_Random(100) > 49`); thời gian khựng `max(1, HurtFrame * (100 - HitRecover) / 100)`. | `combat.rs` (`CombatStatus::try_do_hurt`, `CombatStatus::is_locked`), `pk.rs` (`strike`), `listen/commands.rs` |
+| `m_BurnState` (thiêu đốt) | `0x0809f6f0` | **Không tồn tại** trong `KNpc::ProcessState` (chỉ có `m_FreezeState`, `m_StunState`, `m_PoisonState`). Tương tự `KNpcAttribModify::BurnTimeReduceP` (`0x080acac0`) là stub rỗng 5 byte. | Không cài đặt trạng thái thiêu đốt giả. |
+| `状态图形对照表.txt` | SHXT 2006 | `Status1..5` là cờ nội bộ `Special` (Choáng = `Status50` `\spr\skill\补充\mag_spe_眩晕.spr`, Độc, Băng, Đốt stub, Hỗn loạn); `Status6..107` là hiệu ứng bùa/buff/aura được nối qua `state_special_id`. | `listen/mod.rs` (`active_visual_state_ids`) |
+
+---
+
+## Phần 18 - Cơ chế ghi đè bùa chú (`KNpc::SetStateSkillEffect`, `6w37`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KNpc::SetStateSkillEffect(...)` | `0x080a11b0` | Với cùng `nSkillID`: nếu `nLevel < existing.level` thì bỏ qua; bằng cấp thì làm mới thời gian; lớn hơn thì ghi đè. **Không** sửa ngược `m_PoisonState` đang chạy. | `combat.rs` (`CombatStatus::apply_curse`, `curse_def_add`, `curse_walk_speed_p`), `pk.rs`, `player.rs` |
+
+---
+
+## Phần 19 - Giới hạn kháng chung (`KNpc::CalcDamage`, `KNpc::CalcCurRes`, `5ufx`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KNpc::CalcDamage(...)` | `0x0809e790` | Giới hạn trên của cả 5 kháng và `m_CurrentReturnResist` đều là `0x5f = 95` cho cả PvE lẫn PvP. | `combat.rs` (`MAX_RESIST_CAP = 95`, `MIN_RESIST_FLOOR = -150`, `mitigate_channel`), `pk.rs` (`strike`) |
+| `KNpc::CalcCurRes(nCurRes, nCurResMax)` | `0x08090320` | Nếu `nCurRes > nCurResMax` thì `nCurRes = (nCurRes - nCurResMax) * (95 - nCurResMax) / 400 + nCurResMax`. | (ghi nhận đối chiếu) |
+| `apply_equip_elem_effect` | `combat_tick.rs` | Kháng độc trang bị chỉ trừ 1 lần lúc áp vào `status.apply_poison_mix` (xóa bản trộn độc lặp thứ 4). | `listen/combat_tick.rs` |
+
+---
+
+## Phần 20 - 6 kiểu AI quái (`KNpcAI::ProcessAIType01..06`, `47l4`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Hành vi chính |
+|---|---|---|
+| `KNpcAI::ProcessAIType01` | `0x080a8e70` | Chủ động; chọn skill `1..=4` theo `AIParam[1..=4]`; ngoài tầm dùng `AIParam[5]` (đứng) / `AIParam[6]` (đi tuần). |
+| `KNpcAI::ProcessAIType02` | `0x080a8b40` | Chủ động; máu `< AIParam[1]%` và roll `< AIParam[2]`: hồi máu Skill 1 (nếu chưa quá `AIParam[9]`) hoặc `Flee`; đánh bằng skill `2..=4` theo `AIParam[4..=6]`. |
+| `KNpcAI::ProcessAIType03` | `0x080a88a0` | Chủ động; máu thấp: đánh liều Skill 1 (`AIParam[3]`) hoặc `Flee`; đánh bằng skill `2..=4` theo `AIParam[4..=6]`. |
+| `KNpcAI::ProcessAIType04` | `0x080a8170` | Bị động (không tự quét); trong chiến đấu giống Type 01. |
+| `KNpcAI::ProcessAIType05` | `0x080a7f00` | Bị động; trong chiến đấu giống Type 02 (hồi máu Skill 1 hoặc `Flee`). |
+| `KNpcAI::ProcessAIType06` | `0x080a7d10` | Bị động; trong chiến đấu giống Type 03 (Skill 1 liều hoặc `Flee`). |
+
+---
+
+## Phần 21 - Chọn kỹ năng tầm xa & mục tiêu AI (`k71u`)
+
+Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra 12.2:
+
+| Hàm | Địa chỉ | Kết luận | Cài đặt Rust |
+|---|---|---|---|
+| `KNpcAI::KeepAttackRange(nEnemy, nRange)` | `0x080a7020` | Chọn điểm quanh mục tiêu ở khoảng cách `nRange` theo 1 trong 4 góc phần tư ngẫu nhiên. | `combat.rs` (`NpcInstance::keep_attack_range`) |
+| `KNpcAI::FollowAttack(i)` | `0x080a72c0` | `dist² <= 0x400` thì lùi/điều chỉnh vị trí qua `KeepAttackRange`; trong cả `AttackRadius` lẫn `VisionRadius` và không ẩn thân thì gửi `do_skill`; ngược lại bước tới cách `min(atk_r, vis_r) / 2`. | `combat.rs` (`NpcInstance::follow_attack`) |
+| `KNpcAI::CheckAttackTarget()` | `0x080a3640` | Chuyển mục tiêu về `m_nLastDamageIdx` khi `m_Kind == 0`; xóa mục tiêu nếu chết/hồi sinh hoặc người chơi tắt chiến đấu (`m_FightMode == 0`). | `combat.rs` (`NpcInstance::check_attack_target`, `is_hostile_camp`) |
+
+---
+
+## Phần 22 — Vật phẩm nhiệm vụ và vật thể bản đồ trong Lua (`jx_linux_y`, nhiệm vụ Thúy Yên)
 
 | Hàm C++ (`jx_linux_y`) | Địa chỉ | Hành vi xác minh |
 |---|---|---|
