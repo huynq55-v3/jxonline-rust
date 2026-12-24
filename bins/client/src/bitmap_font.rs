@@ -377,7 +377,10 @@ pub struct FontSet(Vec<(u32, AsfFont)>);
 
 impl FontSet {
     pub fn load(files: &Files) -> Self {
-        let Some(text) = files.text(r"\Ui\ui3\UiPubLicSetting.ini") else {
+        let Some(text) = files
+            .text(r"\Ui\ui3\UiPubLicSetting.ini")
+            .or_else(|| files.text(r"\ui\ui3\公共.ini"))
+        else {
             warn!("missing UiPubLicSetting.ini; UI text falls back to Noto");
             return Self::default();
         };
@@ -768,7 +771,6 @@ mod tests {
             ("settings/item/meleeweapon.txt", &["名称", "说明文字"][..]),
             ("settings/item/rangeweapon.txt", &["名称", "说明文字"]),
             ("settings/item/armor.txt", &["名称", "说明文字"]),
-            ("settings/item/goldequip.txt", &["名称", "说明文字"]),
             ("settings/item/potion.txt", &["名称", "说明文字"]),
             ("settings/item/questkey.txt", &["名称", "说明文字"]),
             ("settings/item/magicscript.txt", &["名称", "说明文字"]),

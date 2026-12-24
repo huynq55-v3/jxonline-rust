@@ -67,6 +67,12 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `script/task/newtask/` (~1.4 MB) | Chuỗi nhiệm vụ tân thủ / chính / phụ | `Server 6.0` | |
 | `script/{两湖区,中原北区,中原南区,江南区,西北北区,西北南区,西南北区,西南南区}/` | Script NPC thoại, chiến đấu, `trap/`, `obj/` theo 8 khu vực bản đồ | `Server 6.0` | Không có trong client `.pak` SHXT 2006 |
 
+Sau khi đồng bộ dữ liệu, chạy `python3 scripts/sync_tianren_shxt.py data/server`
+để bỏ kỹ năng Thiên Nhẫn 120 (`715`) khỏi các đường cấp kỹ năng trong script.
+Kiểm tra mà không ghi: `python3 scripts/sync_tianren_shxt.py data/server --check`.
+Công cụ giữ nguyên `settings/`, dữ liệu NPC/vật phẩm có cùng mã `715`, và các phái khác.
+Chi tiết đường cấp và kiểm chứng nằm trong task `u33b`.
+
 ---
 
 ## 3. Nhóm script / dữ liệu dư thừa có thể cân nhắc dọn (ngoài phạm vi SHXT)
@@ -91,11 +97,10 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 
 > Kết quả quét hash `g_FileName2Id` (GBK, signed char) đối chiếu với **98.312 ID** trong toàn bộ `~/SHXT 2006/data/*.pak`.
 
-### 5.1 Nhóm `settings/` (chỉ thiếu 39 file — hầu hết settings khác đều có trong SHXT 2006)
-- **Có đủ 100% trong SHXT 2006:** `buysell.txt`, `goods.txt`, `maplist.ini`, `missles.txt`, `skills.txt`, `npcs.txt`, `revivepos.ini`, `station*.txt`, `waypoint*.txt`, `wharf*.txt`, `timertask.txt`, `faction/`, `npc/` (8/8), `npcres/` (1/1), `obj/` (2/2), `tong/` (1/1), `weather/` (1/1), `武器物理攻击对照表.txt`, và 33/36 file `settings/item/`.
-- **Không có trong SHXT 2006 (39 file):**
+### 5.1 Nhóm `settings/` (chỉ thiếu 36 file — hầu hết settings khác đều có trong SHXT 2006)
+- **Có đủ 100% trong SHXT 2006:** `buysell.txt`, `goods.txt`, `maplist.ini`, `missles.txt`, `skills.txt`, `npcs.txt`, `revivepos.ini`, `station*.txt`, `waypoint*.txt`, `wharf*.txt`, `timertask.txt`, `faction/`, `npc/` (8/8), `npcres/` (1/1), `obj/` (2/2), `tong/` (1/1), `weather/` (1/1), `武器物理攻击对照表.txt`, và **36/36** file `settings/item/` *(lưu ý: `goldequip.txt`, `magicattrib_ge.txt`, `magicscript.txt` nằm trong thư mục con `settings/item/004/` bên trong `update.pak`/`update01.pak`)*.
+- **Không có trong SHXT 2006 (36 file):**
   - `settings/vi_dict.tsv` *(tự tạo/repo)*
-  - `settings/item/` (3): `goldequip.txt`, `magicattrib_ge.txt`, `magicscript.txt`
   - `settings/task/` (5): `killmostert.txt`, `partner_task_def.txt`, `player_task_def.txt`, `player_tmp_task_def.txt`, `world_task_def.txt`
   - `settings/droprate/` (30):
     - `boss/` (18): `baiyingyingdroprate.ini`, `bosstask_lev20..90.ini` (8 file), `damahudroprate.ini`, `hanmengdroprate.ini`, `qingxiaoshitaidroprate.ini`, `shansinandroprate.ini`, `tangburandroprate.ini`, `wangzuodroprate.ini`, `xuanjizidroprate.ini`, `xuanjuedashidroprate.ini`, `yanxiaoqiandroprate.ini`
@@ -281,3 +286,30 @@ settings/task/missions.txt                                 [từ boot.rs]
 
 - Cây nạp trên giải thích chính xác vì sao **`vng_event/`**, **`vng_lib/`**, **`dailogsys/`**, **`activitysys/`**, **`tong/`** vẫn còn bị kéo vào: chuỗi gốc xuất phát từ **`script/global/路人_武林盟传人.lua`** (được tham chiếu bởi `map_spawns.rs`).
 - Ngoài **591** file tĩnh ở mục 6.1, server còn nạp động script NPC / `obj` / `trap` được nhúng bên trong **35.843** file `*_region_s.dat` của 129 bản đồ đang bật trong `maps/worldset.ini`.
+
+---
+
+## Dữ liệu cho nhiệm vụ Thúy Yên (14 map, 60 script)
+
+`data/` không nằm trong git, nên mỗi máy phải tự thêm phần này. Thiếu phần này server và client vẫn chạy, chỉ không vào được các map của nhiệm vụ. Chạy một lệnh, với đường dẫn đến client `SHXT 2006` và server 6.0:
+
+```bash
+python3 scripts/sync_thuy_yen.py "$HOME/SHXT 2006" $HOME/jxser_6_bachkim/server1
+```
+
+Lệnh này cần `data/client` và `data/server` có sẵn, và chạy lại nhiều lần vẫn an toàn. Nó làm các việc sau:
+
+- **Map** 160, 161, 163-173 và 230. Địa hình và sprite lấy từ `SHXT 2006`. File `*_region_s.dat` (NPC, vật thể, trap) lấy từ Server 6.0, vì client không có:
+
+  ```bash
+  JX_OUT_ROOT=$PWD/data JX_GAME_ROOT="$HOME/SHXT 2006" JX_SERVER_ROOT=$HOME/jxser_6_bachkim/server1 \
+    cargo run -p pak-export -- map 160 161 163 164 165 166 167 168 169 170 171 172 173 230
+  ```
+
+- **`maps/WorldSet.ini`**: thêm 160, 161, 163, 165, 166, 168-173, 230 (164 và 167 đã có) và tăng `Count` từ 167 lên 179.
+- **Script** lấy từ Server 6.0, đổi sang UTF-8 BOM. Client không có script khu vực (mục 5.4). Tất cả nằm trong `script/西南南区/`:
+  - `大理府/`: `大理府/{trap,obj}`, `恶霸家地道/`, `千寻塔一层/`, `千寻塔二层/`, `千寻塔三层/`, `大理街景/`.
+  - `点苍山/`: `点苍山/{trap,obj}`, `土匪迷宫/`, `龙眼洞迷宫/`, `凤眼洞迷宫/`, `点苍山洞一层/`, `点苍山洞二层/`, `点苍山洞三层/`.
+- **Script sửa tay**, theo bản 6.0:
+  - `script/Global/各派接引弟子/翠烟接引弟子.lua`: gọi `add_cy(10)` thay cho `add_cy(GetLevel())`.
+  - `script/Global/skills_table.lua`, `add_cy(90)`: 336 và 337 ở cấp 1, bỏ 713, 1063, 1065.

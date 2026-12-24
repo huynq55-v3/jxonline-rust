@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use jx_data::{is_blocked, locate, DataRoot, Obstacles, TabFile};
+use jx_data::{DataRoot, Obstacles, TabFile};
 
 use crate::item::{GroundItem, GroundKind};
 use crate::listen::Account;
@@ -84,8 +84,12 @@ pub struct NpcTemplate {
     pub params: NpcFormulaParams,
     pub level_data: NpcLevelDataParams,
     pub walk_speed: i32,
+    /// `NpcS.txt` `RunSpeed` (default 10 per `jx_linux_y::KNpcTemplate::InitNpcBaseData` `0x080bb000`).
+    pub run_speed: i32,
     /// `NpcS.txt` `AttackSpeed` (frames per attack at 18 FPS; default 20 per `KNpcTemplate.cpp:90`).
     pub attack_frame: u64,
+    /// `NpcS.txt` `CastSpeed` (frames per cast at 18 FPS; default 20 per `0x080bb000`).
+    pub cast_frame: u64,
     /// `NpcS.txt` `HurtFrame` (default 10 per `jx_linux_y::KNpcTemplate::InitNpcBaseData`).
     pub hurt_frame: i32,
     /// `NpcS.txt` `HitRecover` (default 0 per `jx_linux_y::KNpcTemplate::InitNpcBaseData`).
@@ -98,6 +102,18 @@ pub struct NpcTemplate {
     pub vision_radius: i32,
     pub active_radius: i32,
     pub ai_mode: i32,
+    /// `NpcS.txt` `AIParam1..AIParam9` (`m_AiParam[0..9]` in `jx_linux_y::KNpcTemplate::InitNpcLevelData`).
+    pub ai_params: [i32; 9],
+    /// `NpcS.txt` `AIMaxTime` (default 25 per `0x080bb000`).
+    pub ai_max_time: u8,
+    /// `NpcS.txt` `Skill1/Level1 .. Skill4/Level4` (base level parsed from `base|slope` or integer).
+    pub skills: [(u16, i32); 4],
+    /// Raw `Level1..4` expressions from `NpcS.txt` (e.g. `"1|0.2"`), evaluated against NPC level on spawn.
+    pub skill_level_exprs: [String; 4],
+    /// `NpcS.txt` `AuraSkillId` / `AuraSkillLevel`.
+    pub aura_skill: (u16, i32),
+    /// `NpcS.txt` `PasstSkillId` / `PasstSkillLevel`.
+    pub passive_skill: (u16, i32),
     pub revive_ticks: u64,
     pub has_drops: bool,
     pub drop_rate_file: String,
@@ -116,6 +132,36 @@ fn col_f64(tab: &TabFile, row: usize, col: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// Parses an integer column that may contain a `base|slope` expression (e.g. `"1|0.2"` → `1`).
+pub fn parse_pipe_base_int(raw: &str, default: i32) -> i32 {
+    let s = raw.trim();
+    if s.is_empty() {
+        return default;
+    }
+    let head = s.split('|').next().unwrap_or(s).trim();
+    head.parse::<i32>()
+        .or_else(|_| head.parse::<f64>().map(|v| v.round() as i32))
+        .unwrap_or(default)
+}
+
+/// Evaluates an `NpcS.txt` `base|slope` expression (e.g. `"1|0.2"`) at `npc_level`.
+pub fn eval_pipe_level_expr(raw: &str, npc_level: i32, default: i32) -> i32 {
+    let s = raw.trim();
+    if s.is_empty() {
+        return default;
+    }
+    let mut parts = s.split('|');
+    let base = parts
+        .next()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .unwrap_or(default as f64);
+    let slope = parts
+        .next()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .unwrap_or(0.0);
+    (base + slope * npc_level.max(0) as f64).round() as i32
+}
+
 impl NpcTemplateTable {
     pub fn load(root: &DataRoot) -> Self {
         let Ok(txt) = root.read_text(r"\settings\NpcS.txt") else {
@@ -128,15 +174,65 @@ impl NpcTemplateTable {
             let series = tab.get_int(row, "Series", 0);
             let level_script = tab.get(row, "LevelScript").unwrap_or("").trim().to_string();
             let walk_speed = tab.get_int(row, "WalkSpeed", 4);
+            let run_speed = tab.get_int(row, "RunSpeed", 10);
             let raw_attack_frame = tab.get_int(row, "AttackSpeed", 20);
             let attack_frame = if raw_attack_frame > 0 {
                 raw_attack_frame as u64
             } else {
                 20
             };
+            let raw_cast_frame = tab.get_int(row, "CastSpeed", 20);
+            let cast_frame = if raw_cast_frame > 0 {
+                raw_cast_frame as u64
+            } else {
+                20
+            };
             let vision_radius = tab.get_int(row, "VisionRadius", 400);
             let active_radius = tab.get_int(row, "ActiveRadius", 700);
-            let ai_mode = tab.get_int(row, "AIMode", 4);
+            let ai_mode = parse_pipe_base_int(tab.get(row, "AIMode").unwrap_or(""), 4);
+            let ai_params = [
+                parse_pipe_base_int(tab.get(row, "AIParam1").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam2").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam3").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam4").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam5").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam6").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam7").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam8").unwrap_or(""), 0),
+                parse_pipe_base_int(tab.get(row, "AIParam9").unwrap_or(""), 0),
+            ];
+            let ai_max_time = tab.get_int(row, "AIMaxTime", 25).clamp(0, 255) as u8;
+            let skill_cols = [
+                ("Skill1", "Level1"),
+                ("Skill2", "Level2"),
+                ("Skill3", "Level3"),
+                ("Skill4", "Level4"),
+            ];
+            let mut skills = [(0u16, 0i32); 4];
+            let mut skill_level_exprs = [String::new(), String::new(), String::new(), String::new()];
+            for (idx, (sk_col, lv_col)) in skill_cols.iter().enumerate() {
+                let id = parse_pipe_base_int(tab.get(row, sk_col).unwrap_or(""), 0);
+                let lv_expr = tab.get(row, lv_col).unwrap_or("").trim().to_string();
+                if (1..2000).contains(&id) {
+                    let base_lv = parse_pipe_base_int(&lv_expr, 1).max(0);
+                    skills[idx] = (id as u16, base_lv);
+                }
+                skill_level_exprs[idx] = lv_expr;
+            }
+            let aura_id = tab.get_int(row, "AuraSkillId", 0);
+            let aura_skill = if aura_id > 0 {
+                let lv = parse_pipe_base_int(tab.get(row, "AuraSkillLevel").unwrap_or(""), 0).max(0);
+                (aura_id as u16, lv)
+            } else {
+                (0, 0)
+            };
+            let passive_id = tab.get_int(row, "PasstSkillId", 0);
+            let passive_skill = if passive_id > 0 {
+                let lv = parse_pipe_base_int(tab.get(row, "PasstSkillLevel").unwrap_or(""), 0).max(0);
+                (passive_id as u16, lv)
+            } else {
+                (0, 0)
+            };
             let revive_frame = tab.get_int(row, "ReviveFrame", 0);
             let drop_rate_file = tab.get(row, "DropRateFile").unwrap_or("").trim().to_string();
             let treasure = tab.get_int(row, "Treasure", 0);
@@ -202,7 +298,9 @@ impl NpcTemplateTable {
                 params,
                 level_data,
                 walk_speed,
+                run_speed,
                 attack_frame,
+                cast_frame,
                 hurt_frame,
                 hit_recover,
                 phys_res_max,
@@ -213,6 +311,12 @@ impl NpcTemplateTable {
                 vision_radius,
                 active_radius,
                 ai_mode,
+                ai_params,
+                ai_max_time,
+                skills,
+                skill_level_exprs,
+                aura_skill,
+                passive_skill,
                 revive_ticks,
                 has_drops,
                 drop_rate_file,
@@ -224,6 +328,32 @@ impl NpcTemplateTable {
 
     pub fn get(&self, template_id: i32) -> Option<&NpcTemplate> {
         usize::try_from(template_id).ok().and_then(|idx| self.rows.get(idx))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiDecision {
+    Idle,
+    CommonAction,
+    ReturnToOrigin,
+    FollowAttack { skill_slot: usize },
+    SelfHealSkill(usize),
+    Flee(i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowAttackAction {
+    None,
+    CastSkill { skill_id: u16, skill_lv: i32 },
+    WalkTo { x: i32, y: i32 },
+}
+
+/// Hostility check using `pk::camp_relation` (`k71u`: select players & hostile bots by camp).
+#[inline]
+pub fn is_hostile_camp(npc_camp: Option<i32>, target_camp: i32) -> bool {
+    match npc_camp {
+        Some(c) => crate::pk::camp_relation(c, target_camp) == crate::pk::Relation::Enemy,
+        None => true,
     }
 }
 
@@ -258,6 +388,8 @@ impl NpcState {
 pub struct CombatStatus {
     pub slow_until: u64,
     pub stun_until: u64,
+    /// `KNpc::DoHurt` (`0x08099270`) stagger end tick (shared by PvE and PvP, `ecs8`).
+    pub hurt_until: u64,
     pub poison_ticks: u16,
     pub poison_dmg: i32,
     pub next_poison_tick: u64,
@@ -271,18 +403,57 @@ impl CombatStatus {
         *self = Self::default();
     }
 
+    /// Returns `true` when stunned or staggered (`DoHurt`), blocking move/cast/attack.
+    #[inline]
+    pub fn is_locked(&self, now: u64) -> bool {
+        now < self.stun_until || now < self.hurt_until
+    }
+
+    /// Mirrors `KNpc::DoHurt` (`jx_linux_y` `0x08099270`, SHXT scope):
+    /// shared by both players (`Role`) and monsters (`NpcInstance`).
+    /// - ignored if already hurt, dead, or `hit_recover >= 100`
+    /// - triggers with 50% chance (`g_Random(100) > 49`)
+    /// - duration is `(hurt_frame * (100 - hit_recover) / 100).max(1)` frames
+    pub fn try_do_hurt(
+        &mut self,
+        now: u64,
+        hurt_frame: i32,
+        hit_recover: i32,
+        is_dead: bool,
+        seed: u64,
+    ) -> bool {
+        if is_dead || now < self.hurt_until || hit_recover >= 100 {
+            return false;
+        }
+        if rng_percent(seed) < 50 {
+            return false;
+        }
+        let frames = (hurt_frame.max(1) * (100 - hit_recover) / 100).max(1) as u64;
+        self.hurt_until = now + frames;
+        true
+    }
+
     pub fn prune_curses(&mut self, now: u64) {
         if !self.curses.is_empty() {
             self.curses.retain(|c| now < c.until_tick);
         }
     }
 
+    /// Applies or refreshes a curse/debuff (`KNpc::SetStateSkillEffect` `0x080a11b0`).
+    /// - If an active curse with the same `skill_id` has a strictly higher `level`, ignore.
+    /// - Same `level` refreshes duration; higher `level` upgrades.
+    /// - Does NOT retroactively modify running `m_PoisonState` (`poison_ticks`).
     pub fn apply_curse(&mut self, now: u64, curse: &crate::player::EvaluatedCurse) {
         self.prune_curses(now);
-        let old_reduce = self.poison_time_reduce_p(now).clamp(-300, 95);
+        if let Some(existing) = self.curses.iter().find(|c| c.skill_id == curse.skill_id) {
+            if curse.level < existing.level {
+                return;
+            }
+        }
         self.curses.retain(|c| c.skill_id != curse.skill_id);
         self.curses.push(NpcCurseState {
             skill_id: curse.skill_id,
+            level: curse.level,
             state_special_id: curse.state_special_id,
             until_tick: now.saturating_add(curse.duration_frames.max(18)),
             poison_time_reduce_p: curse.poison_time_reduce_p,
@@ -297,16 +468,22 @@ impl CombatStatus {
             def_add: curse.def_add,
             walk_speed_p: curse.walk_speed_p,
         });
-        if self.poison_ticks > 0 {
-            let new_reduce = self.poison_time_reduce_p(now).clamp(-300, 95);
-            if new_reduce < old_reduce {
-                let old_mult = (100 - old_reduce).max(1) as u64;
-                let new_mult = (100 - new_reduce).max(1) as u64;
-                let scaled =
-                    ((self.poison_ticks as u64).saturating_mul(new_mult) + old_mult - 1) / old_mult;
-                self.poison_ticks = scaled.clamp(self.poison_ticks as u64, 2000) as u16;
-            }
-        }
+    }
+
+    pub fn curse_def_add(&self, now: u64) -> i32 {
+        self.curses
+            .iter()
+            .filter(|c| now < c.until_tick)
+            .map(|c| c.def_add)
+            .sum()
+    }
+
+    pub fn curse_walk_speed_p(&self, now: u64) -> i32 {
+        self.curses
+            .iter()
+            .filter(|c| now < c.until_tick)
+            .map(|c| c.walk_speed_p)
+            .sum()
     }
 
     pub fn poison_time_reduce_p(&self, now: u64) -> i32 {
@@ -435,6 +612,119 @@ impl CombatStatus {
     }
 }
 
+/// Shared damage return (`magic_meleedamagereturn_v/_p`, `magic_rangedamagereturn_v/_p`)
+/// used by both PvE (monster-vs-player) and PvP (`pk::strike`).
+#[inline]
+pub fn calc_damage_return(flat: i32, pct: i32, dmg: i32) -> i32 {
+    flat.max(0) + dmg.max(0) * pct.max(0) / 100
+}
+
+/// Shared resistance cap (`0x5f = 95`) verified in `KNpc::CalcDamage` (`0x0809e790`)
+/// and `KNpc::CalcCurRes` (`0x08090320`). Shared by both PvE and PvP (`5ufx`).
+pub const MAX_RESIST_CAP: i32 = 95;
+/// Shared lower bound for resistance after curses and five-element counter reduction.
+pub const MIN_RESIST_FLOOR: i32 = -150;
+
+/// Shared per-channel resistance mitigation used by both PvE (`NpcInstance`) and PvP (`Role`).
+///
+/// Mirrors `KNpc::CalcDamage` (`0x0809e790`) + `KNpc::CalcCurRes` (`0x08090320`).
+#[inline]
+pub fn mitigate_channel(
+    raw_dmg: i32,
+    base_res: i32,
+    curse_delta: i32,
+    series_delta: i32,
+    min_res: i32,
+    max_res: i32,
+) -> i32 {
+    let mut res = base_res + curse_delta + series_delta;
+    if res > max_res {
+        res = ((res - max_res) * (MAX_RESIST_CAP - max_res)) / 400 + max_res;
+    }
+    let res = res.clamp(min_res, MAX_RESIST_CAP);
+    ((raw_dmg.max(1) as i64 * (100 - res) as i64) / 100).max(1) as i32
+}
+
+/// Shared element effect application (`slow`, `poison`, `stun`) used by both PvE and PvP.
+///
+/// Mirrors the status side-effects in `KNpc::ReceiveDamage` (`0x080a1dd0`).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_hit_element_effects(
+    status: &mut CombatStatus,
+    now: u64,
+    caster_acct: &str,
+    eval: &crate::player::EvaluatedSkillDamage,
+    elem: Option<crate::player::SkillElement>,
+    skill_lv: i32,
+    freeze_reduce_pct: i32,
+    stun_reduce_pct: i32,
+    poison_reduce_pct: i32,
+    poison_dmg_reduce: i32,
+    eq_poison_dmg: i32,
+    default_poison_ticks: u16,
+    default_poison_interval: u64,
+    default_light_stun_frames: u64,
+    seed: u64,
+) {
+    // Cold slow: do not refresh while already slowed (`7hc7`, `0x08092810` / `0x080ae930`).
+    if eval.slow_frames > 0 && now >= status.slow_until {
+        let scaled = status.scale_freeze_time(eval.slow_frames, now);
+        let t = apply_time_reduce(scaled, freeze_reduce_pct);
+        if t > 0 {
+            status.slow_until = now + t;
+        }
+    }
+
+    // Skill poison (either when element is Poison or when `eval.poison_dmg > 0`).
+    if elem == Some(crate::player::SkillElement::Poison) || eval.poison_dmg > 0 {
+        let d2 = if eval.poison_dmg > 0 {
+            eval.poison_dmg
+        } else if elem == Some(crate::player::SkillElement::Poison) {
+            (15 + skill_lv * 3).max(10)
+        } else {
+            0
+        };
+        if d2 > 0 {
+            let ticks = if eval.poison_ticks > 0 {
+                eval.poison_ticks as u16
+            } else {
+                default_poison_ticks.max(1)
+            };
+            let interval = if eval.poison_interval > 0 {
+                eval.poison_interval
+            } else {
+                default_poison_interval.max(1)
+            };
+            status.apply_poison_mix(now, caster_acct, d2, ticks, interval, poison_reduce_pct);
+        }
+    }
+    if eq_poison_dmg > 0 {
+        let c2 = (10u64 * (100 - eval.poison_enh.clamp(0, 99)) as u64 / 100).max(1);
+        let ticks = 60u64.div_ceil(c2).clamp(1, 2000) as u16;
+        status.apply_poison_mix(now, caster_acct, eq_poison_dmg, ticks, c2, poison_reduce_pct);
+    }
+    if poison_dmg_reduce > 0 {
+        status.apply_poison_damage_reduce(poison_dmg_reduce);
+    }
+
+    // Stun (skill stun, equipment stun roll, or PvE lightning default stun).
+    let eq_stun = roll_stun_frames(eval.stun_pct, 18, seed ^ 0x57A1);
+    let mut stun_frames = eval.stun_frames.max(eq_stun);
+    if stun_frames == 0 && elem == Some(crate::player::SkillElement::Light) {
+        stun_frames = default_light_stun_frames;
+    }
+    if stun_frames > 0 {
+        let scaled = status.scale_stun_time(stun_frames, now);
+        let t = apply_time_reduce(scaled, stun_reduce_pct);
+        status.stun_until = status.stun_until.max(now + t.max(1));
+    }
+}
+
+#[inline]
+fn apply_time_reduce(frames: u64, reduce_pct: i32) -> u64 {
+    frames * (100 - reduce_pct.clamp(0, 100)) as u64 / 100
+}
+
 /// `defMAX_CALC_EXP_NUM` in `KNpcDeathCalcExp.h:13` (`0x24 / 0xc = 3` in `jx_linux_y`).
 pub const MAX_CALC_EXP_NUM: usize = 3;
 
@@ -550,12 +840,25 @@ pub struct NpcInstance {
     pub min_dmg: i32,
     pub max_dmg: i32,
     pub walk_speed: i32,
+    pub run_speed: i32,
     /// `NpcS.txt` `AttackSpeed` (frames between attacks at 18 FPS).
     pub attack_frame: u64,
+    /// `NpcS.txt` `CastSpeed` (frames between casts at 18 FPS).
+    pub cast_frame: u64,
     /// Authentic `NpcS.txt` `AIMode`: `1..=3` = aggressive (auto-aggro in `vision_radius`), `4..=6` = passive.
     pub ai_mode: i32,
+    /// `NpcS.txt` `AIParam1..AIParam9`.
+    pub ai_params: [i32; 9],
+    /// `NpcS.txt` `AIMaxTime`.
+    pub ai_max_time: u8,
     pub vision_radius: i32,
     pub active_radius: i32,
+    /// Mirrors `KNpc::m_CurrentActiveRadius` used by `KNpcAI::CommonAction` / `KeepActiveRange`.
+    pub current_active_radius: i32,
+    /// Resolved `Skill1/Level1 .. Skill4/Level4` for this NPC instance's level.
+    pub skills: [(u16, i32); 4],
+    pub aura_skill: (u16, i32),
+    pub passive_skill: (u16, i32),
     pub phys_res: i32,
     pub fire_res: i32,
     pub cold_res: i32,
@@ -599,14 +902,8 @@ pub struct NpcInstance {
     pub next_attack_tick: u64,
     pub patrol_target: Option<(i32, i32)>,
     pub next_patrol_tick: u64,
-    pub slow_until: u64,
-    pub stun_until: u64,
-    pub poison_ticks: u16,
-    pub poison_dmg: i32,
-    pub next_poison_tick: u64,
-    pub poison_interval: u64,
-    pub poison_caster: Option<String>,
-    pub curses: Vec<NpcCurseState>,
+    /// Shared combat status (slow, stun, poison DoT, curses) used identically for PvE and PvP (`q32w`).
+    pub status: CombatStatus,
     pub death_calc_exp: NpcDeathCalcExp,
     /// Per-instance camp override set by Lua `SetNpcCurCamp`.
     pub cur_camp: Option<i32>,
@@ -616,6 +913,7 @@ pub struct NpcInstance {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NpcCurseState {
     pub skill_id: u16,
+    pub level: i32,
     pub state_special_id: u16,
     pub until_tick: u64,
     pub poison_time_reduce_p: i32,
@@ -653,6 +951,288 @@ impl NpcInstance {
             && self.active_radius > 0
     }
 
+    /// Mirrors `KNpcAI::CommonAction` (`jx_linux_y` `0x080a6210`).
+    /// Returns `None` for `do_stand` (`kind == 3`, dialog NPC), or `Some((tx, ty))` for `do_walk`.
+    pub fn common_action(&self, rng: &mut impl FnMut(u32) -> u32) -> Option<(i32, i32)> {
+        if self.kind == 3 {
+            return None;
+        }
+        let mut off_x = 0i32;
+        let mut off_y = 0i32;
+        if rng(100) > 79 {
+            let half = (self.current_active_radius / 2).max(1) as u32;
+            let mut rx = rng(half) as i32;
+            let mut ry = rng(half) as i32;
+            if (rx & 1) != 0 {
+                rx = -rx;
+            }
+            if (ry & 1) != 0 {
+                ry = -ry;
+            }
+            off_x = rx;
+            off_y = ry;
+        }
+        Some((self.spawn_x + off_x, self.spawn_y + off_y))
+    }
+
+    /// Mirrors `KNpcAI::KeepActiveRange` (`jx_linux_y` `0x080a64a0`).
+    /// Returns `Some((spawn_x, spawn_y))` when the NPC must walk back to origin (`TRUE`),
+    /// or `None` when inside active range (`FALSE`, resetting `current_active_radius = active_radius`).
+    pub fn keep_active_range(&mut self) -> Option<(i32, i32)> {
+        let dx = (self.spawn_x - self.x) as i64;
+        let dy = (self.spawn_y - self.y) as i64;
+        let dist_sq = dx * dx + dy * dy;
+        let act = self.active_radius as i64;
+        if dist_sq > act * act {
+            self.current_active_radius = self.active_radius >> 1;
+        }
+        let cur_act = self.current_active_radius as i64;
+        if dist_sq > cur_act * cur_act {
+            return Some((self.spawn_x, self.spawn_y));
+        }
+        self.current_active_radius = self.active_radius;
+        None
+    }
+
+    /// Mirrors `KNpcAI::Flee` (`jx_linux_y` `0x080a6330`).
+    /// Computes the exact flee walk destination `(tx, ty)` away from `(threat_x, threat_y)`.
+    pub fn flee_target(&self, threat_x: i32, threat_y: i32) -> (i32, i32) {
+        let x1 = self.x as i64;
+        let y1 = self.y as i64;
+        let denom = x1 + 1 + y1;
+        let ratio = if denom != 0 { (x1 << 10) / denom } else { 512 };
+        let x_heft = ((ratio * 100) >> 10) as i32;
+        let y_heft = (((0x400 - ratio) * 100) >> 10) as i32;
+        let tx = if threat_x < self.x {
+            self.x + x_heft
+        } else {
+            self.x - x_heft
+        };
+        let ty = if threat_y < self.y {
+            self.y + y_heft
+        } else {
+            self.y - y_heft
+        };
+        (tx, ty)
+    }
+
+    /// Decision emitted by `KNpcAI::ProcessAIType01..06` (`re/dump/jx_linux_y`).
+    pub fn process_ai_type(
+        &mut self,
+        has_target: bool,
+        enemy_dist_sq: i64,
+        attack_range_sq: i64,
+        threat_x: i32,
+        threat_y: i32,
+        ai_add_life_time: &mut i32,
+        rng: &mut impl FnMut(u32) -> u32,
+    ) -> AiDecision {
+        // Types 1..=3 scan for enemies in `KeepActiveRange`; 4..=6 stay idle until aggroed.
+        if !has_target {
+            if self.ai_mode >= 4 {
+                let p0 = self.ai_params[0];
+                if p0 > 0 && (rng(100) as i32) < p0 {
+                    return AiDecision::CommonAction;
+                }
+                return AiDecision::Idle;
+            }
+            if self.keep_active_range().is_some() {
+                return AiDecision::ReturnToOrigin;
+            }
+            let p0 = self.ai_params[0];
+            if p0 > 0 && (rng(100) as i32) < p0 {
+                return AiDecision::CommonAction;
+            }
+            return AiDecision::Idle;
+        }
+
+        if self.keep_active_range().is_some() {
+            return AiDecision::ReturnToOrigin;
+        }
+
+        let hp_max = self.hp_max.max(1) as i64;
+        let hp_pct = (self.hp as i64 * 100) / hp_max;
+        let p = &self.ai_params;
+
+        // Low-HP branch for Types 2/5 (self-heal or flee) and Types 3/6 (skill 1 or flee).
+        match self.ai_mode {
+            2 | 5 => {
+                if hp_pct < p[1] as i64 && (rng(100) as i32) < p[2] {
+                    // Note: `p[9]` is `AIParam10` in original C++ (default 0 when absent in 9-param npcs.txt).
+                    let max_heals = 0;
+                    if *ai_add_life_time < max_heals && (rng(100) as i32) < p[3] {
+                        *ai_add_life_time += 1;
+                        return AiDecision::SelfHealSkill(1);
+                    }
+                    let (fx, fy) = self.flee_target(threat_x, threat_y);
+                    return AiDecision::Flee(fx, fy);
+                }
+            }
+            3 | 6 => {
+                if hp_pct < p[1] as i64 && (rng(100) as i32) < p[2] {
+                    if (rng(100) as i32) < p[3] {
+                        return AiDecision::FollowAttack { skill_slot: 1 };
+                    }
+                    let (fx, fy) = self.flee_target(threat_x, threat_y);
+                    return AiDecision::Flee(fx, fy);
+                }
+            }
+            _ => {}
+        }
+
+        // Distance vs attack range (`m_AiParam[10]` in C++, passed as `attack_range_sq`).
+        let is_type_1_or_4 = matches!(self.ai_mode, 1 | 4);
+        if enemy_dist_sq > attack_range_sq {
+            let r = rng(100) as i32;
+            let (stand_p, roam_p) = if is_type_1_or_4 {
+                (p[5], p[6])
+            } else {
+                (p[7], p[8])
+            };
+            if r < stand_p {
+                return AiDecision::Idle;
+            }
+            if r < stand_p + roam_p {
+                return AiDecision::CommonAction;
+            }
+            return AiDecision::FollowAttack { skill_slot: 0 };
+        }
+
+        // In range: pick skill slot weighted by `AIParam`.
+        let r = rng(100) as i32;
+        let slot = if is_type_1_or_4 {
+            if r < p[1] {
+                1
+            } else if r < p[1] + p[2] {
+                2
+            } else if r < p[1] + p[2] + p[3] {
+                3
+            } else if r < p[1] + p[2] + p[3] + p[4] {
+                4
+            } else {
+                return AiDecision::Idle;
+            }
+        } else if r < p[4] {
+            2
+        } else if r < p[4] + p[5] {
+            3
+        } else if r < p[4] + p[5] + p[6] {
+            4
+        } else {
+            return AiDecision::Idle;
+        };
+
+        if self.skills[slot - 1].0 == 0 {
+            AiDecision::CommonAction
+        } else {
+            AiDecision::FollowAttack { skill_slot: slot }
+        }
+    }
+
+    /// Mirrors `KNpcAI::CheckAttackTarget` (`jx_linux_y` `0x080a3640`).
+    /// Switches aggro to `last_damage_acct` for fighting monsters (`kind == 0`), and clears
+    /// aggro if the target is dead or a peaceful player (`fight_mode == 0`).
+    pub fn check_attack_target(
+        &mut self,
+        last_damage_acct: Option<&str>,
+        target_dead: bool,
+        target_is_player_peaceful: bool,
+    ) {
+        if self.kind == 0 {
+            if let Some(attacker) = last_damage_acct {
+                if self.aggro.as_deref() != Some(attacker) {
+                    self.aggro = Some(attacker.to_string());
+                }
+            }
+        }
+        if target_dead || target_is_player_peaceful {
+            self.aggro = None;
+        }
+    }
+
+    /// Mirrors `KNpcAI::KeepAttackRange` (`jx_linux_y` `0x080a7020`).
+    /// Returns a walk coordinate around `(enemy_x, enemy_y)` at distance `range`.
+    pub fn keep_attack_range(
+        &self,
+        enemy_x: i32,
+        enemy_y: i32,
+        range: i32,
+        quadrant: u32,
+    ) -> (i32, i32) {
+        let dx = (enemy_x - self.x) as f64;
+        let dy = (enemy_y - self.y) as f64;
+        let dist = dx.hypot(dy);
+        let (mut ox, mut oy) = if dist > 0.0 {
+            (
+                (dx / dist * range as f64).round() as i32,
+                (dy / dist * range as f64).round() as i32,
+            )
+        } else {
+            (range, 0)
+        };
+        match quadrant % 4 {
+            1 => ox = -ox,
+            2 => oy = -oy,
+            3 => {
+                ox = -ox;
+                oy = -oy;
+            }
+            _ => {}
+        }
+        (enemy_x + ox, enemy_y + oy)
+    }
+
+    /// Mirrors `KNpcAI::FollowAttack` (`jx_linux_y` `0x080a72c0`).
+    /// Selects `skill_slot` (1..=4, or first non-zero skill when 0) and casts from range when
+    /// within both `attack_radius` and `vision_radius`, otherwise steps closer or repositions.
+    #[allow(clippy::too_many_arguments)]
+    pub fn follow_attack(
+        &self,
+        enemy_x: i32,
+        enemy_y: i32,
+        skill_slot: usize,
+        attack_radius: i32,
+        enemy_dead: bool,
+        enemy_hidden: bool,
+        quadrant: u32,
+    ) -> FollowAttackAction {
+        if enemy_dead {
+            return FollowAttackAction::None;
+        }
+        let dx = (enemy_x - self.x) as i64;
+        let dy = (enemy_y - self.y) as i64;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq <= 0x400 {
+            let (wx, wy) =
+                self.keep_attack_range(enemy_x, enemy_y, self.walk_speed + 0x20, quadrant);
+            return FollowAttackAction::WalkTo { x: wx, y: wy };
+        }
+        let atk_r = attack_radius.max(32) as i64;
+        let vis_r = self.vision_radius.max(32) as i64;
+        if dist_sq < atk_r * atk_r && dist_sq < vis_r * vis_r && !enemy_hidden {
+            let chosen = if (1..=4).contains(&skill_slot) && self.skills[skill_slot - 1].0 > 0 {
+                self.skills[skill_slot - 1]
+            } else {
+                self.skills
+                    .iter()
+                    .copied()
+                    .find(|(id, _)| *id > 0)
+                    .unwrap_or((0, 0))
+            };
+            if chosen.0 > 0 {
+                return FollowAttackAction::CastSkill {
+                    skill_id: chosen.0,
+                    skill_lv: chosen.1.max(1),
+                };
+            }
+        }
+        let dist = (dist_sq as f64).sqrt().max(1.0);
+        let half_r = atk_r.min(vis_r) as f64 / 2.0;
+        let wx = enemy_x - ((dx as f64 / dist) * half_r).round() as i32;
+        let wy = enemy_y - ((dy as f64 / dist) * half_r).round() as i32;
+        FollowAttackAction::WalkTo { x: wx, y: wy }
+    }
+
     pub fn visible_at(&self, now: u64) -> bool {
         match self.state {
             NpcState::Dead { death_tick, revive_at } => {
@@ -663,102 +1243,42 @@ impl NpcInstance {
         }
     }
 
-    /// Apply or refresh a curse/debuff on this NPC (replaces any existing instance of the same `skill_id`).
-    /// When a curse strengthens poison duration (e.g. Vạn Độc Thực Tâm `poisontimereduce_p = -100..-200`),
-    /// any currently running `poison_ticks` is also extended proportionally so the player sees the effect
-    /// immediately regardless of whether they poisoned before or after casting the curse.
+    /// Apply or refresh a curse/debuff on this NPC (delegates to shared `CombatStatus`).
     pub fn apply_curse(&mut self, now: u64, curse: &crate::player::EvaluatedCurse) {
-        self.prune_curses(now);
-        let old_reduce = self.poison_time_reduce_p(now).clamp(-300, 95);
-        self.curses.retain(|c| c.skill_id != curse.skill_id);
-        self.curses.push(NpcCurseState {
-            skill_id: curse.skill_id,
-            state_special_id: curse.state_special_id,
-            until_tick: now.saturating_add(curse.duration_frames.max(18)),
-            poison_time_reduce_p: curse.poison_time_reduce_p,
-            freeze_time_reduce_p: curse.freeze_time_reduce_p,
-            stun_time_reduce_p: curse.stun_time_reduce_p,
-            poison_res_p: curse.poison_res_p,
-            fire_res_p: curse.fire_res_p,
-            cold_res_p: curse.cold_res_p,
-            light_res_p: curse.light_res_p,
-            phys_res_p: curse.phys_res_p,
-            all_res_p: curse.all_res_p,
-            def_add: curse.def_add,
-            walk_speed_p: curse.walk_speed_p,
-        });
-        if self.poison_ticks > 0 {
-            let new_reduce = self.poison_time_reduce_p(now).clamp(-300, 95);
-            if new_reduce < old_reduce {
-                let old_mult = (100 - old_reduce).max(1) as u64;
-                let new_mult = (100 - new_reduce).max(1) as u64;
-                let scaled = ((self.poison_ticks as u64).saturating_mul(new_mult) + old_mult - 1) / old_mult;
-                self.poison_ticks = scaled.clamp(self.poison_ticks as u64, 2000) as u16;
-            }
-        }
+        self.status.apply_curse(now, curse);
     }
 
     pub fn prune_curses(&mut self, now: u64) {
-        if !self.curses.is_empty() {
-            self.curses.retain(|c| now < c.until_tick);
-        }
+        self.status.prune_curses(now);
     }
 
-    pub fn poison_time_reduce_p(&self, now: u64) -> i32 {
-        self.curses
-            .iter()
-            .filter(|c| now < c.until_tick)
-            .map(|c| c.poison_time_reduce_p)
-            .sum()
-    }
-
-    pub fn freeze_time_reduce_p(&self, now: u64) -> i32 {
-        self.curses
-            .iter()
-            .filter(|c| now < c.until_tick)
-            .map(|c| c.freeze_time_reduce_p)
-            .sum()
-    }
-
-    pub fn stun_time_reduce_p(&self, now: u64) -> i32 {
-        self.curses
-            .iter()
-            .filter(|c| now < c.until_tick)
-            .map(|c| c.stun_time_reduce_p)
-            .sum()
-    }
-
-    /// Mirrors `KNpc.cpp:2435`: `m_PoisonState.nTime = m_PoisonState.nTime * (100 - m_CurrentPoisonTimeReducePercent) / 100`.
-    /// With Vạn Độc Thực Tâm (`poisontimereduce_p = -100..-200`), poison duration scales 2x..3x.
     pub fn scale_poison_time(&self, base_frames: u64, now: u64) -> u64 {
-        let reduce = self.poison_time_reduce_p(now).clamp(-300, 95);
-        ((base_frames as i128 * (100 - reduce as i128)) / 100).max(1) as u64
+        self.status.scale_poison_time(base_frames, now)
     }
 
     pub fn scale_freeze_time(&self, base_frames: u64, now: u64) -> u64 {
-        let reduce = self.freeze_time_reduce_p(now).clamp(-300, 95);
-        ((base_frames as i128 * (100 - reduce as i128)) / 100).max(1) as u64
-    }
-
-    pub fn scale_stun_time(&self, base_frames: u64, now: u64) -> u64 {
-        let reduce = self.stun_time_reduce_p(now).clamp(-300, 95);
-        ((base_frames as i128 * (100 - reduce as i128)) / 100).max(1) as u64
+        self.status.scale_freeze_time(base_frames, now)
     }
 
     pub fn active_curse_state_ids(&self, now: u64) -> Vec<u16> {
-        let mut ids = Vec::new();
-        for c in &self.curses {
-            if now < c.until_tick && c.state_special_id > 0 && !ids.contains(&c.state_special_id) {
-                ids.push(c.state_special_id);
-            }
-        }
-        ids
+        self.status.active_curse_state_ids(now)
     }
 
     /// Apply elemental or physical resistance (`NpcGoldTemplate.txt`: 50% all-res, 100% single-element capped at 90% so mono-element skills still deal ≥1),
     /// plus any active curse resistance modifiers (e.g. Xuyên Tâm Độc Thích, Xích Diệm Thực Thiên, Đoạn Cân Hủ Cốt).
     pub fn apply_resist(&self, raw_dmg: i32, elem: Option<crate::player::SkillElement>) -> i32 {
+        self.apply_resist_with_delta(raw_dmg, elem, 0)
+    }
+
+    /// Applies resistance with an extra delta (e.g. `seriesdamage_p` five-element counter reduction).
+    pub fn apply_resist_with_delta(
+        &self,
+        raw_dmg: i32,
+        elem: Option<crate::player::SkillElement>,
+        extra_res_delta: i32,
+    ) -> i32 {
         let curse_delta: i32 = self
+            .status
             .curses
             .iter()
             .map(|c| {
@@ -779,9 +1299,41 @@ impl NpcInstance {
             Some(crate::player::SkillElement::Poison) => (self.poison_res, self.poison_res_max),
             None => (self.phys_res, self.phys_res_max),
         };
-        let cap = if res_max > 0 { res_max.min(95) } else { 95 };
-        let res = (base_res + curse_delta).clamp(-150, cap);
-        ((raw_dmg.max(1) as i64 * (100 - res) as i64) / 100).max(1) as i32
+        let cap = if res_max > 0 { res_max.min(MAX_RESIST_CAP) } else { MAX_RESIST_CAP };
+        mitigate_channel(raw_dmg, base_res, curse_delta, extra_res_delta, MIN_RESIST_FLOOR, cap)
+    }
+
+    /// Mirrors `KNpc::ReceiveDamage` + `KNpc::CalcDamage` per channel with five-element counter
+    /// resistance reduction (`seriesdamage_p`). Returns `(mitigated_phys, mitigated_elem)`.
+    pub fn apply_split_resist_channels(
+        &self,
+        phys_dmg: i32,
+        elem_dmg: i32,
+        elem: Option<crate::player::SkillElement>,
+        atk_series: i32,
+        series_damage_p: i32,
+    ) -> (i32, i32) {
+        let series_delta = if series_damage_p > 0
+            && crate::player::series_counters(atk_series, self.series as i32)
+        {
+            -series_damage_p
+        } else {
+            0
+        };
+        let m_phys = if phys_dmg > 0 {
+            self.apply_resist_with_delta(phys_dmg, None, series_delta)
+        } else {
+            0
+        };
+        let m_elem = if elem_dmg > 0 {
+            match elem {
+                Some(_) => self.apply_resist_with_delta(elem_dmg, elem, series_delta),
+                None => self.apply_resist_with_delta(elem_dmg, None, series_delta),
+            }
+        } else {
+            0
+        };
+        (m_phys, m_elem)
     }
 
     /// Mirrors `KNpc::DoHurt` (`jx_linux_y` `0x08099270`, SHXT scope: strips post-SHXT
@@ -812,17 +1364,8 @@ impl NpcInstance {
         elem_dmg: i32,
         elem: Option<crate::player::SkillElement>,
     ) -> i32 {
-        let mut total = 0i32;
-        if phys_dmg > 0 {
-            total += self.apply_resist(phys_dmg, None);
-        }
-        if elem_dmg > 0 {
-            total += match elem {
-                Some(_) => self.apply_resist(elem_dmg, elem),
-                None => self.apply_resist(elem_dmg, None),
-            };
-        }
-        total.max(1)
+        let (mp, me) = self.apply_split_resist_channels(phys_dmg, elem_dmg, elem, -1, 0);
+        (mp + me).max(1)
     }
 
     /// Mirrors `KNpcGold::RecoverBackData()` (`KNpc.cpp:1076`): revert elite/gold monster back to base stats on death.
@@ -999,8 +1542,25 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
             let light_res_max = tpl.map(|t| t.light_res_max).unwrap_or(0);
             let poison_res_max = tpl.map(|t| t.poison_res_max).unwrap_or(0);
             let ai_mode = tpl.map(|t| t.ai_mode).unwrap_or(4);
+            let run_speed = tpl.map(|t| t.run_speed).unwrap_or(10);
+            let cast_frame = tpl.map(|t| t.cast_frame).unwrap_or(20);
+            let ai_params = tpl.map(|t| t.ai_params).unwrap_or([0; 9]);
+            let ai_max_time = tpl.map(|t| t.ai_max_time).unwrap_or(25);
             let vision_radius = tpl.map(|t| t.vision_radius).unwrap_or(400);
             let active_radius = tpl.map(|t| t.active_radius).unwrap_or(700);
+            let skills = if let Some(t) = tpl {
+                let mut resolved = t.skills;
+                for (idx, (id, base_lv)) in resolved.iter_mut().enumerate() {
+                    if *id > 0 {
+                        *base_lv = eval_pipe_level_expr(&t.skill_level_exprs[idx], lv as i32, *base_lv).max(1);
+                    }
+                }
+                resolved
+            } else {
+                [(0, 0); 4]
+            };
+            let aura_skill = tpl.map(|t| t.aura_skill).unwrap_or((0, 0));
+            let passive_skill = tpl.map(|t| t.passive_skill).unwrap_or((0, 0));
             let has_drops = tpl.is_some_and(|t| t.has_drops);
             let treasure = tpl.map(|t| t.treasure).unwrap_or(0);
             let series = tpl.map(|t| t.series.clamp(0, 4) as u8).unwrap_or(0);
@@ -1032,10 +1592,18 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                 min_dmg: stats.min_dmg,
                 max_dmg: stats.max_dmg,
                 walk_speed,
+                run_speed,
                 attack_frame,
+                cast_frame,
                 ai_mode,
+                ai_params,
+                ai_max_time,
                 vision_radius,
                 active_radius,
+                current_active_radius: active_radius,
+                skills,
+                aura_skill,
+                passive_skill,
                 phys_res: stats.phys_res,
                 fire_res: stats.fire_res,
                 cold_res: stats.cold_res,
@@ -1079,14 +1647,7 @@ pub fn build_npcs(root: &DataRoot, maps: &[LoadedMap], templates: &NpcTemplateTa
                 next_attack_tick: 0,
                 patrol_target: None,
                 next_patrol_tick: 18 + ((next_id as u64 * 17) % 108),
-                slow_until: 0,
-                stun_until: 0,
-                poison_ticks: 0,
-                poison_dmg: 0,
-                next_poison_tick: 0,
-                poison_interval: 0,
-                poison_caster: None,
-                curses: Vec::new(),
+                status: crate::combat::CombatStatus::default(),
                 death_calc_exp: NpcDeathCalcExp::default(),
                 cur_camp: None,
             });
@@ -1106,10 +1667,26 @@ pub fn rng_percent(seed: u64) -> i32 {
 
 /// Mirrors `KNpc::CheckHitTarget`: `nPercent = AR * 100 / (AR + Def * (100 - ignore) / 100)`,
 /// clamped to `MIN_HIT_PERCENT` (5) .. `MAX_HIT_PERCENT` (95); 50% when `AR + Def == 0`.
+/// Mirrors `KNpc::CheckHitTarget` (`0x080951b0`):
+/// - `ar < 0`: always miss (`false`).
+/// - `def < 0`: hit chance is `95%`.
+/// - otherwise `pct = ar * 100 / (ar + defense)` (50 if denominator is 0), clamped to `[5, 95]`.
 pub fn check_hit_target(ar: i32, def: i32, ignore_def_pct: i32, seed: u64) -> bool {
-    let defense = def * (100 - ignore_def_pct.clamp(0, 100)) / 100;
-    let pct = if ar + defense == 0 { 50 } else { ar * 100 / (ar + defense) };
-    rng_percent(seed) < pct.clamp(5, 95)
+    if ar < 0 {
+        return false;
+    }
+    let pct = if def < 0 {
+        95
+    } else {
+        let defense = def * (100 - ignore_def_pct.clamp(0, 100)) / 100;
+        let denom = ar + defense;
+        if denom == 0 {
+            50
+        } else {
+            (ar * 100 / denom).clamp(5, 95)
+        }
+    };
+    rng_percent(seed) < pct
 }
 
 /// Deadly strike doubles the hit. The Minh Phụng dump stores `m_CurrentDeadlyStrike` and skill
@@ -1245,6 +1822,7 @@ pub struct NpcDeathEvent {
     pub exp: i32,
     pub hp_max: i32,
     pub npc_level: i16,
+    #[allow(dead_code)]
     pub npc_elite: u8,
     pub npc_name: String,
     pub npc_world: i32,
@@ -1315,13 +1893,13 @@ pub fn tick_npcs(
                     npc.aggro = None;
                     npc.patrol_target = None;
                     npc.next_patrol_tick = now + 54;
-                    npc.slow_until = 0;
-                    npc.stun_until = 0;
-                    npc.poison_ticks = 0;
-                    npc.poison_dmg = 0;
-                    npc.poison_interval = 0;
-                    npc.poison_caster = None;
-                    npc.curses.clear();
+                    npc.status.slow_until = 0;
+                    npc.status.stun_until = 0;
+                    npc.status.poison_ticks = 0;
+                    npc.status.poison_dmg = 0;
+                    npc.status.poison_interval = 0;
+                    npc.status.poison_caster = None;
+                    npc.status.curses.clear();
                     npc.death_calc_exp.clear();
                     npc.state = NpcState::Stand;
                     let seed = now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -1354,16 +1932,16 @@ pub fn tick_npcs(
 
         // Five-Elements Poison DoT (Độc sát) — runs every tick regardless of Hurt/Attack animation
         // so continuous hits or mob swings never pause poison damage.
-        if npc.poison_ticks > 0 && now >= npc.next_poison_tick {
-            let pdmg = npc.apply_resist(npc.poison_dmg, Some(crate::player::SkillElement::Poison));
-            npc.poison_ticks -= 1;
-            let iv = if npc.poison_interval > 0 { npc.poison_interval } else { 18 };
-            npc.next_poison_tick = now + iv;
-            let credit_acct = npc.aggro.clone().or_else(|| npc.poison_caster.clone());
-            if npc.poison_ticks == 0 {
-                npc.poison_dmg = 0;
-                npc.poison_interval = 0;
-                npc.poison_caster = None;
+        if npc.status.poison_ticks > 0 && now >= npc.status.next_poison_tick {
+            let pdmg = npc.apply_resist(npc.status.poison_dmg, Some(crate::player::SkillElement::Poison));
+            npc.status.poison_ticks -= 1;
+            let iv = if npc.status.poison_interval > 0 { npc.status.poison_interval } else { 18 };
+            npc.status.next_poison_tick = now + iv;
+            let credit_acct = npc.aggro.clone().or_else(|| npc.status.poison_caster.clone());
+            if npc.status.poison_ticks == 0 {
+                npc.status.poison_dmg = 0;
+                npc.status.poison_interval = 0;
+                npc.status.poison_caster = None;
             }
             if let Some(ref acct) = credit_acct {
                 let key = party_key_from(team_leaders, acct);
@@ -1382,7 +1960,7 @@ pub fn tick_npcs(
                     revive_at: now + npc.revive_ticks,
                 };
                 npc.aggro = None;
-                npc.poison_caster = None;
+                npc.status.poison_caster = None;
                 let damage_records = npc.death_calc_exp.take_entries();
                 if let Some(acct) = credit_acct {
                     let prev_temps = accounts
@@ -1424,7 +2002,7 @@ pub fn tick_npcs(
             continue;
         }
         // Five-Elements Lightning Stun (Lôi sát choáng)
-        if now < npc.stun_until {
+        if now < npc.status.stun_until {
             npc.state = NpcState::Stand;
             continue;
         }
@@ -1483,13 +2061,49 @@ pub fn tick_npcs(
                 continue;
             };
             let dist = scene_dist(npc.x, npc.y, role.x, role.y);
-            if dist <= 112.0 {
+            let skill_atk_radius = if npc.skills[0].0 > 0 {
+                player_tables
+                    .skill_def(npc.skills[0].0)
+                    .map(|d| d.attack_radius)
+                    .unwrap_or(112)
+                    .max(112)
+            } else {
+                112
+            };
+            let follow_action = npc.follow_attack(
+                role.x,
+                role.y,
+                1,
+                skill_atk_radius,
+                false,
+                false,
+                (now % 4) as u32,
+            );
+            let can_ranged_cast = matches!(follow_action, FollowAttackAction::CastSkill { .. }) && dist > 112.0;
+            if dist <= skill_atk_radius as f64 && (dist <= 112.0 || can_ranged_cast) {
                 if now >= npc.next_attack_tick {
-                    npc.next_attack_tick = now + npc.attack_frame.max(1);
+                    if let FollowAttackAction::CastSkill { skill_id, .. } = follow_action {
+                        if dist > 112.0 {
+                            let dx = (role.x - npc.x) as f32;
+                            let dy = (role.y - npc.y) as f32;
+                            let angle = dy.atan2(dx).rem_euclid(std::f32::consts::TAU);
+                            let dir = ((angle / (std::f32::consts::TAU / 8.0)).round() as i32).rem_euclid(8);
+                            role.pending_events.push(format!(
+                                "ncast {} {} {} {} {} {} {}",
+                                npc.id, skill_id, dir, npc.x, npc.y, role.x, role.y
+                            ));
+                            npc.next_attack_tick = now + npc.cast_frame.max(npc.attack_frame).max(1);
+                        } else {
+                            npc.next_attack_tick = now + npc.attack_frame.max(1);
+                        }
+                    } else {
+                        npc.next_attack_tick = now + npc.attack_frame.max(1);
+                    }
                     npc.state = NpcState::Attack { until: now + 10 };
                     role.last_combat_tick = now;
                     let seed = now ^ ((npc.id as u64) << 16);
-                    if check_hit_target(npc.ar, role.stats.defense(), 0, seed) {
+                    let eff_def = (role.stats.defense() + role.status.curse_def_add(now)).max(0);
+                    if check_hit_target(npc.ar, eff_def, 0, seed) {
                         let eb = role.stats.compute_equip_bonuses();
                         let (rphy, _, _, _, _) = role.stats.resistances(player_tables);
                         let raw = damage_roll(npc.min_dmg, npc.max_dmg, seed ^ 0x55AA);
@@ -1512,7 +2126,7 @@ pub fn tick_npcs(
                             }
                             // `magic_meleedamagereturn_v/_p`: attacker takes unresisted magic damage
                             // `flat + damage * pct / 100` (NPC hits are melee).
-                            let reflect = eb.melee_ret.max(0) + dmg * eb.melee_ret_pct.max(0) / 100;
+                            let reflect = calc_damage_return(eb.melee_ret, eb.melee_ret_pct, dmg);
                             if reflect > 0 && npc.hp > 0 {
                                 if let Some(ref acct) = npc.aggro.clone() {
                                     let key = party_key_from(team_leaders, acct);
@@ -1615,10 +2229,13 @@ pub fn tick_npcs(
                 npc.y,
                 role.x,
                 role.y,
-                if now < npc.slow_until {
-                    (npc.walk_speed.max(5) / 2).max(2)
-                } else {
-                    npc.walk_speed.max(5)
+                {
+                    let spd = (npc.walk_speed.max(5) * (100 + npc.status.curse_walk_speed_p(now)).clamp(10, 300) / 100).max(1);
+                    if now < npc.status.slow_until {
+                        (spd / 2).max(2)
+                    } else {
+                        spd
+                    }
                 },
                 npc.world,
                 obstacles,
@@ -1820,10 +2437,18 @@ mod tests {
             min_dmg: 10,
             max_dmg: 20,
             walk_speed: 6,
+            run_speed: 10,
             attack_frame: 20,
+            cast_frame: 20,
             ai_mode,
+            ai_params: [0; 9],
+            ai_max_time: 25,
             vision_radius: 400,
             active_radius: 700,
+            current_active_radius: 700,
+            skills: [(0, 0); 4],
+            aura_skill: (0, 0),
+            passive_skill: (0, 0),
             can_be_gold: false,
             elite: 0,
             gold_type: None,
@@ -1870,14 +2495,7 @@ mod tests {
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 999,
-            slow_until: 0,
-            stun_until: 0,
-            poison_ticks: 0,
-            poison_dmg: 0,
-            next_poison_tick: 0,
-            poison_interval: 0,
-            poison_caster: None,
-            curses: Vec::new(),
+            status: crate::combat::CombatStatus::default(),
             death_calc_exp: Default::default(),
             cur_camp: None,
         };
@@ -2013,10 +2631,18 @@ pc\战斗_wul20_罗宵七鬼.lua".into(),
             min_dmg: 10,
             max_dmg: 20,
             walk_speed: 6,
+            run_speed: 10,
             attack_frame: 20,
+            cast_frame: 20,
             ai_mode: 3,
+            ai_params: [0; 9],
+            ai_max_time: 25,
             vision_radius: 400,
             active_radius: 700,
+            current_active_radius: 700,
+            skills: [(0, 0); 4],
+            aura_skill: (0, 0),
+            passive_skill: (0, 0),
             can_be_gold: false,
             elite: 0,
             gold_type: None,
@@ -2063,14 +2689,17 @@ pc\战斗_wul20_罗宵七鬼.lua".into(),
             next_attack_tick: 999,
             patrol_target: None,
             next_patrol_tick: 999,
-            slow_until: 0,
-            stun_until: 0,
-            poison_ticks: 2,
-            poison_dmg: 25,
-            next_poison_tick: 100,
-            poison_interval: 18,
-            poison_caster: Some("matansat".into()),
-            curses: Vec::new(),
+            status: CombatStatus {
+                slow_until: 0,
+                stun_until: 0,
+                hurt_until: 0,
+                poison_ticks: 2,
+                poison_dmg: 25,
+                next_poison_tick: 100,
+                poison_interval: 18,
+                poison_caster: Some("matansat".into()),
+                curses: Vec::new(),
+            },
             death_calc_exp: Default::default(),
             cur_camp: None,
         };
@@ -2157,10 +2786,18 @@ pc\战斗_wul20_罗宵七鬼.lua"
             min_dmg: 10,
             max_dmg: 20,
             walk_speed: 4,
+            run_speed: 10,
             attack_frame: 20,
+            cast_frame: 20,
             ai_mode: 4,
+            ai_params: [0; 9],
+            ai_max_time: 25,
             vision_radius: 400,
             active_radius: 700,
+            current_active_radius: 700,
+            skills: [(0, 0); 4],
+            aura_skill: (0, 0),
+            passive_skill: (0, 0),
             phys_res: 0,
             fire_res: 0,
             cold_res: 0,
@@ -2204,14 +2841,7 @@ pc\战斗_wul20_罗宵七鬼.lua"
             next_attack_tick: 999,
             patrol_target: None,
             next_patrol_tick: 999,
-            slow_until: 0,
-            stun_until: 0,
-            poison_ticks: 0,
-            poison_dmg: 0,
-            next_poison_tick: 0,
-            poison_interval: 0,
-            poison_caster: None,
-            curses: Vec::new(),
+            status: crate::combat::CombatStatus::default(),
             death_calc_exp: Default::default(),
             cur_camp: None,
         };
@@ -2242,13 +2872,14 @@ pc\战斗_wul20_罗宵七鬼.lua"
         // Casting Vạn Độc Thực Tâm on an ALREADY poisoned mob immediately extends remaining poison_ticks,
         // and Poison DoT must tick even while the NPC is in Hurt or Attack state.
         npc.hp = 500;
-        npc.poison_ticks = 6;
-        npc.poison_dmg = 40;
-        npc.poison_interval = 10;
-        npc.next_poison_tick = 200;
-        npc.poison_caster = Some("wudu".into());
-        npc.apply_curse(200, &c73_lv1); // -100% -> 2x remaining ticks (6 -> 12)
-        assert_eq!(npc.poison_ticks, 12, "apply_curse must extend active poison_ticks");
+        npc.status.poison_ticks = 6;
+        npc.status.poison_dmg = 40;
+        npc.status.poison_interval = 10;
+        npc.status.next_poison_tick = 200;
+        npc.status.poison_caster = Some("wudu".into());
+        // KNpc::SetStateSkillEffect (0x080a11b0) does NOT retroactively alter running poison_ticks.
+        npc.apply_curse(200, &c73_lv1);
+        assert_eq!(npc.status.poison_ticks, 6, "apply_curse must not extend active poison_ticks per 0x080a11b0");
 
         npc.state = NpcState::Hurt { until: 220 };
         let mut accounts = HashMap::new();
@@ -2272,7 +2903,7 @@ pc\战斗_wul20_罗宵七鬼.lua"
             &HashMap::new(),
         );
         assert!(npc.hp < 500, "poison DoT must deal damage during Hurt state");
-        assert_eq!(npc.poison_ticks, 11);
+        assert_eq!(npc.status.poison_ticks, 5);
 
         let hp_after_hurt = npc.hp;
         npc.state = NpcState::Attack { until: 230 };
@@ -2289,7 +2920,7 @@ pc\战斗_wul20_罗宵七鬼.lua"
             &HashMap::new(),
         );
         assert!(npc.hp < hp_after_hurt, "poison DoT must deal damage during Attack state");
-        assert_eq!(npc.poison_ticks, 10);
+        assert_eq!(npc.status.poison_ticks, 4);
     }
 
     #[test]
@@ -2364,10 +2995,18 @@ pc\战斗_wul20_罗宵七鬼.lua"
             min_dmg: 10,
             max_dmg: 20,
             walk_speed: 4,
+            run_speed: 10,
             attack_frame: 20,
+            cast_frame: 20,
             ai_mode: 4,
+            ai_params: [0; 9],
+            ai_max_time: 25,
             vision_radius: 400,
             active_radius: 700,
+            current_active_radius: 700,
+            skills: [(0, 0); 4],
+            aura_skill: (0, 0),
+            passive_skill: (0, 0),
             phys_res: 0,
             fire_res: 0,
             cold_res: 0,
@@ -2411,14 +3050,7 @@ pc\战斗_wul20_罗宵七鬼.lua"
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 0,
-            slow_until: 0,
-            stun_until: 0,
-            poison_ticks: 0,
-            poison_dmg: 0,
-            next_poison_tick: 0,
-            poison_interval: 0,
-            poison_caster: None,
-            curses: Vec::new(),
+            status: crate::combat::CombatStatus::default(),
             death_calc_exp: NpcDeathCalcExp::default(),
             cur_camp: None,
         }
@@ -2450,7 +3082,8 @@ pc\战斗_wul20_罗宵七鬼.lua"
         let mut npc = test_npc();
         npc.fire_res = 80;
         npc.fire_res_max = 60;
-        assert_eq!(npc.apply_resist(100, Some(crate::player::SkillElement::Fire)), 40);
+        // KNpc::CalcCurRes (0x08090320): 60 + ((80 - 60) * (95 - 60)) / 400 = 61 -> dmg = 39.
+        assert_eq!(npc.apply_resist(100, Some(crate::player::SkillElement::Fire)), 39);
 
         npc.fire_res = 99;
         npc.fire_res_max = 0; // fallback cap 95
@@ -2570,5 +3203,374 @@ pc\战斗_wul20_罗宵七鬼.lua"
         assert_eq!(st.poison_dmg, 0);
         assert_eq!(st.poison_ticks, 0);
         assert!(st.poison_caster.is_none());
+    }
+
+    #[test]
+    fn npcs_txt_loads_ai_params_skills_and_speeds_hb2r() {
+        let root_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+        if !root_path.join("settings/NpcS.txt").exists() && !root_path.join("settings/npcs.txt").exists() {
+            return;
+        }
+        let root = DataRoot::open(&root_path).expect("open data/server");
+        let tbl = NpcTemplateTable::load(&root);
+        let sample = tbl
+            .rows
+            .iter()
+            .find(|r| r.skills[0].0 == 153 && r.walk_speed == 6 && r.attack_frame == 18)
+            .expect("expected monster row with Skill1=153, WalkSpeed=6, AttackSpeed=18");
+        assert_eq!(sample.run_speed, 6);
+        assert_eq!(sample.cast_frame, 18);
+        assert_eq!(sample.ai_mode, 1);
+        assert_eq!(sample.ai_params[0], 60);
+        assert_eq!(sample.ai_params[1], 100);
+        assert_eq!(sample.ai_max_time, 36);
+        assert!(sample.skill_level_exprs[0].starts_with('1'));
+        assert_eq!(eval_pipe_level_expr("1|0.2", 90, 1), 19);
+    }
+
+    #[test]
+    fn knpcai_base_helpers_match_jx_linux_y() {
+        let mut npc = test_npc();
+        npc.spawn_x = 1000;
+        npc.spawn_y = 2000;
+        npc.x = 1000;
+        npc.y = 2000;
+        npc.active_radius = 700;
+        npc.current_active_radius = 700;
+
+        // CommonAction: kind == 3 returns None (do_stand)
+        npc.kind = 3;
+        assert_eq!(npc.common_action(&mut |_| 99), None);
+
+        // CommonAction: roll <= 79 walks back to origin
+        npc.kind = 0;
+        assert_eq!(npc.common_action(&mut |_| 50), Some((1000, 2000)));
+
+        // CommonAction: roll > 79 picks offset within current_active_radius / 2 (odd negated)
+        let mut seq = [80u32, 3, 4].into_iter();
+        assert_eq!(
+            npc.common_action(&mut |_| seq.next().unwrap_or(0)),
+            Some((997, 2004))
+        );
+
+        // KeepActiveRange: inside range returns None
+        assert_eq!(npc.keep_active_range(), None);
+        assert_eq!(npc.current_active_radius, 700);
+
+        // KeepActiveRange: outside active_radius halves current_active_radius and returns origin
+        npc.x = 1800;
+        assert_eq!(npc.keep_active_range(), Some((1000, 2000)));
+        assert_eq!(npc.current_active_radius, 350);
+
+        // KeepActiveRange: returning within halved range resets current_active_radius
+        npc.x = 1200;
+        assert_eq!(npc.keep_active_range(), None);
+        assert_eq!(npc.current_active_radius, 700);
+
+        // Flee: moves away from threat using exact integer formula from 0x080a6330
+        npc.x = 1000;
+        npc.y = 1000;
+        let (fx, fy) = npc.flee_target(900, 1100);
+        assert!(fx > npc.x);
+        assert!(fy < npc.y);
+    }
+
+    #[test]
+    fn shared_pve_pvp_combat_status_and_mitigation_q32w() {
+        let mut npc = test_npc();
+        let mut role_status = CombatStatus::default();
+        let curse = crate::player::EvaluatedCurse {
+            skill_id: 73,
+            level: 1,
+            state_special_id: 73,
+            duration_frames: 180,
+            poison_time_reduce_p: -100,
+            freeze_time_reduce_p: 0,
+            stun_time_reduce_p: 0,
+            poison_res_p: -20,
+            fire_res_p: 0,
+            cold_res_p: 0,
+            light_res_p: 0,
+            phys_res_p: 0,
+            all_res_p: 0,
+            def_add: 0,
+            walk_speed_p: 0,
+        };
+        npc.apply_curse(100, &curse);
+        role_status.apply_curse(100, &curse);
+        assert_eq!(
+            npc.status.curse_res_delta(100, Some(crate::player::SkillElement::Poison)),
+            role_status.curse_res_delta(100, Some(crate::player::SkillElement::Poison)),
+        );
+        assert_eq!(
+            npc.apply_resist_with_delta(100, Some(crate::player::SkillElement::Poison), 0),
+            mitigate_channel(100, npc.poison_res, -20, 0, -100, 90),
+        );
+
+        let eval = crate::player::EvaluatedSkillDamage {
+            phys_dmg: 0,
+            elem_dmg: 50,
+            elem: Some(crate::player::SkillElement::Poison),
+            poison_dmg: 20,
+            poison_ticks: 6,
+            poison_interval: 10,
+            slow_frames: 36,
+            stun_frames: 18,
+            ..Default::default()
+        };
+        apply_hit_element_effects(
+            &mut npc.status,
+            100,
+            "caster",
+            &eval,
+            eval.elem,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            42,
+        );
+        apply_hit_element_effects(
+            &mut role_status,
+            100,
+            "caster",
+            &eval,
+            eval.elem,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            42,
+        );
+        assert_eq!(npc.status.slow_until, role_status.slow_until);
+        assert_eq!(npc.status.stun_until, role_status.stun_until);
+        assert_eq!(npc.status.poison_dmg, role_status.poison_dmg);
+        assert_eq!(npc.status.poison_ticks, role_status.poison_ticks);
+        assert_eq!(npc.status.poison_interval, role_status.poison_interval);
+    }
+
+    #[test]
+    fn player_do_hurt_matches_0x08099270_and_locks_actions_ecs8() {
+        let mut st = CombatStatus::default();
+        // Dead or HitRecover >= 100 never stagger.
+        for seed in 0..32u64 {
+            assert!(!st.try_do_hurt(100, 10, 0, true, seed));
+            assert!(!st.try_do_hurt(100, 10, 100, false, seed));
+        }
+        // Find a triggering seed (50% chance).
+        let hit_seed = (0..128u64).find(|&s| rng_percent(s) >= 50).unwrap();
+        let miss_seed = (0..128u64).find(|&s| rng_percent(s) < 50).unwrap();
+        assert!(!st.try_do_hurt(100, 10, 40, false, miss_seed));
+        assert!(!st.is_locked(100));
+
+        assert!(st.try_do_hurt(100, 10, 40, false, hit_seed));
+        // Duration = max(1, 10 * (100 - 40) / 100) = 6 frames -> hurt_until = 106.
+        assert_eq!(st.hurt_until, 106);
+        assert!(st.is_locked(105));
+        assert!(!st.is_locked(106));
+        // Does not re-trigger while already staggered.
+        assert!(!st.try_do_hurt(103, 10, 0, false, hit_seed));
+    }
+
+    #[test]
+    fn curse_level_overwrite_def_add_and_walk_speed_p_6w37() {
+        let mut st = CombatStatus::default();
+        let lv10 = crate::player::EvaluatedCurse {
+            skill_id: 72,
+            level: 10,
+            state_special_id: 11,
+            duration_frames: 180,
+            def_add: -50,
+            walk_speed_p: -30,
+            ..Default::default()
+        };
+        let lv3 = crate::player::EvaluatedCurse {
+            skill_id: 72,
+            level: 3,
+            state_special_id: 11,
+            duration_frames: 360,
+            def_add: -10,
+            walk_speed_p: -5,
+            ..Default::default()
+        };
+        let lv15 = crate::player::EvaluatedCurse {
+            skill_id: 72,
+            level: 15,
+            state_special_id: 11,
+            duration_frames: 180,
+            def_add: -80,
+            walk_speed_p: -45,
+            ..Default::default()
+        };
+        st.apply_curse(100, &lv10);
+        assert_eq!(st.curse_def_add(100), -50);
+        assert_eq!(st.curse_walk_speed_p(100), -30);
+
+        // Lower level must NOT overwrite higher level (`KNpc::SetStateSkillEffect` 0x080a11b0).
+        st.apply_curse(120, &lv3);
+        assert_eq!(st.curse_def_add(120), -50);
+        assert_eq!(st.curse_walk_speed_p(120), -30);
+
+        // Higher level upgrades cleanly.
+        st.apply_curse(130, &lv15);
+        assert_eq!(st.curse_def_add(130), -80);
+        assert_eq!(st.curse_walk_speed_p(130), -45);
+    }
+
+    #[test]
+    fn calc_cur_res_and_poison_enh_parity() {
+        // KNpc::CalcCurRes (0x08090320): res=115, max_res=75 -> 75 + (40 * 20) / 400 = 77 -> dmg = 23.
+        assert_eq!(mitigate_channel(100, 115, 0, 0, MIN_RESIST_FLOOR, 75), 23);
+        // When max_res == 95, cap stays at 95 -> dmg = 5.
+        assert_eq!(mitigate_channel(100, 120, 0, 0, MIN_RESIST_FLOOR, MAX_RESIST_CAP), 5);
+
+        // poison_enh=50 halves equipment poison interval from 10 to 5 frames, keeping 60 total frames (12 ticks).
+        let mut st = CombatStatus::default();
+        let eval = crate::player::EvaluatedSkillDamage {
+            poison_enh: 50,
+            ..Default::default()
+        };
+        apply_hit_element_effects(&mut st, 100, "p1", &eval, None, 1, 0, 0, 0, 0, 20, 1, 1, 0, 1);
+        assert_eq!(st.poison_interval, 5);
+        assert_eq!(st.poison_ticks, 12);
+
+        // Shared damage return helper matches PvE and PvP.
+        assert_eq!(calc_damage_return(10, 25, 200), 60);
+        assert_eq!(calc_damage_return(-5, -10, 200), 0);
+    }
+
+    #[test]
+    fn process_ai_types_01_to_06_match_jx_linux_y_47l4() {
+        let base_npc = |ai_mode: i32| {
+            let mut npc = test_npc();
+            npc.ai_mode = ai_mode;
+            npc.spawn_x = 1000;
+            npc.spawn_y = 1000;
+            npc.x = 1000;
+            npc.y = 1000;
+            npc.hp = 200;
+            npc.hp_max = 1000;
+            npc.active_radius = 700;
+            npc.current_active_radius = 700;
+            npc.skills = [(153, 1), (154, 1), (0, 0), (0, 0)];
+            npc
+        };
+        let mut heals = 0;
+
+        // Type 1: aggressive, weighted skill 1..4 in range
+        let mut n1 = base_npc(1);
+        n1.ai_params = [50, 60, 40, 0, 0, 10, 20, 0, 0];
+        assert_eq!(
+            n1.process_ai_type(true, 100, 1000, 900, 900, &mut heals, &mut |_| 10),
+            AiDecision::FollowAttack { skill_slot: 1 }
+        );
+        // Out of range: r=5 < p[5]=10 -> Idle; r=20 < 30 -> CommonAction; r=50 -> chase
+        assert_eq!(
+            n1.process_ai_type(true, 2000, 1000, 900, 900, &mut heals, &mut |_| 5),
+            AiDecision::Idle
+        );
+        assert_eq!(
+            n1.process_ai_type(true, 2000, 1000, 900, 900, &mut heals, &mut |_| 20),
+            AiDecision::CommonAction
+        );
+        assert_eq!(
+            n1.process_ai_type(true, 2000, 1000, 900, 900, &mut heals, &mut |_| 50),
+            AiDecision::FollowAttack { skill_slot: 0 }
+        );
+
+        // Type 2: low HP flees when hp_pct < p[1] and roll < p[2]
+        let mut n2 = base_npc(2);
+        n2.ai_params = [50, 50, 100, 0, 100, 0, 0, 0, 0];
+        assert!(matches!(
+            n2.process_ai_type(true, 100, 1000, 900, 900, &mut heals, &mut |_| 0),
+            AiDecision::Flee(_, _)
+        ));
+
+        // Type 3: low HP attacks with skill 1 when roll < p[3]
+        let mut n3 = base_npc(3);
+        n3.ai_params = [50, 50, 100, 100, 100, 0, 0, 0, 0];
+        assert_eq!(
+            n3.process_ai_type(true, 100, 1000, 900, 900, &mut heals, &mut |_| 0),
+            AiDecision::FollowAttack { skill_slot: 1 }
+        );
+
+        // Type 4: passive without target idles when roll >= p[0]
+        let mut n4 = base_npc(4);
+        n4.ai_params = [30, 100, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            n4.process_ai_type(false, 0, 1000, 900, 900, &mut heals, &mut |_| 80),
+            AiDecision::Idle
+        );
+
+        // Type 5: passive with low HP flees
+        let mut n5 = base_npc(5);
+        n5.ai_params = [0, 50, 100, 0, 100, 0, 0, 0, 0];
+        assert!(matches!(
+            n5.process_ai_type(true, 100, 1000, 900, 900, &mut heals, &mut |_| 0),
+            AiDecision::Flee(_, _)
+        ));
+
+        // Type 6: passive with low HP attacks with skill 1 or flees
+        let mut n6 = base_npc(6);
+        n6.ai_params = [0, 50, 100, 100, 100, 0, 0, 0, 0];
+        assert_eq!(
+            n6.process_ai_type(true, 100, 1000, 900, 900, &mut heals, &mut |_| 0),
+            AiDecision::FollowAttack { skill_slot: 1 }
+        );
+    }
+
+    #[test]
+    fn follow_attack_keep_range_and_camp_target_k71u() {
+        let mut npc = test_npc();
+        npc.x = 1000;
+        npc.y = 1000;
+        npc.walk_speed = 6;
+        npc.vision_radius = 400;
+        npc.skills = [(153, 18), (0, 0), (0, 0), (0, 0)];
+
+        // Trường Bạch Sơn monster casts Skill1=153 from range (300px < 400px vision & 360px atk).
+        assert_eq!(
+            npc.follow_attack(1300, 1000, 1, 360, false, false, 0),
+            FollowAttackAction::CastSkill {
+                skill_id: 153,
+                skill_lv: 18,
+            }
+        );
+        // Out of range: walks toward enemy stopping half radius away.
+        assert_eq!(
+            npc.follow_attack(1600, 1000, 1, 360, false, false, 0),
+            FollowAttackAction::WalkTo { x: 1420, y: 1000 }
+        );
+        // Too close (dist_sq <= 0x400): repositions via KeepAttackRange.
+        assert!(matches!(
+            npc.follow_attack(1010, 1000, 1, 360, false, false, 0),
+            FollowAttackAction::WalkTo { .. }
+        ));
+        // Dead enemy returns None.
+        assert_eq!(
+            npc.follow_attack(1200, 1000, 1, 360, true, false, 0),
+            FollowAttackAction::None
+        );
+
+        // CheckAttackTarget: switches to last damager, clears on peaceful/dead.
+        npc.check_attack_target(Some("hero"), false, false);
+        assert_eq!(npc.aggro.as_deref(), Some("hero"));
+        npc.check_attack_target(None, false, true);
+        assert_eq!(npc.aggro, None);
+
+        // Camp hostility check (camp 1 vs camp 2 hostile, camp 1 vs camp 1 allied).
+        assert!(is_hostile_camp(Some(1), 2));
+        assert!(!is_hostile_camp(Some(1), 1));
+        assert!(is_hostile_camp(None, 0));
     }
 }

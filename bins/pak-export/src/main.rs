@@ -38,7 +38,10 @@ struct Catalog {
 impl Catalog {
     fn open() -> Result<Self, String> {
         let root_str = env::var("JX_GAME_ROOT").unwrap_or_else(|_| GAME_ROOT.to_string());
-        let root = Path::new(&root_str);
+        Self::open_at(Path::new(&root_str))
+    }
+
+    fn open_at(root: &Path) -> Result<Self, String> {
         let list = default_list(root)?;
         let packages = read_package_list(root, &list)?;
         eprintln!("package list: {}", packages.source.display());
@@ -54,7 +57,10 @@ impl Catalog {
 
     fn read(&mut self, virtual_path: &str) -> Result<Option<Vec<u8>>, String> {
         let gbk = encode_virtual_path(virtual_path)?;
-        let id = file_name_to_id(&gbk);
+        self.read_id(file_name_to_id(&gbk))
+    }
+
+    fn read_id(&mut self, id: u32) -> Result<Option<Vec<u8>>, String> {
         for pak in &mut self.paks {
             if let Some(bytes) = pak.read_id(id)? {
                 return Ok(Some(bytes));
@@ -77,6 +83,7 @@ fn main() -> ExitCode {
         "login" => export_login(),
         "map" => export_map(),
         "ui" => export_ui(),
+        "cursors" => export_cursors(),
         _ => run(),
     };
     match result {
@@ -505,6 +512,11 @@ fn static_files() -> Vec<(&'static str, u8)> {
         (r"\settings\item\ArmorRes.txt", BOTH),
         (r"\settings\item\HelmRes.txt", BOTH),
         (r"\settings\item\HorseRes.txt", BOTH),
+        (r"\settings\item\GoldEquipRes.txt", BOTH),
+        (r"\settings\item\004\GoldEquipRes.txt", BOTH),
+        (r"\settings\item\004\magicscript.txt", BOTH),
+        (r"\settings\item\004\goldequip.txt", BOTH),
+        (r"\settings\item\004\magicattrib_ge.txt", BOTH),
         (r"\settings\obj\ObjData.txt", BOTH),
         (r"\settings\obj\MoneyObj.txt", BOTH),
         (r"\settings\obj\ObjNameColor.ini", CLIENT),
@@ -1530,7 +1542,7 @@ fn export_audio() -> Result<(), String> {
 /// Export `*24.jpg` minimap images for every map listed in `settings/MapList.ini`.
 fn export_minimap() -> Result<(), String> {
     let root = out_root();
-    let maplist_path = root.join("client/settings/MapList.ini");
+    let maplist_path = root.join("client/settings/maplist.ini");
     let maplist = decode(&fs::read(&maplist_path).map_err(|e| format!("read {}: {e}", maplist_path.display()))?);
     let mut catalog = Catalog::open()?;
     let (mut ok, mut miss) = (0u32, Vec::new());
@@ -1772,14 +1784,48 @@ fn export_ui() -> Result<(), String> {
 /// Export one or more maps by world ID from `MapList.ini`:
 /// writes `.wor` + `*_Region_C.dat` to both `data/client` and `data/server`,
 /// ensures `*24.jpg` exists in `data/client`, and unpacks missing terrain/building sprites.
+/// The client embeds these files at build time. The paks hold them by id only:
+/// their original path is not known.
+const CURSORS: [(&str, u32); 8] = [
+    ("normal", 0xf46aef98),
+    ("attack", 0x790faab2),
+    ("talk", 0x46f1b6c9),
+    ("pickup", 0x26379ca5),
+    ("use", 0x2560a9d7),
+    ("buy", 0x13bc8591),
+    ("sell", 0xee485ed1),
+    ("repair", 0xd9671d30),
+];
+
+fn export_cursors() -> Result<(), String> {
+    let mut catalog = Catalog::open()?;
+    let dir = out_root().join("client/cursors");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for (name, id) in CURSORS {
+        let bytes = catalog
+            .read_id(id)?
+            .ok_or_else(|| format!("cursor {name} ({id:08x}) is not in the paks"))?;
+        let path = dir.join(format!("{name}.cur"));
+        fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    eprintln!("{} cursors -> {}", CURSORS.len(), dir.display());
+    Ok(())
+}
+
 fn export_map() -> Result<(), String> {
     let world_ids: Vec<String> = env::args().skip(2).collect();
     if world_ids.is_empty() {
-        return Err("usage: pak-export map <world_id> [...]".into());
+        return Err("usage: [JX_SERVER_ROOT=<server folder>] pak-export map <world_id> [...]".into());
     }
     let mut catalog = Catalog::open()?;
+    // A client has no `*_Region_S.dat` (NPCs, objects, traps). `JX_SERVER_ROOT`
+    // names a server folder with its own `package.ini` that supplies them.
+    let mut server_catalog = match env::var_os("JX_SERVER_ROOT") {
+        Some(root) => Some(Catalog::open_at(Path::new(&root))?),
+        None => None,
+    };
     let out_root = out_root();
-    let maplist_path = out_root.join("server/settings/MapList.ini");
+    let maplist_path = out_root.join("server/settings/maplist.ini");
     let maplist_bytes =
         fs::read(&maplist_path).map_err(|e| format!("read {}: {e}", maplist_path.display()))?;
     let maplist_text = decode(&maplist_bytes);
@@ -1827,8 +1873,16 @@ fn export_map() -> Result<(), String> {
 
         let mut sprite_names: HashSet<String> = HashSet::new();
         let mut cells_ok = 0u32;
+        let mut server_cells = 0u32;
         for y in top..=bottom {
             for x in left..=right {
+                if let Some(server) = server_catalog.as_mut() {
+                    let vs = format!(r"{v_folder}\v_{y:03}\{x:03}_Region_S.dat");
+                    if let Some(bytes) = server.read(&vs)? {
+                        write_side(&out_root, "server", &vs, &bytes)?;
+                        server_cells += 1;
+                    }
+                }
                 let vc = format!(r"{v_folder}\v_{y:03}\{x:03}_Region_C.dat");
                 let bytes = match catalog.read(&vc)? {
                     Some(b) => Some(b),
@@ -1872,7 +1926,7 @@ fn export_map() -> Result<(), String> {
         }
 
         eprintln!(
-            "map {id_str} ({rel_folder}): {cells_ok} cells -> client & server, sprites existing={spr_existing} unpacked={spr_written} missing={}",
+            "map {id_str} ({rel_folder}): {cells_ok} cells -> client & server, {server_cells} server regions, sprites existing={spr_existing} unpacked={spr_written} missing={}",
             spr_missing.len()
         );
         for m in &spr_missing {

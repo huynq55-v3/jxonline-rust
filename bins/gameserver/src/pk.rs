@@ -10,11 +10,14 @@ use jx_data::{DataRoot, IniFile, TabFile};
 
 use crate::combat::{
     apply_deadly_strike, apply_elemental_armor, apply_fatally_strike, apply_mana_shield,
-    check_hit_target, roll_knockback, roll_stun_frames, scene_dist,
+    check_hit_target, roll_knockback, scene_dist,
 };
 use crate::item::{GroundItem, GroundKind, ITEM_GENRE_QUEST};
 use crate::listen::{clear_role_effects_on_death, hit_deadly_pct, Account, Role, World};
-use crate::player::{faction_camp, AbradeKind, CharacterStats, EvaluatedSkillDamage, MoveState, PlayerTables, SkillElement};
+use crate::player::{
+    faction_camp, series_counters, AbradeKind, CharacterStats, EvaluatedSkillDamage, MoveState, PlayerTables,
+    SkillElement,
+};
 use crate::team::{around, fnv1a, wire_name};
 
 /// `NPCCAMP` in `GameDataDef.h`.
@@ -331,14 +334,21 @@ pub struct Blow<'a> {
 pub fn strike(tables: &PlayerTables, attacker: &mut Role, a_acct: &str, target: &mut Role, t_acct: &str, blow: &Blow) -> Option<i32> {
     let Blow { eval, now, seed, .. } = *blow;
     target.last_combat_tick = now;
+    let eff_def = (target.stats.defense() + target.status.curse_def_add(now)).max(0);
     if blow.uses_ar
-        && !check_hit_target(attacker.stats.attack_rating(), target.stats.defense(), eval.ignore_def, seed ^ 0x7711)
+        && !check_hit_target(attacker.stats.attack_rating(), eff_def, eval.ignore_def, seed ^ 0x7711)
     {
         target.pending_events.push(format!("pmiss {}", fnv1a(a_acct)));
         return None;
     }
     let (rphy, rcold, rlight, rfire, rpois) = target.stats.resistances(tables);
     let tb = target.stats.compute_equip_bonuses();
+    // `seriesdamage_p`: the countering element lowers every resistance of the target.
+    let series_delta = if eval.series_damage_p > 0 && series_counters(eval.series, target.stats.series as i32) {
+        -eval.series_damage_p
+    } else {
+        0
+    };
     let mitigate = |amount: i32, elem: Option<SkillElement>| -> i32 {
         if amount <= 0 {
             return 0;
@@ -350,39 +360,45 @@ pub fn strike(tables: &PlayerTables, attacker: &mut Role, a_acct: &str, target: 
             Some(SkillElement::Fire) => (rfire, tb.fire_armor_v),
             Some(SkillElement::Poison) => (rpois, tb.poison_armor_v),
         };
-        let res = (base + target.status.curse_res_delta(now, elem)).clamp(-100, 90);
-        let after_res = (amount * (100 - res) / 100).max(1);
+        let res_delta = target.status.curse_res_delta(now, elem);
+        let after_res = crate::combat::mitigate_channel(
+            amount,
+            base,
+            res_delta,
+            series_delta,
+            crate::combat::MIN_RESIST_FLOOR,
+            crate::combat::MAX_RESIST_CAP,
+        );
         apply_elemental_armor(after_res, armor).0
     };
-    let sum = mitigate(eval.phys_dmg, None)
+    // Deadly strike doubles only the physical part.
+    let phys = apply_deadly_strike(mitigate(eval.phys_dmg, None), hit_deadly_pct(&attacker.stats, eval), seed ^ 0xC817);
+    let sum = phys
         + mitigate(eval.elem_dmg, eval.elem)
         + mitigate(eval.eq_fire, Some(SkillElement::Fire))
         + mitigate(eval.eq_cold, Some(SkillElement::Cold))
         + mitigate(eval.eq_light, Some(SkillElement::Light))
         + mitigate(eval.eq_poison, Some(SkillElement::Poison));
-    let full = apply_deadly_strike(sum.max(1), hit_deadly_pct(&attacker.stats, eval), seed ^ 0xC817);
+    let full = sum.max(1);
     let scaled_dmg = tables.pk.scale(full);
 
-    for (poison, ticks, interval) in
-        [(eval.poison_dmg, eval.poison_ticks.max(1) as u16, eval.poison_interval.max(1)), (eval.eq_poison, 6, 10)]
-    {
-        if poison > 0 {
-            target.status.apply_poison_mix(now, a_acct, poison, ticks, interval, tb.poison_reduce);
-        }
-    }
-    if tb.poison_dmg_reduce > 0 {
-        target.status.apply_poison_damage_reduce(tb.poison_dmg_reduce);
-    }
-    if eval.slow_frames > 0 {
-        let t = target.stats.freeze_frames_after_reduce(target.status.scale_freeze_time(eval.slow_frames, now));
-        target.status.slow_until = target.status.slow_until.max(now + t.max(1));
-    }
-    let eq_stun = roll_stun_frames(eval.stun_pct, 18, seed ^ 0x57A1);
-    let stun_frames = eval.stun_frames.max(eq_stun);
-    if stun_frames > 0 {
-        let t = target.stats.stun_frames_after_reduce(target.status.scale_stun_time(stun_frames, now));
-        target.status.stun_until = target.status.stun_until.max(now + t.max(1));
-    }
+    crate::combat::apply_hit_element_effects(
+        &mut target.status,
+        now,
+        a_acct,
+        eval,
+        eval.elem,
+        1,
+        tb.freeze_reduce,
+        tb.stun_reduce,
+        tb.poison_reduce,
+        tb.poison_dmg_reduce,
+        eval.eq_poison,
+        1,
+        1,
+        0,
+        seed,
+    );
 
     let (dmg, new_mana) = apply_mana_shield(scaled_dmg, target.stats.mana, tb.mana_shield_pct);
     target.stats.mana = new_mana;
@@ -390,6 +406,11 @@ pub fn strike(tables: &PlayerTables, attacker: &mut Role, a_acct: &str, target: 
     let fatal_extra = apply_fatally_strike(target.stats.life, eval.fatally_strike_pct, 0, seed ^ 0xFA7A);
     if fatal_extra > 0 {
         target.stats.life = (target.stats.life - fatal_extra).max(0);
+    }
+    if target.stats.life > 0 {
+        target
+            .status
+            .try_do_hurt(now, 10, tb.hit_recover, false, seed ^ 0x4855_5254);
     }
     if roll_knockback(eval.knockback_pct, seed ^ 0x4B42) {
         let dx = target.x - attacker.x;
@@ -404,7 +425,7 @@ pub fn strike(tables: &PlayerTables, attacker: &mut Role, a_acct: &str, target: 
     }
     // The returned part comes from the damage before `rate`, and then `rate` applies to it too.
     let (flat, pct) = if blow.is_melee { (tb.melee_ret, tb.melee_ret_pct) } else { (tb.range_ret, tb.range_ret_pct) };
-    let returned = (flat.max(0) + full * pct.max(0) / 100) as i64 * tables.pk.rate as i64 / 100;
+    let returned = crate::combat::calc_damage_return(flat, pct, full) as i64 * tables.pk.rate as i64 / 100;
     if returned > 0 {
         attacker.stats.life = (attacker.stats.life - returned as i32).max(0);
         attacker.pending_events.push(format!("phit {} {returned}", fnv1a(t_acct)));
