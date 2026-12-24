@@ -25,7 +25,7 @@ KIND = {
     'ju-zi-shu': dict(leaf='oval', size=5.6, cover=2.2, lead=.42, cell=2, fruit='orange'),
     'xiang-shu': dict(leaf='lobed', size=7.8, cover=2.9, lead=.96, cell=4),
     'fu-rong-shu': dict(leaf='maple', size=11.0, cover=3.1, lead=.80, cell=4, fruit='flower'),
-    'pu-ti-shu': dict(leaf='oval', size=8.0, cover=2.0, lead=.60, cell=4),
+    'pu-ti-shu': dict(leaf='oval', size=6.6, cover=2.5, lead=.93, cell=3, light=True, limb=.36),
     'feng-shu': dict(leaf='star', size=13.5, cover=3.4, red=True),
     'shan-shu': dict(size=5.6),
 }
@@ -246,12 +246,19 @@ if OWN:                                                   # the foot of these tr
     foot_mix = next(n for n in MAT['bark'].node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Base Color'].links[0].from_node; foot_mix.inputs[7].default_value = (.020, .013, .008, 1)
 
 
+def fallen(tree, w, h, foot, dark):
+    """The shadow on the ground as a picture of its own: the outline of our tree, laid down to the upper right. foot: the foot of the tree in the picture."""
+    s = 3; y, x = (np.mgrid[0:h * s, 0:w * s] + .5) / s; ax, ay, bx, by = .85, .30, .36, -.45; X, Y = x - 86, y - 174.5; d = ax * by - bx * ay; i, j = (foot[0] + (X * by - Y * bx) / d).astype(int), (foot[1] - (Y * ax - X * ay) / d).astype(int)
+    ok = (i >= 0) & (j >= 0) & (i < tree.shape[1]) & (j < tree.shape[0]); a = np.zeros(x.shape); a[ok] = tree[j[ok], i[ok]] > 150; a = blur(a.reshape(h, s, w, s).mean((1, 3)), 2); edge = np.minimum.reduce([x, y, w - x, h - y]).reshape(h, s, w, s).mean((1, 3)); return np.concatenate([np.zeros((h, w, 3)), (a * np.clip(edge / 4, 0, 1) * dark * .9)[..., None]], -1)
+
+
 def main():
     src = A['load'](A['original'](A['res'](RID))); W, H = src['size']; cx0, cy0 = src['ref']; setup(W, H, SAMPLES)
     sun = [o for o in SC.objects if o.type == 'LIGHT'][0]; sun.data.angle = math.radians(9); sun.rotation_euler = Vector((-.20, -.58, 1) if 'shan-shu' not in RID else (-.22, -.36, 1)).to_track_quat('Z', 'Y').to_euler()
-    bpy.ops.mesh.primitive_plane_add(size=6000); ground = bpy.context.object; ground.is_shadow_catcher = True; ims, want, got, shade, fruit = {}, [], [], [], {}
+    bpy.ops.mesh.primitive_plane_add(size=6000); ground = bpy.context.object; ground.is_shadow_catcher = True; ims, want, got, shade, fruit, flat = {}, [], [], [], {}, []
     for f in range(src['n']):
         w, h, ox, oy, px = src['frame'](f); ox += cx0; oy += cy0; im = np.array([p or (0, 0, 0, 0) for p in px], float).reshape(h, w, 4); solid = im[..., 3] > 200; want.append(im[solid][:, :3]); shade.append(im[..., 3][(im[..., 3] > 20) & ~solid & ((im[..., :3].max(-1) < 26) | (OWN is not fir and not K.get('light')))])
+        if not solid.any(): flat.append((f, w, h, ox, oy, np.percentile(im[..., 3][im[..., 3] > 20], 75))); continue
         if ONLY and f not in ONLY: continue
         ys, xs = np.nonzero(solid); y1 = np.percentile(ys, 99.9); foot = xs[ys > y1 - 5].mean()
         build3d.RNG = np.random.default_rng([f, *RID.encode()]); ORG[:] = [0, 0]; GROUPS.clear(); g = Batch('all')
@@ -261,6 +268,8 @@ def main():
         a = shot(f'{RID}-{f}', W, H, sharp=.6, grain=.03); yy, xx = np.mgrid[0:H, 0:W] + .5; edge = np.minimum.reduce([(W - xx) / 40, (yy - oy) / 10, (H - yy) / 14, (xx - ox) / 14])
         dark = (a[..., :3].max(-1) < 8) & ((a[..., 3] < 250) | (not K.get('light'))); a[..., 3] = np.where(dark, np.clip(a[..., 3] - 34, 0, 255) * np.clip(edge, 0, 1) * 1, a[..., 3]); a[:oy] = 0; a[:, :ox] = 0; ims[f] = a; got.append(a[(a[..., 3] > 200) & ~dark][:, :3])
         for o in [o for o in SC.objects if o.type == 'MESH' and o is not ground]: me = o.data; bpy.data.objects.remove(o); bpy.data.meshes.remove(me)
+    if sum(map(len, shade)) < .2 * sum(map(len, want)):    # the original has no shadow of its own
+        for a in ims.values(): a[..., 3] = np.where((a[..., :3].max(-1) < 8) & (a[..., 3] < 254), 0, a[..., 3])
     old = np.percentile(np.concatenate(shade), 75); new = np.concatenate([a[..., 3][(a[..., 3] > 12) & (a[..., :3].max(-1) < 8)] for a in ims.values()]); new = max(1, np.percentile(new, 75)) if len(new) else 1   # the shadow gets the strength of the original
     for a in ims.values(): dark = (a[..., :3].max(-1) < 8) & (a[..., 3] < 254); a[..., 3] = np.where(dark, np.minimum(a[..., 3] * old / new, 175), a[..., 3])
     want, got = np.concatenate(want), np.concatenate(got); lw, lg = want.mean(0), got.mean(0); gam = np.clip((want.std() / want.mean()) / (got.std() / got.mean()), 1.0, 1.6)   # the same mean colour and a similar contrast
@@ -271,6 +280,7 @@ def main():
             sel = lambda x: x[kinds(x) == part]; w0, g0 = sel(want), sel(got); gm = float(np.clip((w0.mean(1).std() / w0.mean()) / (g0.mean(1).std() / g0.mean()), .8, 1.7)); fix = lambda x: 255 * (np.clip(x, 0, 255) / 255) ** gm; kk = w0.mean(0) / fix(g0).mean(0); print('PART', 'leaf' if part else 'wood', w0.mean(0).round(), g0.mean(0).round(), round(gm, 2), kk.round(2), len(w0) / len(want), len(g0) / len(got))
             for f, a in ims.items(): m = kinds(a[..., :3]) == part; m &= a[..., :3].max(-1) >= 8; v = fix(a[..., :3][m]) * kk * (.7 if 'pad' in K and not part else 1); v = v if part or OWN is not fir else .35 * v + .65 * v.mean(1, keepdims=True) * np.array((1.08, 1.07, .85)); a[..., :3][m] = np.clip(v, 0, 255)   # the sky makes dark bark blue
         for f, a in ims.items(): save(RID, f, a, W, H)
+        for f, w, h, ox, oy, dark in flat: a = np.zeros((H, W, 4)); a[oy:oy + h, ox:ox + w] = fallen(ims[max(ims)][..., 3], w, h, (cx0, cy0), dark); save(RID, f, a, W, H)
         return
     for f, a in ims.items():                              # the colour correction is for the leaves; wood gets only the brightness, a little warmer
         leaf = np.clip((a[..., 1:2] - a[..., :1]) / 22, 0, 1); a[..., :3] = np.clip(adj(a[..., :3]) * (k * leaf + k.mean() * .68 * np.array((1.06, .98, .88)) * (1 - leaf)), 0, 255)

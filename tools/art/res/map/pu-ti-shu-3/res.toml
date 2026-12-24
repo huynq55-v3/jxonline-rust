@@ -1,0 +1,18 @@
+id = "pu-ti-shu-3"
+name = "Cây bồ đề 3"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use pu-ti-shu-3 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/两湖/室外/树木/菩提树3.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 373
+size = [355, 373]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 8
+header_dirs = 8
+frames = 1
+interval = 1
