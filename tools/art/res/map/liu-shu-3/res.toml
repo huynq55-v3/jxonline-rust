@@ -1,7 +1,7 @@
 id = "liu-shu-3"
 name = "Cây liễu 3"
 kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
-active = "old"   # change it with: art use liu-shu-3 v1
+active = "v1"   # change it with: art use liu-shu-3 v1
 
 [install]   # the address of the original file in the game data; the map and table files use this exact name
 file = "游戏资源/美术图素/城市/江南/室外/树木/柳树/柳树3.spr"

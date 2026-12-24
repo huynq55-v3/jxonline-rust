@@ -1,7 +1,7 @@
 id = "shu-zhuang-8"
 name = "Khúc gỗ 8"
 kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
-active = "old"   # change it with: art use shu-zhuang-8 v1
+active = "v1"   # change it with: art use shu-zhuang-8 v1
 
 [install]   # the address of the original file in the game data; the map and table files use this exact name
 file = "游戏资源/美术图素/野外/树桩(fz)/树桩8.spr"

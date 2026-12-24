@@ -19,15 +19,16 @@ sys.argv = ['art', 'list']; A = runpy.run_path(str(ART / 'art'), run_name='lib')
 # sort: how leaf and wood pixels differ (see kinds). each: every frame has its own colours. hang: leaves on hanging strands. flower: blossoms of five petals, and leaves between them.
 # bones: the branches that the original shows are in front. hue: how much the colour of single leaves differs. rise: the leaves point up. sun: where the light comes from, and how soft. at: other numbers for single frames.
 # trunk: half the width of the trunk. low: how high the foot stands in the picture, for bushes without a clear trunk.
+# fork: how high the lowest branches start. pink: how strong the colour of the petals is.
 # light: the light and dark places of the crown follow the original too (blurred), and dark leaves count as crown.
 KIND = {
     'zhu-zi': dict(leaf='bamboo', size=8.4, cover=1.0, light=True, sort='cane', each=True, sun=(-.20, -.36, 1, 1.2), bare=range(11)),      # bare: these frames have no shadow on the ground
     'liu-shu': dict(leaf='lance', size=7.0, cover=1.0, lead=.42, cell=2, light=True, limb=.64, trunk=8.2, hang=True, each=True, bones=True),
-    'xiao-tao-shu': dict(leaf='oval', size=5.2, cover=1.5, lead=.55, cell=1, light=True, limb=.42, sort='blossom', flower=2.2, each=True, bones=True, trunk=4.6),
+    'xiao-tao-shu': dict(leaf='oval', size=5.2, cover=1.5, lead=.55, cell=1, light=True, limb=.42, sort='blossom', flower=2.2, each=True, bones=True, trunk=4.6, fork=.62, pink=1.6),
     'tao-shu': dict(leaf='oval', size=5.0, cover=1.5, lead=.50, cell=1, light=True, limb=.36, sort='blossom', flower=2.1, each=True, bones=True, trunk=5.6),
     'guan-mu-cong': dict(leaf='oval', size=4.0, cover=1.7, lead=.30, cell=1, light=True, limb=.50, sort='dry', trunk=2.2, low=.74, each=True, bones=True, hue=.16,
                          at={3: dict(leaf='long', size=8.5, cover=2.2, trunk=6.0, low=.97, lead=.4, hue=.05, rise=1.1, sun=(-.62, -.80, 1, 1.5))}),
-    'shu-cong': dict(leaf='long', size=5.4, cover=2.0, lead=.30, cell=1, light=True, limb=.40, sort='dry', trunk=.8, low=.97, clear=13, each=True, bones=True, hue=.12, rise=.4),
+    'shu-cong': dict(leaf='long', size=5.4, cover=2.0, lead=.30, cell=1, light=True, limb=.40, sort='dry', trunk=1.3, low=1.0, clear=9, each=True, bones=True, hue=.12, rise=.4),
     'xiao-ye-guo-shu-3': dict(leaf='oval', size=5.0, cover=1.5, lead=.80, cell=2, light=True),
     'xiang-shu-4': dict(leaf='maple', size=7.0, cover=2.4, pad=20),
     'da-xiang-shu': dict(leaf='oak', size=8.0, cover=1.55, lead=.80, cell=2, light=True, limb=.48),
@@ -119,7 +120,7 @@ def grown(g, im, solid, foot, y1, base, thick=0):
         if bone: q = np.array(bone); tip = np.concatenate([tip, place(q[:, 0] + .5, q[:, 1] + .5, -.75 * depth(q[:, 0], q[:, 1]) - 3)])
     # the trunk, then branches that start from the nearest wood below
     end = place(np.array(float(.8 * foot + .2 * mid[int(top) + 8] if K['lead'] > .75 else .7 * foot + .3 * mid[int((top + low) / 2)])), np.array(y1 - (y1 - top) * K['lead']), np.array(0.)); u = np.linspace(0, 1, 16)[:, None]; wood = base + (end - base) * np.concatenate([u ** 1.3, u, u], 1); wood[2:-1, :2] += R.normal(0, .35 if K['lead'] > .75 else .8, (13, 2)); tube(g, wood, (r * (1.02 + .35 * np.exp(-u * 26) - (.86 if K['lead'] > .75 else .5) * u ** .9))[:, 0]); roots(g, base, r * .95)
-    N = [p for p in wood if p[2] > wood[-1][2] * (.60 if K.get('hang') else .30)]; up = [-1] * len(N); far = [0.] * len(N); order = np.argsort(np.linalg.norm(tip[:len(T), :2] - base[:2], axis=1)); order = order[np.sort(R.permutation(len(order))[:110 if K['lead'] > .75 else 65])]; bits = []; stiff = set()
+    N = [p for p in wood if p[2] > wood[-1][2] * (.60 if K.get('hang') else K.get('fork', .30))]; up = [-1] * len(N); far = [0.] * len(N); order = np.argsort(np.linalg.norm(tip[:len(T), :2] - base[:2], axis=1)); order = order[np.sort(R.permutation(len(order))[:110 if K['lead'] > .75 else 65])]; bits = []; stiff = set()
     if K.get('light'):                                   # first one limb to each part of the crown, then the twigs
         first = []
         for i in R.permutation(len(T)):
@@ -142,14 +143,14 @@ def grown(g, im, solid, foot, y1, base, thick=0):
         if K.get('light'):                               # no bare twigs in the air
             q = np.array([N[i] for i in line]); a, b = q[:, 0] - base[0] + foot, y1 - q[:, 2] * .866 - (q[:, 1] - base[1]) / 2
             if b.min() > 0 and K.get('bones') and len(bone) and k in stiff: pass
-            elif K.get('hang') and load[line[1]] >= 3: pass          # a bough that carries much stays in one piece
+            elif (K.get('hang') or K.get('sort') == 'dry') and load[line[1]] >= 3: pass          # a bough that carries much stays in one piece
             elif solid[np.clip(b, 0, len(solid) - 1).astype(int), np.clip(a, 0, solid.shape[1] - 1).astype(int)].mean() < (.3 if K.get('hang') else .5): continue
         tube(g, np.array([N[i] for i in line]), np.array([min(thick[i], thick[line[1]]) for i in line]))
     if K.get('hang'):
         strands(g, room, least, T, place, base, tip, half, lambda y, x: .1 + 2.2 * (shine[y, x] - lo) / (hi - lo), bare, pal); return []
     # leaves: a flat spray around each twig, kept inside the outline and away from the edge of the picture
     if 'flower' in K:                                    # the blossoms and the green leaves each have their own colours and places
-        two = c[..., 1] > c[..., 0] + 8; share = blur((green & two).astype(float), 5) / np.maximum(blur(green.astype(float), 5), .05); pals = [shades(c[green & ~two]), shades(c[green & two]) if (green & two).sum() > 400 else None]
+        two = c[..., 1] > c[..., 0] + 8; share = blur((green & two).astype(float), 5) / np.maximum(blur(green.astype(float), 5), .05); pals = [np.clip((q := shades(c[green & ~two])).mean(1, keepdims=True) + K.get('pink', 1) * (q - q.mean(1, keepdims=True)), .002, None) * (.5 if 'pink' in K else 1), shades(c[green & two]) * (.5 if 'pink' in K else 1) if (green & two).sum() > 400 else None]
     area = {'oval': .30, 'long': .22, 'oak': .42, 'lobed': .46, 'maple': .48}[K['leaf']] * K['size'] ** 2 * .55; n = int(K['cover'] * len(xs) / area); w = np.arange(n * 2) % len(T); off = R.normal(0, 1, (n * 2, 2)) * K['size'] * (.62, .42); x, y = T[w, 0] + off[:, 0], T[w, 1] + off[:, 1]; X, Y = np.clip(x.astype(int), 0, room.shape[1] - 1), np.clip(y.astype(int), 0, len(room) - 1); m = K['size'] * .55; ok = np.nonzero((room[Y, X] > least) & (y > top + m * (.6 if not K.get('light') else .3)) & (y > m) & (x > m) & (x < room.shape[1] - m) & (R.random(n * 2) > (1.15 * bare[Y, X] * (T[w, 2] < 8) if K.get('light') else 0)))[0][:n]; w, x, y = w[ok], x[ok], y[ok]; n = len(ok)
     P = place(x, y, T[w, 2] + R.normal(0, 3, n)); out = unit(P - (base + (0, 0, (y1 - (top + low) / 2) / .866))); nn = unit(out * .30 + np.array((-.05, -.40 - 1.2 * K.get('rise', 0), .85)) + R.normal(0, .62, (n, 3))); d = unit(unit(off[ok] @ np.array([[1., 0, 0], [0, -.35, -.7]])) + out * .5 + R.normal(0, .45, (n, 3)) - (0, 0, .25 - K.get('rise', 0))); front = -T[w, 2] / (.62 * half[np.clip(y.astype(int), 0, len(half) - 1)] + 2)
     twig = R.uniform(-.9, .9, len(T))[w]; tone = 1.40 + .95 * front + 1.0 * twig + R.normal(0, .85, n)
@@ -407,10 +408,11 @@ def main():
     k = lw / adj(got).mean(0); print('TONE', RID, 'old', lw.round(), 'raw', lg.round(), 'gamma', round(float(gam), 2), 'gain', k.round(2))
     if OWN or K.get('light'):                             # leaves and wood each get the mean colour and the contrast that they have in the original
         for part, some in [(p, q) for p in (True, False) for q in ([[f] for f in ims] if K.get('each') else [list(ims)])]:
-            sel = lambda x: x[kinds(x) == part]; w0, g0 = (sel(np.concatenate([mine[f][i] for f in some])) if K.get('each') else sel((want, got)[i]) for i in (0, 1))
+            sort = lambda x: kinds(x) | ('pink' in K and x.mean(-1) > 78)      # pale petals are not wood
+            sel = lambda x: x[sort(x) == part]; w0, g0 = (sel(np.concatenate([mine[f][i] for f in some])) if K.get('each') else sel((want, got)[i]) for i in (0, 1))
             if len(w0) < 30 or len(g0) < 30: continue
-            gm = float(np.clip((w0.mean(1).std() / w0.mean()) / (g0.mean(1).std() / g0.mean()), .8, 1.7)); fix = lambda x: 255 * (np.clip(x, 0, 255) / 255) ** gm; kk = w0.mean(0) / fix(g0).mean(0); print('PART', 'leaf' if part else 'wood', w0.mean(0).round(), g0.mean(0).round(), round(gm, 2), kk.round(2), len(w0) / len(want), len(g0) / len(got))
-            for f in some: a = ims[f]; m = kinds(a[..., :3]) == part; m &= a[..., :3].max(-1) >= 8; v = fix(a[..., :3][m]) * kk * (.7 if 'pad' in K and not part else 1); v = .3 * v + .7 * v.mean(1, keepdims=True) * w0.mean(0) / w0.mean() if K.get('each') and not part else v if part or OWN is not fir else .35 * v + .65 * v.mean(1, keepdims=True) * np.array((1.08, 1.07, .85)); a[..., :3][m] = np.clip(v, 0, 255)   # the sky makes dark bark blue
+            gm = float(np.clip((w0.mean(1).std() / w0.mean()) / (g0.mean(1).std() / g0.mean()), .8, 1.7)); fix = lambda x: 255 * (np.clip(x, 0, 255) / 255) ** gm; kk = w0.mean(0) / fix(g0).mean(0); kk = np.minimum(kk, 1.9) if 'pink' in K and not part else kk; print('PART', 'leaf' if part else 'wood', w0.mean(0).round(), g0.mean(0).round(), round(gm, 2), kk.round(2), len(w0) / len(want), len(g0) / len(got))
+            for f in some: a = ims[f]; m = sort(a[..., :3]) == part; m &= a[..., :3].max(-1) >= 8; v = fix(a[..., :3][m]) * kk * (.7 if 'pad' in K and not part else 1); v = .3 * v + .7 * v.mean(1, keepdims=True) * w0.mean(0) / w0.mean() if K.get('each') and not part else v if part or OWN is not fir else .35 * v + .65 * v.mean(1, keepdims=True) * np.array((1.08, 1.07, .85)); top = v.max(1, keepdims=True); v = v * np.where(top > 165, 165 + 70 * (1 - np.exp(-(top - 165) / 70)), top) / np.maximum(top, 1) if 'pink' in K and part else v; a[..., :3][m] = np.clip(v, 0, 255)   # light petals stay pink; the sky makes dark bark blue
         for f, a in ims.items(): save(RID, f, a, W, H)
         for f, w, h, ox, oy, dark in flat: a = np.zeros((H, W, 4)); a[oy:oy + h, ox:ox + w] = fallen(ims[max(ims)][..., 3], w, h, (cx0, cy0), dark); save(RID, f, a, W, H)
         return

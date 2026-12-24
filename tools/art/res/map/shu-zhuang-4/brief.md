@@ -18,4 +18,4 @@
 
 | Version | Date | What changed | User's verdict |
 |---|---|---|---|
-| v1 | 2026-12-24 | Own model from `../shu-zhuang.py`, no original pixels | waiting |
+| v1 | 2026-12-25 | Own model from `../shu-zhuang.py`, no original pixels | approved |
