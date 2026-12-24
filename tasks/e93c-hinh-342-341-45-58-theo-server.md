@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 2
 parent: 7a4k
@@ -26,9 +26,9 @@ Vị trí: `bins/client/src/jx_features.rs`, `bins/gameserver/src/listen/combat_
 ## Hoàn thành khi
 
 - [x] Test client: vị trí của đạn quay về và đạn vòng cung ở đầu, giữa và cuối.
-- [ ] Trong game: 342 tỏa hình quạt, không tụ lại ở mục tiêu, mỗi phi tiêu dừng và hiện hiệu ứng ở quái đầu tiên, phi tiêu không trúng thì bay về.
-- [ ] Trong game: 341 xuyên và hiện hiệu ứng trên từng quái, cả lượt về.
-- [ ] Trong game: 45 bay vòng cung, 58 có 1 phi đao và tách thành 3 khi trúng.
+- [x] Trong game: 342 tỏa hình quạt, không tụ lại ở mục tiêu, mỗi phi tiêu dừng và hiện hiệu ứng ở quái đầu tiên, phi tiêu không trúng thì bay về.
+- [x] Trong game: 341 xuyên và hiện hiệu ứng trên từng quái, cả lượt về.
+- [x] Trong game: 45 bay vòng cung, 58 có 1 phi đao và tách thành 3 khi trúng.
 - [x] `cargo test -p gameserver` và `cargo test -p client` không có lỗi mới (5 và 3 test đã lỗi sẵn, ghi trong PR).
 
 ## Ngoài phạm vi
