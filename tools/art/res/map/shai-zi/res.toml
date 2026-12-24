@@ -1,0 +1,18 @@
+id = "shai-zi"
+name = "Sàng lớn trên giá"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use shai-zi v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/通用/室外/筛子.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 100
+size = [99, 100]
+center = [0, 0]
+ref = [0, 0]
+density = 1
+dirs = 1
+header_dirs = 4
+frames = 4
+interval = 1

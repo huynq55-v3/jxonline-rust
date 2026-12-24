@@ -1,0 +1,18 @@
+id = "city-moc-019"
+name = "Ba đèn lồng treo dây"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use city-moc-019 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/地图动画/城市村镇/city-moc019_019.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 320
+size = [320, 320]
+center = [160, 300]
+ref = [160, 300]
+density = 1
+dirs = 1
+header_dirs = 1
+frames = 16
+interval = 200

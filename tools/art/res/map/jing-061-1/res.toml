@@ -1,0 +1,18 @@
+id = "jing-061-1"
+name = "Giếng đá có cành treo"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use jing-061-1 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/通用/室外/井/building061(fz)/061-1.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 106
+size = [56, 106]
+center = [0, 0]
+ref = [0, 0]
+density = 1
+dirs = 1
+header_dirs = 2
+frames = 2
+interval = 1
