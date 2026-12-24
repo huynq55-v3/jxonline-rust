@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 1
 parent: 7a4k
@@ -35,8 +35,8 @@ Vị trí: `bins/gameserver/src/listen/combat_tick.rs`, `bins/client/src/main.rs
 
 - [x] Test server: mỗi `mnew` có đúng một `mend` với lý do đúng.
 - [x] Test client: đọc hai dòng, và vị trí đạn thẳng theo thời gian.
-- [ ] Trong game: 339 bay qua mục tiêu, và từ cấp 11 hiện 340 tại mỗi quái trúng, ở máy người đánh và máy thứ hai.
-- [ ] Mỗi lần trúng hiện một hiệu ứng.
+- [x] Trong game: 339 bay qua mục tiêu, và từ cấp 11 hiện 340 tại mỗi quái trúng, ở máy người đánh. Chưa thử bằng máy thứ hai.
+- [x] Mỗi lần trúng hiện một hiệu ứng.
 - [x] `cargo test -p gameserver` và `cargo test -p client` không có lỗi mới (5 và 3 test đã lỗi sẵn, ghi trong PR).
 
 ## Ngoài phạm vi

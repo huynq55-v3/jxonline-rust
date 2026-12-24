@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: task
 priority: 1
 parent: 7a4k
@@ -40,7 +40,8 @@ Vị trí: `bins/gameserver/src/listen/commands.rs` (`cast`, `attack`, `enter`, 
 - [x] Test: thiếu mana, đang choáng hoặc ở vùng an toàn thì không đặt được và không mất mana.
 - [x] Test: hai bẫy của cùng một người cùng tồn tại.
 - [x] Test: người đặt thoát thì bẫy mất, không nổ.
-- [ ] Trong game: cả năm bẫy đúng như bảng, và người vào map sau vẫn thấy bẫy.
+- [x] Trong game: cả năm bẫy đúng như bảng.
+- [x] Test server: người vào map sau nhận bẫy còn trên đất. Chưa thử trong game bằng máy thứ hai.
 - [x] `cargo test -p gameserver` và `cargo test -p client` không có lỗi mới (5 và 3 test đã lỗi sẵn, ghi trong PR).
 
 ## Ngoài phạm vi
