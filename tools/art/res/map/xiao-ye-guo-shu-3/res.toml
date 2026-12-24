@@ -1,0 +1,18 @@
+id = "xiao-ye-guo-shu-3"
+name = "Cây quả lá nhỏ 3"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use xiao-ye-guo-shu-3 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/西南/室外/树木/小叶果树/3.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 319
+size = [319, 293]
+center = [0, 0]
+ref = [160, 192]
+density = 1
+dirs = 1
+header_dirs = 12
+frames = 12
+interval = 1

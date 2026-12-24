@@ -4,7 +4,7 @@ type: task
 priority: 4
 parent: wob0
 deps: [bhsm]
-owner:
+owner: hvhai
 ---
 
 # [Art] Nâng cấp liễu, đào, tre và bụi cây ở Chu Tiên Trấn

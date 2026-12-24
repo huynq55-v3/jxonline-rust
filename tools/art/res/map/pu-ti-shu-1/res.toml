@@ -1,0 +1,18 @@
+id = "pu-ti-shu-1"
+name = "Cây bồ đề 1"
+kind = "file"    # the new sprite takes the place of the original file when JX_NEW_RES=1
+active = "v1"   # change it with: art use pu-ti-shu-1 v1
+
+[install]   # the address of the original file in the game data; the map and table files use this exact name
+file = "游戏资源/美术图素/城市/两湖/室外/树木/菩提树1.spr"
+
+[sprite]   # the game needs the same size, center, frame count and frame order as the original
+canvas = 396
+size = [322, 396]
+center = [151, 368]
+ref = [151, 368]
+density = 1
+dirs = 1
+header_dirs = 5
+frames = 5
+interval = 1
