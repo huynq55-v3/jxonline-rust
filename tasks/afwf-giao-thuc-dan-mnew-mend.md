@@ -4,7 +4,7 @@ type: task
 priority: 1
 parent: 7a4k
 deps: [u953]
-owner:
+owner: hukadev
 ---
 
 # [Client, Server] Giao thức đạn mnew và mend, bắt đầu với 339 và 340
