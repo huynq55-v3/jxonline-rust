@@ -57,7 +57,10 @@ impl Catalog {
 
     fn read(&mut self, virtual_path: &str) -> Result<Option<Vec<u8>>, String> {
         let gbk = encode_virtual_path(virtual_path)?;
-        let id = file_name_to_id(&gbk);
+        self.read_id(file_name_to_id(&gbk))
+    }
+
+    fn read_id(&mut self, id: u32) -> Result<Option<Vec<u8>>, String> {
         for pak in &mut self.paks {
             if let Some(bytes) = pak.read_id(id)? {
                 return Ok(Some(bytes));
@@ -80,6 +83,7 @@ fn main() -> ExitCode {
         "login" => export_login(),
         "map" => export_map(),
         "ui" => export_ui(),
+        "cursors" => export_cursors(),
         _ => run(),
     };
     match result {
@@ -508,6 +512,11 @@ fn static_files() -> Vec<(&'static str, u8)> {
         (r"\settings\item\ArmorRes.txt", BOTH),
         (r"\settings\item\HelmRes.txt", BOTH),
         (r"\settings\item\HorseRes.txt", BOTH),
+        (r"\settings\item\GoldEquipRes.txt", BOTH),
+        (r"\settings\item\004\GoldEquipRes.txt", BOTH),
+        (r"\settings\item\004\magicscript.txt", BOTH),
+        (r"\settings\item\004\goldequip.txt", BOTH),
+        (r"\settings\item\004\magicattrib_ge.txt", BOTH),
         (r"\settings\obj\ObjData.txt", BOTH),
         (r"\settings\obj\MoneyObj.txt", BOTH),
         (r"\settings\obj\ObjNameColor.ini", CLIENT),
@@ -1533,7 +1542,7 @@ fn export_audio() -> Result<(), String> {
 /// Export `*24.jpg` minimap images for every map listed in `settings/MapList.ini`.
 fn export_minimap() -> Result<(), String> {
     let root = out_root();
-    let maplist_path = root.join("client/settings/MapList.ini");
+    let maplist_path = root.join("client/settings/maplist.ini");
     let maplist = decode(&fs::read(&maplist_path).map_err(|e| format!("read {}: {e}", maplist_path.display()))?);
     let mut catalog = Catalog::open()?;
     let (mut ok, mut miss) = (0u32, Vec::new());
@@ -1775,6 +1784,34 @@ fn export_ui() -> Result<(), String> {
 /// Export one or more maps by world ID from `MapList.ini`:
 /// writes `.wor` + `*_Region_C.dat` to both `data/client` and `data/server`,
 /// ensures `*24.jpg` exists in `data/client`, and unpacks missing terrain/building sprites.
+/// The client embeds these files at build time. The paks hold them by id only:
+/// their original path is not known.
+const CURSORS: [(&str, u32); 8] = [
+    ("normal", 0xf46aef98),
+    ("attack", 0x790faab2),
+    ("talk", 0x46f1b6c9),
+    ("pickup", 0x26379ca5),
+    ("use", 0x2560a9d7),
+    ("buy", 0x13bc8591),
+    ("sell", 0xee485ed1),
+    ("repair", 0xd9671d30),
+];
+
+fn export_cursors() -> Result<(), String> {
+    let mut catalog = Catalog::open()?;
+    let dir = out_root().join("client/cursors");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for (name, id) in CURSORS {
+        let bytes = catalog
+            .read_id(id)?
+            .ok_or_else(|| format!("cursor {name} ({id:08x}) is not in the paks"))?;
+        let path = dir.join(format!("{name}.cur"));
+        fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    eprintln!("{} cursors -> {}", CURSORS.len(), dir.display());
+    Ok(())
+}
+
 fn export_map() -> Result<(), String> {
     let world_ids: Vec<String> = env::args().skip(2).collect();
     if world_ids.is_empty() {
@@ -1788,7 +1825,7 @@ fn export_map() -> Result<(), String> {
         None => None,
     };
     let out_root = out_root();
-    let maplist_path = out_root.join("server/settings/MapList.ini");
+    let maplist_path = out_root.join("server/settings/maplist.ini");
     let maplist_bytes =
         fs::read(&maplist_path).map_err(|e| format!("read {}: {e}", maplist_path.display()))?;
     let maplist_text = decode(&maplist_bytes);

@@ -67,6 +67,12 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 | `script/task/newtask/` (~1.4 MB) | Chuỗi nhiệm vụ tân thủ / chính / phụ | `Server 6.0` | |
 | `script/{两湖区,中原北区,中原南区,江南区,西北北区,西北南区,西南北区,西南南区}/` | Script NPC thoại, chiến đấu, `trap/`, `obj/` theo 8 khu vực bản đồ | `Server 6.0` | Không có trong client `.pak` SHXT 2006 |
 
+Sau khi đồng bộ dữ liệu, chạy `python3 scripts/sync_tianren_shxt.py data/server`
+để bỏ kỹ năng Thiên Nhẫn 120 (`715`) khỏi các đường cấp kỹ năng trong script.
+Kiểm tra mà không ghi: `python3 scripts/sync_tianren_shxt.py data/server --check`.
+Công cụ giữ nguyên `settings/`, dữ liệu NPC/vật phẩm có cùng mã `715`, và các phái khác.
+Chi tiết đường cấp và kiểm chứng nằm trong task `u33b`.
+
 ---
 
 ## 3. Nhóm script / dữ liệu dư thừa có thể cân nhắc dọn (ngoài phạm vi SHXT)
@@ -91,11 +97,10 @@ Tài liệu liệt kê toàn bộ nhóm dữ liệu cần thiết cho `client` v
 
 > Kết quả quét hash `g_FileName2Id` (GBK, signed char) đối chiếu với **98.312 ID** trong toàn bộ `~/SHXT 2006/data/*.pak`.
 
-### 5.1 Nhóm `settings/` (chỉ thiếu 39 file — hầu hết settings khác đều có trong SHXT 2006)
-- **Có đủ 100% trong SHXT 2006:** `buysell.txt`, `goods.txt`, `maplist.ini`, `missles.txt`, `skills.txt`, `npcs.txt`, `revivepos.ini`, `station*.txt`, `waypoint*.txt`, `wharf*.txt`, `timertask.txt`, `faction/`, `npc/` (8/8), `npcres/` (1/1), `obj/` (2/2), `tong/` (1/1), `weather/` (1/1), `武器物理攻击对照表.txt`, và 33/36 file `settings/item/`.
-- **Không có trong SHXT 2006 (39 file):**
+### 5.1 Nhóm `settings/` (chỉ thiếu 36 file — hầu hết settings khác đều có trong SHXT 2006)
+- **Có đủ 100% trong SHXT 2006:** `buysell.txt`, `goods.txt`, `maplist.ini`, `missles.txt`, `skills.txt`, `npcs.txt`, `revivepos.ini`, `station*.txt`, `waypoint*.txt`, `wharf*.txt`, `timertask.txt`, `faction/`, `npc/` (8/8), `npcres/` (1/1), `obj/` (2/2), `tong/` (1/1), `weather/` (1/1), `武器物理攻击对照表.txt`, và **36/36** file `settings/item/` *(lưu ý: `goldequip.txt`, `magicattrib_ge.txt`, `magicscript.txt` nằm trong thư mục con `settings/item/004/` bên trong `update.pak`/`update01.pak`)*.
+- **Không có trong SHXT 2006 (36 file):**
   - `settings/vi_dict.tsv` *(tự tạo/repo)*
-  - `settings/item/` (3): `goldequip.txt`, `magicattrib_ge.txt`, `magicscript.txt`
   - `settings/task/` (5): `killmostert.txt`, `partner_task_def.txt`, `player_task_def.txt`, `player_tmp_task_def.txt`, `world_task_def.txt`
   - `settings/droprate/` (30):
     - `boss/` (18): `baiyingyingdroprate.ini`, `bosstask_lev20..90.ini` (8 file), `damahudroprate.ini`, `hanmengdroprate.ini`, `qingxiaoshitaidroprate.ini`, `shansinandroprate.ini`, `tangburandroprate.ini`, `wangzuodroprate.ini`, `xuanjizidroprate.ini`, `xuanjuedashidroprate.ini`, `yanxiaoqiandroprate.ini`

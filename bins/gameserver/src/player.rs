@@ -57,8 +57,16 @@ pub enum SkillElement {
     Fire,
 }
 
+/// Tang Men (Đường Môn) attack skills and traps up to 9x, with the skills they trigger.
+/// Their missiles follow the `KMissle` rules of `jx_linux_y` exactly (epic `7a4k`).
+pub fn is_tangmen_missile_skill(skill_id: u16) -> bool {
+    matches!(skill_id, 45 | 54 | 58 | 227 | 249 | 301..=304 | 339..=342 | 345..=352)
+}
+
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct SkillDef {
+    pub id: u16,
     pub req_level: i32,
     pub max_level: i32,
     pub attack_radius: i32,
@@ -79,6 +87,9 @@ pub struct SkillDef {
     pub missle_move_kind: i32,
     pub missle_speed: i32,
     pub missle_life_time: i32,
+    /// `MissleHeight` in `Missles.txt` (`KMissle` keeps it as `<< 10`).
+    pub missle_height: i32,
+    pub missle_z_acc: i32,
     pub msls_generate: i32,
     pub msls_generate_data: i32,
     pub wait_time: i32,
@@ -128,6 +139,7 @@ pub enum MissleEventKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvaluatedCurse {
     pub skill_id: u16,
+    pub level: i32,
     pub state_special_id: u16,
     pub duration_frames: u64,
     pub poison_time_reduce_p: i32,
@@ -154,6 +166,12 @@ pub struct EvaluatedSkillDamage {
     pub slow_frames: u64,
     pub stun_frames: u64,
     pub is_outer: bool,
+    /// True when the active skill itself has `colddamage_v` with `nValue[0] > 0` (`KNpc::CalcColdAttribDamage` `0x08092810`).
+    pub has_skill_cold: bool,
+    /// Passive `coldenhance_p` already folded into `slow_frames` (`KNpcAttribModify::ColdEnhanceP` `0x080adbc0`).
+    pub cold_enh: i32,
+    /// Max slow duration computed from passive `addcolddamage_v` (`KNpcAttribModify::AddColdDamageV` `0x080ae930`).
+    pub add_cold_time: u64,
     /// `magic_ignoredefense_p` from the skill data (`KSkills.cpp` damage attrib slot 1); not an equipment attribute in Minh Phụng.
     pub ignore_def: i32,
     /// Equipment elemental damage (attrs 122..125) snapshotted at cast time (`KNpc::AppendSkillEffect`, physical skills only).
@@ -218,6 +236,22 @@ pub fn weapon_limit_name(eqt_limit: i32) -> Option<&'static str> {
     }
 }
 
+/// `KNpcAttribModify::AddColdDamageV` (`0x080ae930`):
+/// `nColdTime = min((v / 10) * 4 + 10, 54)` when `v >= 1`, else `0`.
+pub fn cold_time_from_add_cold_damage_v(v: i32) -> u64 {
+    if v < 1 {
+        0
+    } else {
+        ((v / 10) * 4 + 10).min(54) as u64
+    }
+}
+
+/// `KMissle::GetNpcSearcher` (`0x0808bb00`) + `KRegionSearcher::GetNextNpcRound` (`0x0810a4c0`):
+/// circle radius is `nRange` cells (`dx*dx + dy*dy <= nRange*nRange`), where 1 cell = 32 scene px.
+pub fn cell_range_to_scene_px(range_cells: i32) -> f64 {
+    range_cells.max(0) as f64 * 32.0
+}
+
 impl SkillDef {
     pub fn check_weapon(&self, equipped_weapon_code: i32) -> Result<(), &'static str> {
         if self.eqt_limit == -2 || self.eqt_limit == equipped_weapon_code {
@@ -255,6 +289,7 @@ impl SkillDef {
         let attrs = eval_skill_script_attribs(root, &self.lvl_set_script, &self.lvl_settings, lv);
         let mut out = EvaluatedCurse {
             skill_id,
+            level: lv,
             state_special_id: self.state_special_id,
             duration_frames: 0,
             ..Default::default()
@@ -284,14 +319,14 @@ impl SkillDef {
         out
     }
 
-    /// Exact missile damage radius from `Missles.txt` (`KMissle::ProcessCollision`:
-    /// `nRangeX = DmgRange / 2` cells at ~32px/cell). No heuristic form/level guesses.
+    /// Missile damage radius from `Missles.txt` (`KMissle::GetNpcSearcher` `0x0808bb00` +
+    /// `KRegionSearcher::GetNextNpcRound` `0x0810a4c0`: `nRange` cells at 32px/cell).
     pub fn aoe_radius(&self) -> f64 {
         if self.is_passive() || self.is_buff_or_heal() {
             return 0.0;
         }
         if self.missle_dmg_range > 1 {
-            (self.missle_dmg_range as f64 * 0.5) * 32.0
+            cell_range_to_scene_px(self.missle_dmg_range)
         } else if self.missle_is_range_dmg {
             32.0
         } else {
@@ -373,7 +408,7 @@ impl SkillDef {
         } else {
             self.event_skill_level
         };
-        if lv < 1 {
+        if !(1..64).contains(&lv) {
             return None;
         }
         let sid = match kind {
@@ -440,8 +475,16 @@ impl SkillDef {
                 out.collide_skill_id = v3 as u16;
             }
         }
-        if let Some(&(v1, _, v3)) = attrs.get("skill_flyevent") {
+        if let Some(&(life, _, _)) = attrs.get("missle_lifetime_v") {
+            if life > 0 && is_tangmen_missile_skill(self.id) {
+                out.missle_life_time = life;
+            }
+        }
+        if let Some(&(v1, v2, v3)) = attrs.get("skill_flyevent") {
             out.fly_event = v1 != 0;
+            if v2 > 0 && is_tangmen_missile_skill(self.id) {
+                out.fly_event_time = v2;
+            }
             if v3 > 0 {
                 out.fly_skill_id = v3 as u16;
             }
@@ -649,6 +692,8 @@ impl SkillDef {
         }
 
         let mut attrs = eval_skill_script_attribs(root, &d.lvl_set_script, &d.lvl_settings, lv);
+        let has_skill_cold = attrs.get("colddamage_v").is_some_and(|(v1, _, _)| *v1 > 0);
+        let mut passive_add_cold_time = 0u64;
 
         let mut synergy_pct = 0i32;
         // Generic passive/support skill aggregation across all sects & elements:
@@ -664,6 +709,9 @@ impl SkillDef {
                 };
                 if pdef.skill_style == 3 {
                     let pattrs = eval_skill_script_attribs(root, &pdef.lvl_set_script, &pdef.lvl_settings, sk.level);
+                    if let Some(&(cv, _, _)) = pattrs.get("addcolddamage_v") {
+                        passive_add_cold_time = passive_add_cold_time.max(cold_time_from_add_cold_damage_v(cv));
+                    }
                     for (k, (pv1, pv2, pv3)) in pattrs {
                         let entry = attrs.entry(k).or_insert((0, 0, 0));
                         entry.0 += pv1;
@@ -739,9 +787,9 @@ impl SkillDef {
                 elem_dmg += Self::roll_triple(t, seed ^ salt);
             }
         }
-        // Mirrors `KNpc::CalcFireAttribDamage` (`0x08092c10`):
+        // Mirrors `KNpc::CalcColdAttribDamage` (`0x08092810`) and `KNpc::CalcFireAttribDamage` (`0x08092c10`):
         // - Outer (`is_outer`): add `add*damage_v` only (never `add*magic_v` or Energy).
-        // - Inner (`!is_outer`): add `add*magic_v` only (plus `GetEngergyDamage` for fire skills).
+        // - Inner (`!is_outer`): add `add*magic_v` only (plus `GetEngergyDamage` for each of cold and fire that the skill has).
         if is_outer {
             for (key, salt) in [
                 ("addcolddamage_v", 0x3302u64),
@@ -762,8 +810,10 @@ impl SkillDef {
                     passive_elem_dmg += Self::roll_triple(t, seed ^ salt);
                 }
             }
-            if attrs.get("firedamage_v").is_some_and(|(v1, _, _)| *v1 > 0) {
-                passive_elem_dmg += energy.max(0);
+            for key in ["colddamage_v", "firedamage_v"] {
+                if attrs.get(key).is_some_and(|(v1, _, _)| *v1 > 0) {
+                    passive_elem_dmg += energy.max(0);
+                }
             }
         }
 
@@ -818,10 +868,24 @@ impl SkillDef {
             }
         }
 
-        let slow_frames = attrs
+        let cold_enh = attrs
+            .get("coldenhance_p")
+            .map(|(v1, _, _)| (*v1).max(0))
+            .unwrap_or(0);
+        let mut slow_frames = attrs
             .get("colddamage_v")
             .and_then(|(_, v2, _)| (*v2 > 0).then_some(*v2 as u64))
             .unwrap_or(0);
+        // `KNpc::CalcColdAttribDamage` (`0x08092810`):
+        // - Skill part: `nValue[1] = skill.nValue[1] + m_CurrentColdEnhance` (even when `skill.nValue[1] == 0`).
+        // - Outer part: `max(nValue[1], addcolddamage_time + m_CurrentColdEnhance)`.
+        if has_skill_cold && cold_enh > 0 {
+            slow_frames = slow_frames.saturating_add(cold_enh as u64);
+        }
+        if is_outer && passive_add_cold_time > 0 {
+            let outer_t = passive_add_cold_time.saturating_add(cold_enh as u64);
+            slow_frames = slow_frames.max(outer_t);
+        }
         let stun_frames = attrs
             .get("stun_p")
             .or_else(|| attrs.get("stun_v"))
@@ -864,6 +928,9 @@ impl SkillDef {
             slow_frames,
             stun_frames,
             is_outer,
+            has_skill_cold,
+            cold_enh,
+            add_cold_time: passive_add_cold_time,
             ignore_def: attrs.get("ignoredefense_p").map(|(v1, _, _)| (*v1).clamp(0, 100)).unwrap_or(0),
             // Mirrors `jx_linux_y`: deadly strike only applies to physical/outer attacks.
             deadly_pct: if is_outer {
@@ -1019,7 +1086,7 @@ impl PlayerTables {
 
         let mut skills = HashMap::new();
         let mut skill_by_name = HashMap::new();
-        let mut missle_meta: HashMap<i32, (i32, i32, u32, bool, bool, bool, bool, i32, i32, i32)> =
+        let mut missle_meta: HashMap<i32, (i32, i32, u32, bool, bool, bool, bool, i32, i32, i32, i32, i32)> =
             HashMap::new();
         if let Ok(txt) = root.read_text(r"\settings\Missles.txt") {
             let tab = TabFile::parse(&txt);
@@ -1038,6 +1105,8 @@ impl PlayerTables {
                 let move_kind = tab.get_int(row, "MoveKind", 0);
                 let speed = tab.get_int(row, "Speed", 0).max(0);
                 let life_time = tab.get_int(row, "LifeTime", 0).max(0);
+                let height = tab.get_int(row, "MissleHeight", 0);
+                let z_acc = tab.get_int(row, "Zacc", 0);
                 missle_meta.insert(
                     mid,
                     (
@@ -1051,6 +1120,8 @@ impl PlayerTables {
                         move_kind,
                         speed,
                         life_time,
+                        height,
+                        z_acc,
                     ),
                 );
             }
@@ -1104,10 +1175,12 @@ impl PlayerTables {
                     missle_move_kind,
                     missle_speed,
                     missle_life_time,
+                    missle_height,
+                    missle_z_acc,
                 ) = missle_meta
                     .get(&child_skill_id)
                     .copied()
-                    .unwrap_or((1, 1, 0, false, true, false, false, 0, 0, 0));
+                    .unwrap_or((1, 1, 0, false, true, false, false, 0, 0, 0, 0, 0));
                 let is_physical = tab.get_int(row, "IsPhysical", 0) != 0;
                 let is_melee = tab.get_int(row, "IsMelee", 0) != 0;
                 let is_use_ar = tab.get_int(row, "IsUseAR", 0) != 0;
@@ -1138,6 +1211,7 @@ impl PlayerTables {
                 skills.insert(
                     sid,
                     SkillDef {
+                        id: sid,
                         req_level,
                         max_level,
                         attack_radius,
@@ -1158,6 +1232,8 @@ impl PlayerTables {
                         missle_move_kind,
                         missle_speed,
                         missle_life_time,
+                        missle_height,
+                        missle_z_acc,
                         msls_generate,
                         msls_generate_data,
                         wait_time,
@@ -1335,9 +1411,9 @@ pub fn sect_skill_list(faction: &str) -> &'static [u16] {
         "丐帮" | "gaibang" | "caibang" => &[
             122, 119, 116, 115, 129, 274, 124, 277, 128, 125, 130, 360, 357, 359, 714, 210,
         ],
-        // Thiên Nhẫn (19 skills: 10x–120x + Khinh Công)
+        // Thiên Nhẫn (18 skills: 10x–90x + Khinh Công)
         "天忍教" | "tianren" | "thiennhan" => &[
-            135, 145, 132, 131, 136, 137, 141, 138, 140, 364, 143, 142, 150, 148, 361, 362, 391, 715, 210,
+            135, 145, 132, 131, 136, 137, 141, 138, 140, 364, 143, 142, 150, 148, 361, 362, 391, 210,
         ],
         // Võ Đang (16 skills: 10x–120x + Khinh Công)
         "武当派" | "wudang" | "vodang" => &[
@@ -2196,7 +2272,8 @@ impl CharacterStats {
         eval.fatally_strike_pct += eb.fatally_strike.max(0);
         let fire_enh: i32 =
             eb.fire_enhance + self.aura_bonuses.iter().map(|(_, ab)| ab.fire_enhance_p).sum::<i32>();
-        let cold_enh: i32 = eb.cold_enhance.max(0);
+        let eq_cold_enh: i32 = eb.cold_enhance.max(0);
+        let total_cold_enh: i32 = (eq_cold_enh + eval.cold_enh).max(0);
         if !eval.is_outer {
             // Inner (nội công) skills: only the matching-element inner line adds to the skill's
             // own elemental damage (attrs 168..172: Kim=physics, Thủy=cold, Hỏa=fire, Thổ=light, Mộc=poison).
@@ -2216,8 +2293,8 @@ impl CharacterStats {
                     eval.elem_dmg = (eval.elem_dmg as i64 * (100 + fire_enh as i64) / 100) as i32;
                 }
             }
-            if cold_enh > 0 && eval.elem == Some(SkillElement::Cold) && eval.slow_frames > 0 {
-                eval.slow_frames = eval.slow_frames.saturating_add(cold_enh as u64);
+            if eq_cold_enh > 0 && eval.has_skill_cold {
+                eval.slow_frames = eval.slow_frames.saturating_add(eq_cold_enh as u64);
             }
             let eq_in_poison = eb.in_poison_dmg.max(0);
             if eq_in_poison > 0 && eval.elem == Some(SkillElement::Poison) && eval.poison_dmg > 0 {
@@ -2240,13 +2317,18 @@ impl CharacterStats {
             }
         }
         eval.eq_cold = eb.cold_dmg.max(0);
-        // `CalcColdAttribDamage` (`0x08092810`): `m_CurrentColdEnhance` adds to freeze/slow frames (`nValue[1]`).
-        if cold_enh > 0 {
-            if eval.elem == Some(SkillElement::Cold) && eval.slow_frames > 0 {
-                eval.slow_frames = eval.slow_frames.saturating_add(cold_enh as u64);
-            } else if eval.eq_cold > 0 {
-                eval.slow_frames = eval.slow_frames.max(cold_enh as u64);
-            }
+        // `CalcColdAttribDamage` (`0x08092810`):
+        // - Skill part: `nValue[1] = skill.nValue[1] + m_CurrentColdEnhance`.
+        // - Outer part: `max(nValue[1], m_CurrentColdDamage.nValue[1] + m_CurrentColdEnhance)`.
+        if eq_cold_enh > 0 && eval.has_skill_cold {
+            eval.slow_frames = eval.slow_frames.saturating_add(eq_cold_enh as u64);
+        }
+        let eq_add_cold_time = cold_time_from_add_cold_damage_v(eval.eq_cold);
+        let outer_cold_time = eval.add_cold_time.max(eq_add_cold_time);
+        if outer_cold_time > 0 && (eval.has_skill_cold || eval.eq_cold > 0 || eval.add_cold_time > 0) {
+            eval.slow_frames = eval
+                .slow_frames
+                .max(outer_cold_time.saturating_add(total_cold_enh as u64));
         }
         eval.eq_light = eb.light_dmg.max(0);
         let eq_poison = eb.poison_dmg.max(0);
@@ -3702,6 +3784,10 @@ impl CharacterStats {
     }
 
     pub fn stat_line(&self, tables: &PlayerTables) -> String {
+        self.stat_line_with_curse(tables, 0)
+    }
+
+    pub fn stat_line_with_curse(&self, tables: &PlayerTables, curse_walk_speed_p: i32) -> String {
         let eb = self.compute_equip_bonuses();
         let (rphy, rcold, rlight, rfire, rpois) = self.resistances(tables);
         let eff_str = self.strength + eb.str_b;
@@ -3757,8 +3843,8 @@ impl CharacterStats {
             eff_eng,
             self.attr_points,
             self.skill_points,
-            self.walk_speed,
-            self.run_speed,
+            (self.walk_speed * (100 + curse_walk_speed_p).clamp(10, 300) / 100).max(1),
+            (self.run_speed * (100 + curse_walk_speed_p).clamp(10, 300) / 100).max(1),
             tables.attack_frame,
             tables.cast_frame,
             eb.attack_speed,
@@ -3813,6 +3899,17 @@ mod tests {
     fn load_tables() -> Option<PlayerTables> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         DataRoot::open(path).ok().map(|r| PlayerTables::load(&r))
+    }
+
+    #[test]
+    fn tianren_skill_list_stops_at_shxt_90_u33b() {
+        let expected = [
+            135, 145, 132, 131, 136, 137, 141, 138, 140, 364, 143, 142, 150, 148,
+            361, 362, 391, 210,
+        ];
+        for faction in ["天忍教", "tianren", "thiennhan"] {
+            assert_eq!(sect_skill_list(faction), expected, "{faction}");
+        }
     }
 
     #[test]
@@ -4679,6 +4776,50 @@ mod tests {
         assert!(stats.stat_line(&tables).contains("eng=25 "));
     }
 
+    /// `KNpc::CalcColdAttribDamage` (`0x08092810`): inner cold skills add Energy after the synergy percent.
+    #[test]
+    fn inner_cold_skills_add_energy_after_synergy() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
+        if !path.exists() {
+            return;
+        }
+        let root = DataRoot::open(path).expect("open server DataRoot");
+        let tables = PlayerTables::load(&root);
+        let gain = |id: u16, lv: i32, learned: &[PlayerSkill]| {
+            let eval = |energy: i32| {
+                SkillDef::evaluate_skill_damage_with_passives_and_energy(
+                    &root,
+                    Some(&tables),
+                    learned,
+                    tables.skill_def(id),
+                    id,
+                    100,
+                    lv,
+                    energy,
+                    42,
+                )
+            };
+            let (without, with) = (eval(0), eval(500));
+            assert_eq!(with.phys_dmg, without.phys_dmg, "skill {id} lv {lv}: Energy is not physical damage");
+            (without.elem_dmg, with.elem_dmg - without.elem_dmg)
+        };
+        for lv in [1, 10, 20] {
+            // Nga My, then 113 Phù Vân Tán Tuyết of Thúy Yên.
+            for id in [80, 82, 243, 91, 380, 331, 113] {
+                assert_eq!(gain(id, lv, &[]).1, 500, "inner skill {id} lv {lv}");
+            }
+            for id in [85, 88, 328, 385] {
+                assert_eq!(gain(id, lv, &[]).1, 0, "outer skill {id} lv {lv}");
+            }
+        }
+        // 91 gives 380 a synergy percent. It multiplies the skill damage, not the Energy.
+        let learned = [PlayerSkill { id: 91, level: 20, exp: 0 }];
+        let (plain, _) = gain(380, 20, &[]);
+        let (boosted, energy) = gain(380, 20, &learned);
+        assert!(boosted > plain, "synergy of 91 applies to 380");
+        assert_eq!(energy, 500);
+    }
+
     #[test]
     fn split_skill_damage_distinguishes_inner_and_outer_skills() {
         let root = DataRoot::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server"))
@@ -4730,10 +4871,18 @@ mod tests {
             min_dmg: 0,
             max_dmg: 0,
             walk_speed: 0,
+            run_speed: 10,
             attack_frame: 20,
+            cast_frame: 20,
             ai_mode: 4,
+            ai_params: [0; 9],
+            ai_max_time: 25,
             vision_radius: 400,
             active_radius: 700,
+            current_active_radius: 700,
+            skills: [(0, 0); 4],
+            aura_skill: (0, 0),
+            passive_skill: (0, 0),
             phys_res: 80,
             fire_res: 0,
             cold_res: 0,
@@ -4777,14 +4926,7 @@ mod tests {
             next_attack_tick: 0,
             patrol_target: None,
             next_patrol_tick: 0,
-            slow_until: 0,
-            stun_until: 0,
-            poison_ticks: 0,
-            poison_dmg: 0,
-            next_poison_tick: 0,
-            poison_interval: 0,
-            poison_caster: None,
-            curses: Vec::new(),
+            status: crate::combat::CombatStatus::default(),
             death_calc_exp: Default::default(),
             cur_camp: None,
         };
@@ -5785,19 +5927,135 @@ mod tests {
         let mut eval = EvaluatedSkillDamage {
             is_outer: true,
             elem: Some(SkillElement::Cold),
+            has_skill_cold: true,
             elem_dmg: 50,
             slow_frames: 15,
             ..Default::default()
         };
         st.snapshot_equip_elem_damage(&mut eval);
-        // `CalcColdAttribDamage` (0x08092810): cold_enhance adds to slow_frames, does NOT multiply damage.
+        // `CalcColdAttribDamage` (0x08092810) + `AddColdDamageV` (0x080ae930):
+        // skill: 15 + 20 = 35; outer eq_cold=100 -> min((100/10)*4+10, 54) = 50 + 20 = 70; max(35, 70) = 70.
         assert_eq!(eval.eq_cold, 100);
         assert_eq!(eval.elem_dmg, 50);
-        assert_eq!(eval.slow_frames, 35);
+        assert_eq!(eval.slow_frames, 70);
         // `CalcLightAttribDamage` (0x08092960): light_enhance pulls min toward max (not flat %).
         assert_eq!(eval.eq_light, 100);
         assert_eq!(eval.stun_pct, 15);
         assert_eq!(eval.knockback_pct, 10);
         assert_eq!(eval.fatally_strike_pct, 8);
+    }
+
+    #[test]
+    fn cold_slow_duration_matches_jx_linux_y_7hc7() {
+        assert_eq!(cold_time_from_add_cold_damage_v(0), 0);
+        assert_eq!(cold_time_from_add_cold_damage_v(1), 10);
+        assert_eq!(cold_time_from_add_cold_damage_v(10), 14);
+        assert_eq!(cold_time_from_add_cold_damage_v(70), 38);
+        assert_eq!(cold_time_from_add_cold_damage_v(100), 50);
+        assert_eq!(cold_time_from_add_cold_damage_v(146), 54);
+        assert_eq!(cold_time_from_add_cold_damage_v(315), 54);
+
+        let Ok(root) = DataRoot::open("../../data/server") else {
+            return;
+        };
+        let tables = PlayerTables::load(&root);
+        let Some(s80) = tables.skill_def(80) else { return };
+        let Some(s85) = tables.skill_def(85) else { return };
+
+        // Without passive 252 or cold gear, Nga My inner (80) and outer (85) skills have 0 slow frames.
+        let ev80_none = SkillDef::evaluate_skill_damage_with_passives_and_energy(
+            &root, Some(&tables), &[], Some(s80), 80, 10, 10, 0, 1,
+        );
+        let ev85_none = SkillDef::evaluate_skill_damage_with_passives_and_energy(
+            &root, Some(&tables), &[], Some(s85), 85, 10, 10, 0, 1,
+        );
+        assert_eq!(ev80_none.slow_frames, 0, "skill 80 must not slow without 252");
+        assert_eq!(ev85_none.slow_frames, 0, "skill 85 must not slow without 252");
+
+        // With passive 252 (Phật Pháp Vô Biên) at levels 1, 10, 20, 30:
+        // coldenhance_p = 8, 17, 27, 37; addcolddamage_v time = 38, 54, 54, 54
+        let mut expected_inner = Vec::new();
+        let mut expected_outer = Vec::new();
+        for lv in [1, 10, 20, 30] {
+            let learned = [PlayerSkill { id: 252, level: lv, exp: 0 }];
+            let ev80 = SkillDef::evaluate_skill_damage_with_passives_and_energy(
+                &root, Some(&tables), &learned, Some(s80), 80, 10, 10, 0, 1,
+            );
+            let ev85 = SkillDef::evaluate_skill_damage_with_passives_and_energy(
+                &root, Some(&tables), &learned, Some(s85), 85, 10, 10, 0, 1,
+            );
+            expected_inner.push(ev80.slow_frames);
+            expected_outer.push(ev85.slow_frames);
+            assert!(ev80.slow_frames > 0, "skill 80 should slow with 252 lv {lv}");
+            assert!(ev85.slow_frames > ev80.slow_frames, "skill 85 outer should include addcolddamage_v time at lv {lv}");
+        }
+        assert_eq!(expected_inner, vec![8, 17, 27, 37]);
+        assert_eq!(expected_outer, vec![46, 71, 81, 91]);
+    }
+
+    #[test]
+    fn cell_range_to_scene_px_matches_get_next_npc_round_oqhc() {
+        // KMissle::GetNpcSearcher (0x0808bb00) + KRegionSearcher::GetNextNpcRound (0x0810a4c0):
+        // full `nRange` cells at 32 px/cell, no `/ 2`.
+        assert_eq!(cell_range_to_scene_px(0), 0.0);
+        assert_eq!(cell_range_to_scene_px(1), 32.0);
+        assert_eq!(cell_range_to_scene_px(2), 64.0);
+        assert_eq!(cell_range_to_scene_px(3), 96.0);
+        assert_eq!(cell_range_to_scene_px(4), 128.0);
+
+        let Ok(root) = DataRoot::open("../../data/server") else {
+            return;
+        };
+        let tables = PlayerTables::load(&root);
+        if let Some(s82) = tables.skill_def(82) {
+            assert_eq!(s82.aoe_radius(), cell_range_to_scene_px(s82.missle_dmg_range));
+        }
+        if let Some(s91) = tables.skill_def(91) {
+            assert_eq!(s91.aoe_radius(), cell_range_to_scene_px(s91.missle_dmg_range));
+        }
+        if let Some(s380) = tables.skill_def(380) {
+            assert_eq!(s380.aoe_radius(), cell_range_to_scene_px(s380.missle_dmg_range));
+        }
+    }
+
+    #[test]
+    fn missle_lifecycle_events_match_jx_linux_y_woee() {
+        // KSkill::OnMissleEvent (0x081057e0): Start returns None; Fly/Collide/Vanish check flag + id + 1..64 level.
+        let Ok(root) = DataRoot::open("../../data/server") else {
+            return;
+        };
+        let tables = PlayerTables::load(&root);
+        let Some(base) = tables.skill_def(141) else {
+            return;
+        };
+        let mut s = base.clone();
+        s.event_skill_level = -1;
+        s.fly_event = true;
+        s.fly_skill_id = 192;
+        s.collide_event = true;
+        s.collide_skill_id = 329;
+        s.vanished_event = true;
+        s.vanished_skill_id = 363;
+
+        assert_eq!(s.event_skill_for(MissleEventKind::Start, 10), None);
+        assert_eq!(s.event_skill_for(MissleEventKind::Fly, 10), Some((192, 10)));
+        assert_eq!(s.event_skill_for(MissleEventKind::Collide, 15), Some((329, 15)));
+        assert_eq!(s.event_skill_for(MissleEventKind::Vanish, 20), Some((363, 20)));
+
+        // Out-of-range levels (< 1 or >= 64) are rejected.
+        assert_eq!(s.event_skill_for(MissleEventKind::Vanish, 0), None);
+        assert_eq!(s.event_skill_for(MissleEventKind::Vanish, 64), None);
+
+        // Explicit EventSkillLevel overrides parent level.
+        s.event_skill_level = 5;
+        assert_eq!(s.event_skill_for(MissleEventKind::Fly, 20), Some((192, 5)));
+
+        // Disabled event flags return None even when skill IDs are non-zero.
+        s.fly_event = false;
+        s.collide_event = false;
+        s.vanished_event = false;
+        assert_eq!(s.event_skill_for(MissleEventKind::Fly, 10), None);
+        assert_eq!(s.event_skill_for(MissleEventKind::Collide, 10), None);
+        assert_eq!(s.event_skill_for(MissleEventKind::Vanish, 10), None);
     }
 }

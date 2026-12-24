@@ -16,6 +16,7 @@ mod team_ui;
 mod files;
 mod hud_ui;
 mod inv_ui;
+mod item_face;
 mod item_hover;
 mod jx_features;
 mod minimap;
@@ -175,7 +176,8 @@ pub(crate) struct Player {
 #[derive(Component)]
 struct PlayerShadow;
 
-/// Authentic VLTK 1 foot-level golden halo sprite (La Hán Trận — Vòng sáng Hoàng Kim).
+/// Fallback sprite for boss/elite NPC auras (`p0_ui::EliteAuraAssets`).
+/// No longer drawn under players wearing Hoàng Kim gear (task `9mch`).
 pub(crate) const GOLDEN_HALO_SPR: &str = r"\spr\skill\少林\sl_07_罗汉阵.spr";
 
 #[derive(Component)]
@@ -385,6 +387,9 @@ struct NetRemotePlayer {
     dir: usize,
     pk_mode: u8,
     status_flags: u8,
+    helm_gold: u16,
+    armor_gold: u16,
+    weapon_gold: u16,
 }
 
 #[derive(Resource, Default)]
@@ -435,6 +440,9 @@ struct RemotePlayerMark {
     helm: Option<(u8, i32)>,
     armor: Option<(u8, i32)>,
     weapon: Option<(u8, u8, i32)>,
+    helm_gold: u16,
+    armor_gold: u16,
+    weapon_gold: u16,
     sex: i32,
     gold: bool,
     dir: usize,
@@ -671,7 +679,7 @@ fn main() {
             Last,
             (cursor::apply, cursor::hide_behind_item).before(bevy::window::CursorSystems::Update),
         )
-        .add_systems(Last, inv_ui::animate_item_border_glows)
+        .add_systems(PostUpdate, item_face::draw_item_faces.before(bevy::ui::UiSystems::Content))
         .init_resource::<bitmap_font::WorldTextImages>()
         .add_systems(PostUpdate, bitmap_font::sync_bitmap_texts.before(bevy::ui::UiSystems::Content))
         .add_systems(PostUpdate, bitmap_font::sync_world_texts.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds))
@@ -922,6 +930,7 @@ fn spawn_net_reader(
                         || l.starts_with("pjump ")
                         || l.starts_with("pcurse ")
                         || l.starts_with("pcast ")
+                        || l.starts_with("ncast ")
                         || l.starts_with("mhit ")
                         || l.starts_with("ppk ")
                         || l.starts_with("pstatus ")
@@ -1243,6 +1252,9 @@ fn network(
                 dir: if parts.len() >= 23 { (n(22).clamp(0, 7)) as usize } else { 0 },
                 pk_mode: if parts.len() >= 24 { n(23).clamp(0, 2) as u8 } else { 0 },
                 status_flags: if parts.len() >= 25 { n(24).clamp(0, 255) as u8 } else { 0 },
+                helm_gold: if parts.len() >= 26 { n(25).max(0) as u16 } else { 0 },
+                armor_gold: if parts.len() >= 27 { n(26).max(0) as u16 } else { 0 },
+                weapon_gold: if parts.len() >= 28 { n(27).max(0) as u16 } else { 0 },
             });
             continue;
         }
@@ -1345,6 +1357,27 @@ fn network(
                 Vec2::new(sx, sy),
                 Vec2::new(tx, ty),
             ));
+            continue;
+        }
+        if parts.first() == Some(&"ncast") && parts.len() >= 8 {
+            let skill_id = parts[2].parse::<u16>().unwrap_or(0);
+            let dir = parts[3].parse::<i32>().unwrap_or(0).clamp(0, 7) as usize;
+            let sx = parts[4].parse::<i32>().unwrap_or(0) as f32;
+            let sy = parts[5].parse::<i32>().unwrap_or(0) as f32;
+            let tx = parts[6].parse::<i32>().unwrap_or(0) as f32;
+            let ty = parts[7].parse::<i32>().unwrap_or(0) as f32;
+            if skill_id > 0 {
+                // `id = 0` skips player animation while reusing `spawn_skill_visuals` identically.
+                remote_players.pending_casts.push((
+                    0,
+                    "magic".to_string(),
+                    dir,
+                    skill_id,
+                    0.4,
+                    Vec2::new(sx, sy),
+                    Vec2::new(tx, ty),
+                ));
+            }
             continue;
         }
         if parts.first() == Some(&"pleave") && parts.len() >= 2 {
@@ -2378,22 +2411,13 @@ fn resolve_hud_coord_target(
     best.map(|(_, pt)| pt).unwrap_or(center)
 }
 
-fn plan_path_to(
+fn apply_path_result(
     p: &mut Player,
-    goal: Vec2,
-    path_grid: &pathfind::PathGrid,
-    view: &world::MapView,
+    pts: Option<Vec<Vec2>>,
     chat: &mut chat_ui::ChatState,
     notify_on_fail: bool,
 ) -> bool {
-    let dist = p.pos.distance(goal);
-    // Keep local main-map clicks/holds snappy (<1ms) even on disconnected/blocked cliffs;
-    // allow larger A* budget for long-distance minimap clicks.
-    let budget = if dist > 1200.0 { 35_000 } else { 4_000 };
-    if let Some(pts) = path_grid
-        .map
-        .find_path_with_budget(p.pos, goal, Some(&view.obstacles), budget)
-    {
+    if let Some(pts) = pts {
         p.path = VecDeque::from(pts);
         p.path_goal = p.path.back().copied();
         p.target = p.path.pop_front();
@@ -2407,6 +2431,26 @@ fn plan_path_to(
         }
         false
     }
+}
+
+fn plan_path_to(
+    p: &mut Player,
+    goal: Vec2,
+    path_grid: &pathfind::PathGrid,
+    view: &world::MapView,
+    chat: &mut chat_ui::ChatState,
+    notify_on_fail: bool,
+) -> bool {
+    let dist = p.pos.distance(goal);
+    let (budget, weight) = if dist > pathfind::LONG_PATH_DIST {
+        (pathfind::LONG_PATH_BUDGET, pathfind::LONG_PATH_H_WEIGHT_X10)
+    } else {
+        (pathfind::SHORT_PATH_BUDGET, 10)
+    };
+    let pts = path_grid
+        .map
+        .find_path_with_options(p.pos, goal, Some(&view.obstacles), budget, weight, notify_on_fail);
+    apply_path_result(p, pts, chat, notify_on_fail)
 }
 
 fn step_along_target(p: &mut Player, cur_speed: i32, dt: f32) -> Vec2 {
@@ -2577,6 +2621,10 @@ fn walk(
         }
     }
 
+    if let Some((notify, pts)) = nav.path_grid.poll_path_task() {
+        apply_path_result(&mut p, pts, &mut nav.chat, notify);
+    }
+
     if let Some((hx, hy)) = nav.minimap_state.pending_move_coord.take() {
         let mt = resolve_hud_coord_target(hx, hy, &nav.path_grid, &view);
         nav.minimap_state.pending_move_target = Some(mt);
@@ -2590,7 +2638,13 @@ fn walk(
         p.obj_target = None;
         p.last_click_cell = None;
         p.path_retries = 0;
-        plan_path_to(&mut p, mt, &nav.path_grid, &view, &mut nav.chat, true);
+        if p.pos.distance(mt) > pathfind::LONG_PATH_DIST {
+            nav.path_grid
+                .spawn_long_path(p.pos, mt, view.obstacles.clone(), true);
+        } else {
+            nav.path_grid.cancel_path_task();
+            plan_path_to(&mut p, mt, &nav.path_grid, &view, &mut nav.chat, true);
+        }
     }
 
     let cursor_screen = win
@@ -3101,6 +3155,7 @@ fn walk(
                         p.sitting = false;
                         p.last_click_cell = Some(goal_cell);
                         p.hold_replan_cd = 0.15;
+                        nav.path_grid.cancel_path_task();
                         if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
                             p.path.clear();
                             p.path_goal = Some(goal);
@@ -3762,6 +3817,12 @@ fn animate_player(
         audio.play_player_oneshot_for(sfx, stats.sex, stats.horse);
     }
     let my_sflags = remote.status_flags.get(&fnv1a_acct(&f.account)).copied().unwrap_or(0);
+    let my_stunned = (my_sflags & 4) != 0 && !dialog.dead && stats.hp > 0;
+    if my_stunned {
+        p.moving = false;
+        p.path_goal = None;
+        p.attack_anim_t = 0.0;
+    }
     let hurt_tint = if p.hurt_flash_t > 0.0 {
         Color::srgb(1.0, 0.42, 0.42)
     } else if p.stealth_t > 0.0 {
@@ -3776,6 +3837,8 @@ fn animate_player(
     let jump_h = p.jump.as_ref().map(JumpMotion::height).unwrap_or(0.0);
     let action = if dialog.dead || stats.hp <= 0 {
         PlayerAction::Dead
+    } else if my_stunned {
+        PlayerAction::Stand
     } else if let Some(ref jm) = p.jump {
         if jm.peak_height > 1.0 {
             PlayerAction::Jump
@@ -3809,10 +3872,15 @@ fn animate_player(
     } else {
         None
     };
-    let appearance = player_res.appearance_from_equipped(
+    let appearance = player_res.appearance_from_equipped_with_gold(
         inv.equipped[0].as_ref().map(|i| (i.particular as u8, i.level)),
         inv.equipped[3].as_ref().map(|i| (i.particular as u8, i.level)),
         inv.equipped[2].as_ref().map(|i| (i.detail as u8, i.particular as u8, i.level)),
+        (
+            inv.equipped[0].as_ref().map(|i| i.gold_id).unwrap_or(0),
+            inv.equipped[3].as_ref().map(|i| i.gold_id).unwrap_or(0),
+            inv.equipped[2].as_ref().map(|i| i.gold_id).unwrap_or(0),
+        ),
         horse_idx,
         stats.sex,
     );
@@ -3893,32 +3961,8 @@ fn animate_player(
             &mut vis,
         );
     }
-    // Render animated Vòng sáng Hoàng Kim beneath the player when wearing Hoàng Kim gear
-    let has_gold = inv
-        .equipped
-        .iter()
-        .flatten()
-        .any(|i| i.quality >= 2 && i.detail != 10);
-    for (mut sp, mut tf, mut vis) in &mut horse_q {
-        if has_gold {
-            if let Some(spr) = files.spr(GOLDEN_HALO_SPR) {
-                let n = spr.frames.len().max(1);
-                let fi = ((time.elapsed_secs() * 10.0) as usize) % n;
-                sp.color = Color::srgba(1.35, 1.15, 0.42, 0.92);
-                apply_spr_frame(
-                    &spr,
-                    GOLDEN_HALO_SPR,
-                    fi,
-                    -0.000038,
-                    &mut cache,
-                    &mut images,
-                    &mut sp,
-                    &mut tf,
-                    &mut vis,
-                );
-                continue;
-            }
-        }
+    // Hoàng Kim foot aura removed for players (task `9mch`); boss/elite auras keep `GOLDEN_HALO_SPR`.
+    for (mut _sp, mut _tf, mut vis) in &mut horse_q {
         *vis = Visibility::Hidden;
     }
     for (part, mut sp, mut tf, mut vis) in &mut part_q {
@@ -4281,14 +4325,14 @@ fn show_npcs(
 
     let selected_id = targeted_id.or(hovered_id);
     for (bg, mut vis) in &mut hp_bg_q {
-        if let Some(&(_, _, action, _, _, _, _, _)) = state_by_id.get(&bg.0) {
-            let show = action != NpcAction::Dead && selected_id == Some(bg.0);
+        if let Some(&(_, _, action, kind, _, _, _, _)) = state_by_id.get(&bg.0) {
+            let show = action != NpcAction::Dead && (kind == 0 || selected_id == Some(bg.0));
             *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
         }
     }
     for (fill, mut sp, mut vis) in &mut hp_fill_q {
-        if let Some(&(hp, hp_max, action, _, _, _, _, _)) = state_by_id.get(&fill.id) {
-            let show = action != NpcAction::Dead && selected_id == Some(fill.id);
+        if let Some(&(hp, hp_max, action, kind, _, _, _, _)) = state_by_id.get(&fill.id) {
+            let show = action != NpcAction::Dead && (kind == 0 || selected_id == Some(fill.id));
             let ratio = (hp as f32 / hp_max.max(1) as f32).clamp(0.0, 1.0);
             *vis = if show && hp > 0 { Visibility::Inherited } else { Visibility::Hidden };
             sp.color = paint_life_color(ratio);
@@ -4694,7 +4738,17 @@ fn animate_npcs(
 ) {
     let dt = time.delta_secs();
     for (mut anim, mut sp, mut tf, mut vis) in &mut q {
-        anim.anim_t += dt;
+        // Mirrors `KNpc::ProcessState` (`0x0809f6f0`):
+        // - Stun (bit 4): stop all action/animation.
+        // - Cold/Freeze (bit 2): skip every odd frame -> 1/2 animation speed.
+        let eff_dt = if anim.action != NpcAction::Dead && (anim.status_flags & 4) != 0 {
+            0.0
+        } else if anim.action != NpcAction::Dead && (anim.status_flags & 2) != 0 {
+            dt * 0.5
+        } else {
+            dt
+        };
+        anim.anim_t += eff_dt;
         let Some(spr) = files.spr(&anim.path) else { continue };
         let dirs = anim.dirs.max(spr.directions as usize).max(1);
         let fpd = (spr.frames.len() / dirs).max(1);
@@ -5063,6 +5117,9 @@ fn sync_remote_players(
                 m.helm = rp.helm;
                 m.armor = rp.armor;
                 m.weapon = rp.weapon;
+                m.helm_gold = rp.helm_gold;
+                m.armor_gold = rp.armor_gold;
+                m.weapon_gold = rp.weapon_gold;
                 m.sex = rp.sex;
                 m.gold = rp.gold;
             }
@@ -5083,6 +5140,9 @@ fn sync_remote_players(
                     helm: rp.helm,
                     armor: rp.armor,
                     weapon: rp.weapon,
+                    helm_gold: rp.helm_gold,
+                    armor_gold: rp.armor_gold,
+                    weapon_gold: rp.weapon_gold,
                     sex: rp.sex,
                     gold: rp.gold,
                     dir: rp.dir,
@@ -5332,12 +5392,17 @@ fn animate_remote_players(
                 m.action_anim = Some((act, elapsed, dur));
             }
         }
+        let rp_sflags = remote.status_flags.get(&m.id).copied().unwrap_or(0);
+        let rp_stunned = !is_dead && (rp_sflags & 4) != 0;
         let moving_anim = !is_dead
+            && !rp_stunned
             && !is_jumping
             && active_cast.is_none()
             && (dist > 1.5 || m.move_grace > 0.0 || m.mstate == "run" || m.mstate == "walk");
         let action = if is_dead {
             PlayerAction::Dead
+        } else if rp_stunned {
+            PlayerAction::Stand
         } else if is_jumping {
             PlayerAction::Jump
         } else if let Some((act, _)) = active_cast {
@@ -5364,31 +5429,19 @@ fn animate_remote_players(
             (m.anim_t / cycle).rem_euclid(1.0)
         };
         let horse_idx = if m.horse { Some(1) } else { None };
-        let appearance = player_res.appearance_from_equipped(m.helm, m.armor, m.weapon, horse_idx, m.sex);
+        let appearance = player_res.appearance_from_equipped_with_gold(
+            m.helm,
+            m.armor,
+            m.weapon,
+            (m.helm_gold, m.armor_gold, m.weapon_gold),
+            horse_idx,
+            m.sex,
+        );
         state_map.insert(m.id, (action, m.dir, frac, m.horse, m.gold, appearance));
     }
 
-    for (aura, mut sp, mut tf, mut vis) in &mut auras {
-        let has_gold = state_map.get(&aura.0).is_some_and(|s| s.4);
-        if has_gold {
-            if let Some(spr) = files.spr(GOLDEN_HALO_SPR) {
-                let n = spr.frames.len().max(1);
-                let fi = ((time.elapsed_secs() * 10.0) as usize) % n;
-                sp.color = Color::srgba(1.35, 1.15, 0.42, 0.92);
-                apply_spr_frame(
-                    &spr,
-                    GOLDEN_HALO_SPR,
-                    fi,
-                    -0.000038,
-                    &mut cache,
-                    &mut images,
-                    &mut sp,
-                    &mut tf,
-                    &mut vis,
-                );
-                continue;
-            }
-        }
+    // Hoàng Kim foot aura removed for remote players (task `9mch`); boss/elite auras keep `GOLDEN_HALO_SPR`.
+    for (_aura, mut _sp, mut _tf, mut vis) in &mut auras {
         *vis = Visibility::Hidden;
     }
 
