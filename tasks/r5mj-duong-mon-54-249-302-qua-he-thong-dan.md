@@ -4,7 +4,7 @@ type: task
 priority: 2
 parent: 7a4k
 deps: [afwf]
-owner:
+owner: hukadev
 ---
 
 # [Kỹ năng] 54, 249, 302 và 301 qua hệ thống đạn
