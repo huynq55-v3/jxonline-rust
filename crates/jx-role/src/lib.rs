@@ -321,3 +321,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<BishopToGs>(&permit_json).unwrap(), permit);
     }
 }
+
+#[test]
+fn thu_ci_do() {
+    panic!("lỗi cố ý để kiểm tra CI");
+}
