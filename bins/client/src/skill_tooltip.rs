@@ -718,6 +718,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn every_skill_script_of_the_client_gives_values() {
         let Some(mut d) = data() else { return };
         let metas: Vec<SkillMeta> = d.catalog.0.values().filter(|m| !m.lvl_set_script.is_empty()).cloned().collect();
