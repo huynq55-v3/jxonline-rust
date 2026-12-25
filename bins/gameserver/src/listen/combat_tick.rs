@@ -1511,10 +1511,11 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
 
             // `KMissle::CheckCollision` (`0x0808ca60`): no collision above `Z = 20`; below `Z = 1`
             // the missile is on the ground and ends, with an explosion only when `AutoExplode`.
+            // Applies to any missile whose Z height is simulated (`MOVE_PARABOLA` or `z_acc != 0`).
             let map_z = m.height >> 10;
-            let is_arc = m.move_kind == MOVE_PARABOLA;
-            let landed = is_arc && !vanished && map_z < 1;
-            let in_reach = !is_arc || (1..=20).contains(&map_z);
+            let has_z = m.move_kind == MOVE_PARABOLA || m.z_acc != 0;
+            let landed = has_z && !vanished && map_z < 1;
+            let in_reach = !has_z || (1..=20).contains(&map_z);
 
             // `KMissle::ProcessCollision` (`0x0808c950`): when `m_ulDamageInterval != 0`,
             // skip damage for the entire tick until `now >= m_ulNextCalDamageTime`.

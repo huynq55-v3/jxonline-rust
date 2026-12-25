@@ -229,15 +229,9 @@ pub(crate) fn tick_server_missiles(
                 let end_state = missiles.get(e).ok().map(|(_, _, _, m)| (m.new, m.t));
                 commands.entity(e).despawn();
                 let Some(def) = missles.for_skill(&skills, skill_id) else { continue };
-                // A sky-drop missile (`z_speed < 0`) ends when it reaches the ground; never leave
-                // its explosion floating above the target if client `m.t` lags 1–2 ticks behind.
-                let end_height = if def.z_acc != 0 && def.z_speed < 0 {
-                    0
-                } else {
-                    end_state
-                        .map(|(nm, t)| nm.height(t * GAME_FPS, def.height, def.z_speed, def.z_acc))
-                        .unwrap_or(def.height)
-                };
+                let end_height = end_state
+                    .map(|(nm, t)| nm.height(t * GAME_FPS, def.height, def.z_speed, def.z_acc))
+                    .unwrap_or(def.height);
                 let effect = match reason {
                     EndReason::Gone => None,
                     EndReason::Hit => collide_effect(def).or_else(|| vanish_effect(def)),
