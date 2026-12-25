@@ -2037,8 +2037,11 @@ pub fn spawn_in_game_ui(
             position_type: PositionType::Absolute,
             left: Val::Px(0.0),
             top: Val::Px(0.0),
-            width: Val::Px(122.0),
+            min_width: Val::Px(122.0),
             height: Val::Px(17.0),
+            padding: UiRect::new(Val::Px(6.0), Val::Px(6.0), Val::Px(1.0), Val::Px(0.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             ..default()
         },
         GlobalZIndex(UiLayer::HUD_BASE),
@@ -2047,12 +2050,17 @@ pub fn spawn_in_game_ui(
     if let Some(h) = crate::ui::load_spr_crop(files, images, &main_art, 0, 0, 0, 122, 17) {
         strip.insert(ImageNode::new(h));
     }
-    if let (Some(sec), Some(cfg)) = (player_bar.get("DateTime"), dt_cfg) {
+    if let (Some(_sec), Some(cfg)) = (player_bar.get("DateTime"), dt_cfg) {
         let text = cfg.game_logo;
         let color = cfg.default_color;
         strip.with_children(|strip| {
             strip.spawn((
-                abs_node(sec.rect(), Vec2::ZERO),
+                Node {
+                    height: Val::Px(13.0),
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
                 BitmapText {
                     text,
                     color,
