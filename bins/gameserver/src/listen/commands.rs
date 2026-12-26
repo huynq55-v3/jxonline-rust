@@ -5575,6 +5575,16 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 if role.stats.is_dead() {
                     return "fail player_dead\n".to_string();
                 }
+                #[cfg(feature = "simbot")]
+                if role
+                    .stats
+                    .bag
+                    .iter()
+                    .find(|i| i.uid == uid)
+                    .is_some_and(crate::simbot::bot_card::is_bot_bound_instance)
+                {
+                    return "msg Vật phẩm cố định không thể vứt bỏ!\nfail bound_item\n".to_string();
+                }
                 let Some(item) = role.stats.remove_from_bag(uid) else {
                     return "fail no_item\n".to_string();
                 };
@@ -6126,7 +6136,17 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     world,
                     &name,
                     role,
-                    |stats| stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL),
+                    |stats| {
+                        let has_unlimited = stats
+                            .bag
+                            .iter()
+                            .any(|i| i.genre == ITEM_GENRE_TOWNPORTAL && i.price == 0);
+                        if has_unlimited {
+                            true
+                        } else {
+                            stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL)
+                        }
+                    },
                     "msg Không có Thổ Địa Phù trong hành trang! Hãy mua thêm ở Tiệm Tạp Hóa.\nfail no_portal\n",
                     |rw| format!("ok use_portal {rw}\n"),
                 ) {
@@ -6324,7 +6344,17 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         world,
                         &name,
                         role,
-                        |stats| stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL),
+                        |stats| {
+                        let has_unlimited = stats
+                            .bag
+                            .iter()
+                            .any(|i| i.genre == ITEM_GENRE_TOWNPORTAL && i.price == 0);
+                        if has_unlimited {
+                            true
+                        } else {
+                            stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL)
+                        }
+                    },
                         &no_msg,
                         |_| format!("ok usepotion {slot}\n"),
                     ) {
@@ -6450,10 +6480,13 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         role,
                         |stats| {
                             if let Some(pos) = stats.bag.iter().position(|i| i.uid == uid) {
-                                if stats.bag[pos].count <= 1 {
-                                    stats.bag.remove(pos);
-                                } else {
-                                    stats.bag[pos].count -= 1;
+                                // Unlimited bound talisman (price == 0, like Ky Tran Cac) is never consumed.
+                                if stats.bag[pos].price != 0 {
+                                    if stats.bag[pos].count <= 1 {
+                                        stats.bag.remove(pos);
+                                    } else {
+                                        stats.bag[pos].count -= 1;
+                                    }
                                 }
                                 true
                             } else {
@@ -6677,6 +6710,10 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let Some(idx) = role.stats.bag.iter().position(|i| i.uid == uid) else {
                     return "msg Vật phẩm không còn trong hành trang.\nok sell fail\n".to_string();
                 };
+                #[cfg(feature = "simbot")]
+                if crate::simbot::bot_card::is_bot_bound_instance(&role.stats.bag[idx]) {
+                    return "msg Vật phẩm cố định không thể bán!\nok sell fail\n".to_string();
+                }
                 if !role.stats.bag[idx].is_sellable() {
                     return "msg Vật phẩm nhiệm vụ không thể bán!\nok sell fail\n".to_string();
                 }
