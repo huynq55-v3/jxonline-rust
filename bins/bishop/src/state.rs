@@ -172,6 +172,14 @@ impl BishopState {
         }
     }
 
+    pub fn is_account_online(&self, account: &str) -> bool {
+        let key = account.trim().to_ascii_lowercase();
+        self.online_accounts
+            .lock()
+            .expect("bishop online_accounts")
+            .contains_key(&key)
+    }
+
     pub fn list_servers(&self) -> Vec<GsSummary> {
         let mut out: Vec<GsSummary> = self
             .servers
@@ -239,6 +247,9 @@ impl BishopState {
         role: &str,
         world: i32,
     ) -> Result<(String, String), String> {
+        if self.is_account_online(account) {
+            return Err("account_online".to_string());
+        }
         let (gs_id, gs_addr, gs_tx) = self.pick_server(world)?;
         let token = self.generate_token();
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
@@ -375,5 +386,30 @@ mod tests {
         assert_eq!(err, "gs_disconnected");
         h2.join().unwrap();
         let _ = gs_id;
+    }
+
+    #[test]
+    fn duplicate_login_blocked_until_logout_or_gs_disconnect() {
+        let st = test_state();
+        let (tx, _rx) = mpsc::channel();
+        let gs_id = st.register_gs("gs-1".into(), "127.0.0.1".into(), 6666, vec![53], 100, tx);
+
+        assert!(!st.is_account_online("Huy"));
+        st.update_player_state(gs_id, "huy".into(), "Huy".into(), true);
+        assert!(st.is_account_online("HUY"));
+        assert_eq!(
+            st.request_handoff("Huy", "Huy", 53).unwrap_err(),
+            "account_online"
+        );
+
+        // Logout releases the account.
+        st.update_player_state(gs_id, "huy".into(), "Huy".into(), false);
+        assert!(!st.is_account_online("huy"));
+
+        // GS disconnect also releases online accounts owned by that GS.
+        st.update_player_state(gs_id, "huy".into(), "Huy".into(), true);
+        assert!(st.is_account_online("huy"));
+        st.unregister_gs(gs_id);
+        assert!(!st.is_account_online("huy"));
     }
 }

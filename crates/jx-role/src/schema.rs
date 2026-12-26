@@ -178,6 +178,84 @@ fn default_last_faction() -> i32 {
     -1
 }
 
+/// Guild member rank (`TONG_FIGURE` in `jx_linux_y`).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum TongFigure {
+    #[default]
+    Member = 0,
+    Manager = 1,
+    Director = 2,
+    Master = 3,
+}
+
+impl TongFigure {
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Member),
+            1 => Some(Self::Manager),
+            2 => Some(Self::Director),
+            3 => Some(Self::Master),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TongMember {
+    pub name: String,
+    pub figure: TongFigure,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub joined_at_unix: u64,
+    #[serde(default)]
+    pub is_bot: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TongData {
+    pub version: u32,
+    pub name: String,
+    pub master: String,
+    pub camp: i32,
+    #[serde(default)]
+    pub money: i64,
+    #[serde(default)]
+    pub recruiting: bool,
+    #[serde(default)]
+    pub members: Vec<TongMember>,
+    #[serde(default)]
+    pub created_at_unix: u64,
+    #[serde(default)]
+    pub saved_at_unix: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TongSummary {
+    pub name: String,
+    pub master: String,
+    pub camp: i32,
+    pub member_count: usize,
+    pub recruiting: bool,
+}
+
+impl TongData {
+    pub fn summary(&self) -> TongSummary {
+        TongSummary {
+            name: self.name.clone(),
+            master: self.master.clone(),
+            camp: self.camp,
+            member_count: self.members.len(),
+            recruiting: self.recruiting,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RoleData {
     pub version: u32,
@@ -265,6 +343,18 @@ pub struct RoleData {
     /// Goddess sets it when it starts.
     #[serde(default)]
     pub world_stat: i32,
+    /// Spouse character name (`KPlayer::m_szMateName`, max 31 bytes).
+    #[serde(default)]
+    pub mate_name: String,
+    /// Guild name the character belongs to (empty when not in a guild).
+    #[serde(default)]
+    pub tong_name: String,
+    /// Guild rank if in a guild.
+    #[serde(default)]
+    pub tong_figure: Option<TongFigure>,
+    /// Unix timestamp when the character joined the guild (0 when not in a guild).
+    #[serde(default)]
+    pub tong_joined_at_unix: u64,
     pub saved_at_unix: u64,
 }
 
@@ -426,6 +516,10 @@ pub fn starter_role_data(account: &str, name: &str, series: u8, sex: i32, world:
         timer_task_id: 0,
         timer_rest_frames: 0,
         world_stat: 0,
+        mate_name: String::new(),
+        tong_name: String::new(),
+        tong_figure: None,
+        tong_joined_at_unix: 0,
         saved_at_unix: 0,
     }
 }

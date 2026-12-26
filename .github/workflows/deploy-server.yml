@@ -1,0 +1,156 @@
+name: deploy-server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "bins/goddess/**"
+      - "bins/bishop/**"
+      - "bins/gameserver/**"
+      - "scripts/start-container.sh"
+      - "scripts/container-healthcheck.sh"
+      - ".github/workflows/deploy-server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Ensure only one deploy runs at a time; never cancel an in-progress deploy.
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    # ubuntu-22.04 (glibc 2.35) produces binaries compatible with Ubuntu 22.04/24.04 and Debian 12.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+
+      - name: Restore cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: deploy-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: deploy-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      - name: Build release server binaries
+        run: cargo build --locked --release -p goddess -p bishop -p gameserver
+
+      - name: Save cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Package server bundle
+        run: |
+          mkdir -p bundle/bin
+          cp target/release/goddess target/release/bishop target/release/gameserver bundle/bin/
+          cp scripts/start-container.sh scripts/container-healthcheck.sh bundle/bin/
+          chmod 755 bundle/bin/*
+          tar -C bundle -czf jx-server-linux-x86_64.tar.gz bin
+
+      - name: Upload server bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: jx-server-linux-x86_64
+          path: jx-server-linux-x86_64.tar.gz
+          retention-days: 7
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_PORT: ${{ secrets.VPS_PORT }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_DEPLOY_DIR: ${{ secrets.VPS_DEPLOY_DIR }}
+    steps:
+      - name: Check deploy secrets
+        id: check
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Chưa cấu hình đầy đủ GitHub Secrets (VPS_HOST, VPS_USER, VPS_SSH_KEY) — bỏ qua bước copy lên VPS. Xem deploy/README.md."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download server bundle
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: jx-server-linux-x86_64
+
+      - name: Deploy and restart server on VPS
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          PORT="${VPS_PORT:-22}"
+          DEPLOY_DIR="${VPS_DEPLOY_DIR:-/opt/jxonline}"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes)
+
+          # Upload tarball to staging location so running binaries and data/ are never touched mid-transfer.
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" "mkdir -p '$DEPLOY_DIR/bin' '$DEPLOY_DIR/staging'"
+          scp -i ~/.ssh/deploy_key -P "$PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            jx-server-linux-x86_64.tar.gz \
+            "${VPS_USER}@${VPS_HOST}:$DEPLOY_DIR/staging/jx-server-linux-x86_64.tar.gz"
+
+          # Atomic swap into $DEPLOY_DIR/bin and restart systemd service.
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" bash -s -- "$DEPLOY_DIR" <<'REMOTE'
+          set -euo pipefail
+          DEPLOY_DIR="$1"
+          rm -rf "$DEPLOY_DIR/staging/extract"
+          mkdir -p "$DEPLOY_DIR/staging/extract"
+          tar -xzf "$DEPLOY_DIR/staging/jx-server-linux-x86_64.tar.gz" -C "$DEPLOY_DIR/staging/extract"
+          chmod 755 "$DEPLOY_DIR/staging/extract/bin/"*
+          for f in goddess bishop gameserver start-container.sh container-healthcheck.sh; do
+            mv -f "$DEPLOY_DIR/staging/extract/bin/$f" "$DEPLOY_DIR/bin/$f"
+          done
+          rm -rf "$DEPLOY_DIR/staging"
+
+          if [ "$(id -u)" -eq 0 ]; then
+            systemctl restart jxonline-server
+            sleep 3
+            systemctl is-active --quiet jxonline-server
+          else
+            sudo systemctl restart jxonline-server
+            sleep 3
+            sudo systemctl is-active --quiet jxonline-server
+          fi
+          echo "Đã cập nhật binary và khởi động lại jxonline-server thành công."
+          REMOTE
+
+          rm -f ~/.ssh/deploy_key

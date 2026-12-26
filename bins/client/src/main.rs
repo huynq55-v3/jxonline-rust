@@ -7,6 +7,7 @@
 mod audio;
 mod bag_layout;
 mod bitmap_font;
+mod cave_map;
 mod char_ui;
 mod chat_emotes;
 mod chat_ui;
@@ -258,6 +259,7 @@ struct MapObjs {
     active: HashMap<u32, Entity>,
     positions: HashMap<u32, Vec2>,
     cursors: HashMap<u32, cursor::CursorMode>,
+    hitboxes: HashMap<u32, (f32, f32, f32, f32)>,
     hovered_obj: Option<u32>,
 }
 
@@ -766,7 +768,7 @@ fn main() {
                         dialog_ui::update_dialog_ui.run_if(resource_exists::<dialog_ui::DialogLayout>),
                         jx_features::update_shop_ui,
                         jx_features::update_shop_confirm_ui,
-                        jx_features::update_world_map,
+                        (jx_features::update_world_map, cave_map::update_cave_map).chain(),
                         p0_ui::handle_p0_buttons_and_keys,
                         (store_box_ui::update_store_box, enchase_ui::update_enchase.run_if(resource_exists::<enchase_ui::EnchaseLayout>), trade_ui::update_trade, ktc_ui::update_ktc).chain(),
                         quest_ui::update_quest_input,
@@ -1950,6 +1952,7 @@ fn network(
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
                 "fail no_drop" => "Vật phẩm trên đất không còn tồn tại!",
                 "fail player_dead" => "Bạn đang trọng thương — hãy bấm Về thành dưỡng sức!",
+                "fail account_online" => "Tài khoản hiện đang được đăng nhập!",
                 "fail role_locked" => "Nhân vật đang đăng nhập ở máy chủ khác hoặc chưa lưu xong!",
                 "fail role_taken" => "Tên nhân vật đã thuộc tài khoản khác!",
                 "fail role_limit" => "Tài khoản đã đạt tối đa 3 nhân vật!",
@@ -1967,6 +1970,7 @@ fn network(
                 "fail invalid_role" => "Tên nhân vật không hợp lệ (1-20 ký tự, không khoảng trắng)!".to_string(),
                 "fail invalid_series" => "Ngũ hành không hợp lệ!".to_string(),
                 "fail invalid_sex" => "Giới tính không hợp lệ!".to_string(),
+                "fail account_online" => "Tài khoản hiện đang được đăng nhập!".to_string(),
                 "fail role_locked" => "Nhân vật đang đăng nhập ở máy chủ khác hoặc chưa mở khóa!".to_string(),
                 "fail role_taken" => "Tên nhân vật đã thuộc tài khoản khác!".to_string(),
                 "fail role_exists" => "Tên nhân vật đã tồn tại!".to_string(),
@@ -2070,6 +2074,7 @@ fn enter_game(
     quest_ui::spawn_quest_panel(&mut commands, &files, &mut images);
     rank_ui::spawn_rank_ui(&mut commands, &files, &mut images);
     jx_features::spawn_world_map_ui(&mut commands, &files, &mut images, &mut wm);
+    cave_map::spawn_cave_map_ui(&mut commands, &files, &mut images);
     jx_features::spawn_shop_ui(&mut commands, &files, &mut images);
     chat_ui::spawn_chat_ui(&mut commands, &files, &mut images);
     esc_menu::spawn_esc_menu(&mut commands, &files, &mut images);
@@ -2245,6 +2250,7 @@ fn handle_warp(
         map_objs.active.clear();
         map_objs.positions.clear();
         map_objs.cursors.clear();
+        map_objs.hitboxes.clear();
         map_objs.hovered_obj = None;
         map_objs.fresh = None;
         map_objs.incoming.clear();
@@ -2833,10 +2839,18 @@ fn walk(
             let mut best: Option<(u32, i32, f32)> = None;
             for (&id, &pos) in &nav.map_objs.positions {
                 let oy = pos.y as i32;
-                let dx = (sc.x - pos.x).abs();
+                let (x0, x1, y0, y1) = nav
+                    .map_objs
+                    .hitboxes
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(DEFAULT_MAP_OBJ_HITBOX);
+                let dx = sc.x - pos.x;
                 let dy = sc.y - pos.y * 0.5;
-                if dx <= 44.0 && (-92.0..=24.0).contains(&dy) {
-                    let dist2 = dx * dx + (dy + 24.0) * (dy + 24.0);
+                if (x0..=x1).contains(&dx) && (y0..=y1).contains(&dy) {
+                    let cx = (x0 + x1) * 0.5;
+                    let cy = (y0 + y1) * 0.5;
+                    let dist2 = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
                     let replace = match best {
                         None => true,
                         Some((_, by, bdist)) => oy > by || (oy == by && dist2 < bdist),
@@ -3477,6 +3491,10 @@ fn walk(
                     if to.length_squared() > 1.0 {
                         p.dir = dir8_from_screen(to.x, to.y * 0.5);
                     }
+                    sync.since_move = 0.0;
+                    sync.last_sent_moving = false;
+                    sync.last_sent_dir = p.dir;
+                    let _ = net.tx.send(format!("move {} {} stand {}", p.pos.x as i32, p.pos.y as i32, p.dir));
                     let _ = net.tx.send(format!("useobj {oid}"));
                 } else if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
                     p.path.clear();
@@ -3485,29 +3503,50 @@ fn walk(
                     delta = hud_ui::scene_step(to, cur_speed, dt);
                 } else {
                     let goal_cell = pathfind::scene_to_cell(goal);
-                    let mut ok = true;
-                    if (p.target.is_none() && p.path.is_empty())
-                        || (p.last_click_cell != Some(goal_cell) && p.hold_replan_cd <= 0.0)
-                    {
-                        p.hold_replan_cd = 0.25;
-                        p.last_click_cell = Some(goal_cell);
-                        p.path_retries = 0;
-                        ok = plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.chat, false);
-                        if !ok {
-                            p.obj_target = None;
-                            p.last_click_cell = None;
-                            if to.length() <= 360.0 {
-                                if to.length_squared() > 1.0 {
-                                    p.dir = dir8_from_screen(to.x, to.y * 0.5);
+                    if p.target.is_none() && p.path.is_empty() && p.last_click_cell == Some(goal_cell) {
+                        p.obj_target = None;
+                        p.last_click_cell = None;
+                        if to.length() <= 360.0 {
+                            if to.length_squared() > 1.0 {
+                                p.dir = dir8_from_screen(to.x, to.y * 0.5);
+                            }
+                            sync.since_move = 0.0;
+                            sync.last_sent_moving = false;
+                            sync.last_sent_dir = p.dir;
+                            let _ = net.tx.send(format!("move {} {} stand {}", p.pos.x as i32, p.pos.y as i32, p.dir));
+                            let _ = net.tx.send(format!("useobj {oid}"));
+                        } else {
+                            nav.chat.push_sys("Không tìm thấy đường đi tới vật thể này.");
+                        }
+                    } else {
+                        let mut ok = true;
+                        if (p.target.is_none() && p.path.is_empty())
+                            || (p.last_click_cell != Some(goal_cell) && p.hold_replan_cd <= 0.0)
+                        {
+                            p.hold_replan_cd = 0.25;
+                            p.last_click_cell = Some(goal_cell);
+                            p.path_retries = 0;
+                            ok = plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.chat, false);
+                            if !ok {
+                                p.obj_target = None;
+                                p.last_click_cell = None;
+                                if to.length() <= 360.0 {
+                                    if to.length_squared() > 1.0 {
+                                        p.dir = dir8_from_screen(to.x, to.y * 0.5);
+                                    }
+                                    sync.since_move = 0.0;
+                                    sync.last_sent_moving = false;
+                                    sync.last_sent_dir = p.dir;
+                                    let _ = net.tx.send(format!("move {} {} stand {}", p.pos.x as i32, p.pos.y as i32, p.dir));
+                                    let _ = net.tx.send(format!("useobj {oid}"));
+                                } else {
+                                    nav.chat.push_sys("Không tìm thấy đường đi tới vật thể này.");
                                 }
-                                let _ = net.tx.send(format!("useobj {oid}"));
-                            } else {
-                                nav.chat.push_sys("Không tìm thấy đường đi tới vật thể này.");
                             }
                         }
-                    }
-                    if ok {
-                        delta = step_along_target(&mut p, cur_speed, dt);
+                        if ok {
+                            delta = step_along_target(&mut p, cur_speed, dt);
+                        }
                     }
                 }
             } else {
@@ -4636,6 +4675,46 @@ fn map_obj_label_color(hovered: bool) -> Color {
     }
 }
 
+const DEFAULT_MAP_OBJ_HITBOX: (f32, f32, f32, f32) = (-44.0, 44.0, -92.0, 24.0);
+
+fn map_obj_spr_metrics(spr: &jx_spr::Spr, dir: i16) -> Option<(usize, (f32, f32, f32, f32), f32)> {
+    let dirs = (spr.directions as usize).max(1);
+    let fpd = (spr.frames.len() / dirs).max(1);
+    let dir_idx = (dir.max(0) as usize) % dirs;
+    let frame_idx = (dir_idx * fpd).min(spr.frames.len().saturating_sub(1));
+    let (cx, cy) = spr.ref_spot();
+    let f = spr.frame(frame_idx)?;
+    let x0 = (f.offset_x as i32 - cx) as f32;
+    let y0 = (f.offset_y as i32 - cy) as f32;
+    let bounds = (x0, x0 + f.width as f32, y0, y0 + f.height as f32);
+    let label_y = ((cy - f.offset_y as i32) as f32 + 12.0).clamp(55.0, 120.0);
+    Some((frame_idx, bounds, label_y))
+}
+
+fn map_obj_hitbox(
+    spr_bounds: Option<(f32, f32, f32, f32)>,
+    label_y: f32,
+    name_chars: usize,
+) -> (f32, f32, f32, f32) {
+    let (mut x0, mut x1, mut y0, mut y1) = match spr_bounds {
+        Some((sx0, sx1, sy0, sy1)) => (
+            sx0.min(-36.0),
+            sx1.max(36.0),
+            sy0.min(-64.0),
+            sy1.max(20.0),
+        ),
+        None => DEFAULT_MAP_OBJ_HITBOX,
+    };
+    if name_chars > 0 {
+        let half_w = (name_chars as f32 * 3.8).max(40.0);
+        x0 = x0.min(-half_w);
+        x1 = x1.max(half_w);
+        y0 = y0.min(-(label_y + 12.0));
+        y1 = y1.max(-(label_y - 10.0));
+    }
+    (x0, x1, y0, y1)
+}
+
 fn sync_map_objs(
     mut commands: Commands,
     mut map_objs: ResMut<MapObjs>,
@@ -4655,6 +4734,7 @@ fn sync_map_objs(
                 false
             }
         });
+        map_objs.hitboxes.retain(|id, _| wanted.contains(id));
         map_objs.positions.clear();
         map_objs.cursors.clear();
         for o in &list {
@@ -4673,19 +4753,17 @@ fn sync_map_objs(
                 .images
                 .get(&o.data_id)
                 .and_then(|p| files.spr(p).map(|spr| (p.clone(), spr)));
-            let label_y = spr_info
+            let spr_metrics = spr_info
                 .as_ref()
-                .and_then(|(_, spr)| {
-                    let dirs = (spr.directions as usize).max(1);
-                    let fpd = (spr.frames.len() / dirs).max(1);
-                    let dir_idx = (o.dir.max(0) as usize) % dirs;
-                    let frame_idx = (dir_idx * fpd).min(spr.frames.len().saturating_sub(1));
-                    let (_, cy) = spr.ref_spot();
-                    let f = spr.frame(frame_idx)?;
-                    Some(((cy - f.offset_y as i32) as f32 + 12.0).clamp(55.0, 120.0))
-                })
+                .and_then(|(_, spr)| map_obj_spr_metrics(spr, o.dir));
+            let label_y = spr_metrics
+                .map(|(_, _, ly)| ly)
                 .or_else(|| obj_cat.heights.get(&o.data_id).copied())
                 .unwrap_or(75.0);
+            map_objs.hitboxes.insert(
+                o.id,
+                map_obj_hitbox(spr_metrics.map(|(_, b, _)| b), label_y, o.name.chars().count()),
+            );
             let e = commands
                 .spawn((
                     Transform::from_xyz(
@@ -4698,10 +4776,7 @@ fn sync_map_objs(
                 ))
                 .with_children(|parent| {
                     if let Some((ref path, spr)) = spr_info {
-                        let dirs = (spr.directions as usize).max(1);
-                        let fpd = (spr.frames.len() / dirs).max(1);
-                        let dir_idx = (o.dir.max(0) as usize) % dirs;
-                        let frame_idx = (dir_idx * fpd).min(spr.frames.len().saturating_sub(1));
+                        let frame_idx = spr_metrics.map(|(fi, _, _)| fi).unwrap_or(0);
                         let mut sp = Sprite::default();
                         let mut tf = Transform::default();
                         let mut vis = Visibility::Hidden;
@@ -6004,5 +6079,40 @@ mod tests {
         // F2..F8 keeps #358 behavior: free skills ground-cast, TargetOnly skills keep auto-target fallback.
         assert!(!should_auto_target_on_empty_ground(false, true, true));
         assert!(should_auto_target_on_empty_ground(false, true, false));
+    }
+
+    #[test]
+    fn map_obj_hitbox_covers_signpost_sprite_and_label() {
+        let (x0, x1, y0, y1) = map_obj_hitbox(
+            Some((-51.0, 77.0, -115.0, 43.0)),
+            120.0,
+            "bảng cáo thị 2".chars().count(),
+        );
+        let contains = |x: f32, y: f32| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+        assert!(contains(0.0, -120.0), "label center");
+        assert!(contains(10.0, -110.0), "roof");
+        assert!(contains(75.0, -30.0), "right edge");
+        assert!(contains(0.0, 40.0), "lower posts");
+        assert!(!contains(90.0, -30.0), "outside right edge");
+        assert!(!contains(0.0, -145.0), "above label");
+    }
+
+    #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    fn signpost002_spr_hitbox_matches_asset() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan(&root);
+        let spr = files
+            .spr(r"\spr\obj\signpost\signpost002.spr")
+            .expect("missing signpost002.spr");
+        let (_, bounds, label_y) = map_obj_spr_metrics(&spr, 0).expect("frame 0 metrics");
+        let (x0, x1, y0, y1) = map_obj_hitbox(Some(bounds), label_y, "bảng cáo thị 2".chars().count());
+        let contains = |x: f32, y: f32| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+        assert!(contains(0.0, -label_y), "label");
+        assert!(contains(bounds.0 + 1.0, bounds.2 + 1.0), "top-left corner");
+        assert!(contains(bounds.1 - 1.0, bounds.3 - 1.0), "bottom-right corner");
+        assert!(contains(bounds.1 - 2.0, -30.0), "right edge");
+        assert!(!contains(bounds.1 + 15.0, -30.0), "outside right edge");
+        assert!(!contains(0.0, -(label_y + 25.0)), "above label");
     }
 }

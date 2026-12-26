@@ -38,7 +38,9 @@ enum Drag {
 #[derive(Resource, Default)]
 pub struct RankState {
     pub open: bool,
-    requested_board: Option<usize>,
+    requested_boards: Option<Vec<usize>>,
+    /// Subset of indices into `RankLayout::boards` opened by `ShowLadder` (`None` = all boards).
+    visible_boards: Option<Vec<usize>>,
     selected: usize,
     top: usize,
     drag: Option<Drag>,
@@ -53,9 +55,17 @@ impl RankState {
     pub fn handle_line(&mut self, line: &str) -> bool {
         if let Some(rest) = line.strip_prefix("ladder_open ") {
             // Server sends `ladder_open <id1> [<id2> ...]` matching `ShowLadder` (`0x081236e0`).
-            self.requested_board = rest
-                .split_whitespace()
-                .find_map(|tok| tok.parse::<usize>().ok());
+            let mut ids = Vec::new();
+            for tok in rest.split_whitespace() {
+                if let Ok(id) = tok.parse::<usize>() {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            if !ids.is_empty() {
+                self.requested_boards = Some(ids);
+            }
             return true;
         }
         if let Some(rest) = line.strip_prefix("ladder ") {
@@ -74,17 +84,51 @@ impl RankState {
         true
     }
 
-    /// `OpenDefaultWindow`: always starts at the first board. Returns the query to send.
+    fn visible_len(&self, boards: &[Board]) -> usize {
+        self.visible_boards.as_ref().map_or(boards.len(), Vec::len)
+    }
+
+    fn visible_board<'a>(&self, index: usize, boards: &'a [Board]) -> Option<&'a Board> {
+        match &self.visible_boards {
+            Some(indices) => indices.get(index).and_then(|&i| boards.get(i)),
+            None => boards.get(index),
+        }
+    }
+
+    fn max_top(&self, layout: &RankLayout) -> usize {
+        layout.max_top_for(self.visible_len(&layout.boards))
+    }
+
+    /// `OpenDefaultWindow`: always starts at the first board with all boards visible.
+    /// Returns the query to send.
     fn open(&mut self, boards: &[Board], now: Instant) -> Option<String> {
+        self.visible_boards = None;
         self.open = true;
         self.top = 0;
         self.drag = None;
         self.select(0, boards, now)
     }
 
+    /// Applies a pending `ladder_open` request, keeping only boards chosen by `ShowLadder`.
+    fn apply_requested(&mut self, boards: &[Board], now: Instant) -> Option<Option<String>> {
+        let ids = self.requested_boards.take()?;
+        let indices: Vec<usize> = ids
+            .into_iter()
+            .filter_map(|id| boards.iter().position(|b| b.id == id))
+            .collect();
+        if indices.is_empty() {
+            return None;
+        }
+        self.visible_boards = Some(indices);
+        self.open = true;
+        self.top = 0;
+        self.drag = None;
+        Some(self.select(0, boards, now))
+    }
+
     fn select(&mut self, index: usize, boards: &[Board], now: Instant) -> Option<String> {
+        let id = self.visible_board(index, boards)?.id;
         self.selected = index;
-        let id = boards.get(index)?.id;
         let waiting = self.asked.get(&id).is_some_and(|at| now.duration_since(*at) < ASK_AGAIN);
         if waiting || self.results.contains_key(&id) {
             return None;
@@ -164,14 +208,24 @@ impl RankLayout {
         (r.h / self.line_h) as usize
     }
 
-    fn max_top(&self) -> usize {
-        self.boards.len().saturating_sub(self.lines(self.index))
+    fn max_top_for(&self, count: usize) -> usize {
+        count.saturating_sub(self.lines(self.index))
     }
 
-    fn board_at(&self, p: Vec2, top: usize) -> Option<usize> {
+    #[cfg(test)]
+    fn max_top(&self) -> usize {
+        self.max_top_for(self.boards.len())
+    }
+
+    fn board_at_count(&self, p: Vec2, top: usize, count: usize) -> Option<usize> {
         let row = ((p.y - self.index.y) / self.line_h) as usize;
         let inside = self.index.contains(p) && row < self.lines(self.index);
-        Some(top + row).filter(|i| inside && *i < self.boards.len())
+        Some(top + row).filter(|i| inside && *i < count)
+    }
+
+    #[cfg(test)]
+    fn board_at(&self, p: Vec2, top: usize) -> Option<usize> {
+        self.board_at_count(p, top, self.boards.len())
     }
 
     /// Top left of the window. The ini is for 800×600; a larger screen keeps it in the middle.
@@ -318,14 +372,10 @@ pub fn update_rank_ui(
     let left_down = mouse.just_pressed(MouseButton::Left);
     let released = mouse.just_released(MouseButton::Left);
     let _win = Vec2::new(metrics.win_w, metrics.win_h);
-    if let Some(id) = state.requested_board.take() {
-        if let Some(index) = layout.boards.iter().position(|board| board.id == id) {
-            state.open = true;
-            state.top = index.min(layout.max_top());
-            state.drag = None;
-            if let Some(query) = state.select(index, &layout.boards, now) {
-                let _ = net.tx.send(query);
-            }
+    if let Some(req_query) = state.apply_requested(&layout.boards, now) {
+        audio.play_ui(UiSound::WndOpenClose);
+        if let Some(q) = req_query {
+            let _ = net.tx.send(q);
         }
     }
     let mut query = None;
@@ -364,7 +414,7 @@ pub fn update_rank_ui(
     if !state.open || !mouse.pressed(MouseButton::Left) {
         state.drag = None;
     }
-    let max_top = layout.max_top();
+    let max_top = state.max_top(&layout);
     if let Some(p) = inside.filter(|p| state.open && left_down && !layout.close.contains(*p)) {
         let step = match layout.index_slider.part_at(p) {
             Some(SliderPart::Up) => Some(state.top.saturating_sub(1)),
@@ -374,7 +424,9 @@ pub fn update_rank_ui(
                 None
             }
             None => {
-                if let Some(i) = layout.board_at(p, state.top) {
+                if let Some(i) =
+                    layout.board_at_count(p, state.top, state.visible_len(&layout.boards))
+                {
                     query = state.select(i, &layout.boards, now);
                 }
                 None
@@ -448,12 +500,15 @@ pub fn sync_rank_ui(
         return;
     }
     for mut node in &mut nodes.p1() {
-        node.top = Val::Px(layout.index_slider.thumb_y(state.top, layout.max_top()));
+        node.top = Val::Px(layout.index_slider.thumb_y(state.top, state.max_top(&layout)));
     }
     let (color, sel_color, sel_border, sel_back) = layout.index_colors;
     for (row, mut text, mut back) in &mut texts.p0() {
         let i = state.top + row.0;
-        let title = layout.boards.get(i).map(|b| b.title.clone()).unwrap_or_default();
+        let title = state
+            .visible_board(i, &layout.boards)
+            .map(|b| b.title.clone())
+            .unwrap_or_default();
         let selected = i == state.selected && !title.is_empty();
         let mut label = BitmapText { text: title, size: layout.font, color, ..default() };
         if selected {
@@ -462,7 +517,7 @@ pub fn sync_rank_ui(
         text.set_if_neq(label);
         back.set_if_neq(BackgroundColor(if selected { sel_back } else { Color::NONE }));
     }
-    let board = layout.boards.get(state.selected);
+    let board = state.visible_board(state.selected, &layout.boards);
     let rows = board.and_then(|b| state.results.get(&b.id)).map_or(&[][..], Vec::as_slice);
     let unit = board.map_or("", |b| b.unit.as_str());
     let label = |text: String, align| BitmapText { text, size: layout.font, color: layout.row_color, align, ..default() };
@@ -557,5 +612,81 @@ mod tests {
         let later = now + ASK_AGAIN;
         assert_eq!(s.select(0, &l.boards, later), None);
         assert_eq!(s.select(1, &l.boards, later).as_deref(), Some("ladder 2"));
+    }
+
+    #[test]
+    fn ladder_open_filters_visible_boards_and_hud_button_restores_all() {
+        let boards: Vec<Board> = (1..=25)
+            .map(|id| Board {
+                id,
+                title: format!("Bảng {id}"),
+                unit: "Cấp".into(),
+            })
+            .collect();
+        let (mut s, now) = (RankState::default(), Instant::now());
+
+        assert!(s.handle_line("ladder_open 2 3 6 17"));
+        assert_eq!(s.apply_requested(&boards, now), Some(Some("ladder 2".to_string())));
+        assert!(s.open);
+        assert_eq!(s.visible_len(&boards), 4);
+        let ids: Vec<usize> = (0..s.visible_len(&boards))
+            .map(|i| s.visible_board(i, &boards).unwrap().id)
+            .collect();
+        assert_eq!(ids, vec![2, 3, 6, 17]);
+
+        assert_eq!(s.select(1, &boards, now).as_deref(), Some("ladder 3"));
+        assert_eq!(s.select(2, &boards, now).as_deref(), Some("ladder 6"));
+        assert_eq!(s.select(3, &boards, now).as_deref(), Some("ladder 17"));
+        assert_eq!(s.selected, 3);
+        assert_eq!(s.select(4, &boards, now), None);
+        assert_eq!(s.selected, 3, "out-of-range selection must keep previous selected index");
+
+        assert_eq!(s.open(&boards, now).as_deref(), Some("ladder 1"));
+        assert!(s.visible_boards.is_none());
+        assert_eq!(s.visible_len(&boards), 25);
+
+        assert!(s.handle_line("ladder_open 999 4 15 4 bad"));
+        assert_eq!(s.apply_requested(&boards, now), Some(Some("ladder 4".to_string())));
+        let dedup_ids: Vec<usize> = (0..s.visible_len(&boards))
+            .map(|i| s.visible_board(i, &boards).unwrap().id)
+            .collect();
+        assert_eq!(dedup_ids, vec![4, 15]);
+
+        let mut closed = RankState::default();
+        assert!(closed.handle_line("ladder_open 0 99"));
+        assert_eq!(closed.apply_requested(&boards, now), None);
+        assert!(!closed.open);
+    }
+
+    #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    fn ladder_open_subset_respects_layout_scroll_and_hit_testing() {
+        let l = layout();
+        let (mut s, now) = (RankState::default(), Instant::now());
+        assert!(s.handle_line("ladder_open 2 3 6 17"));
+        assert_eq!(s.apply_requested(&l.boards, now), Some(Some("ladder 2".to_string())));
+
+        let titles: Vec<&str> = (0..s.visible_len(&l.boards))
+            .map(|i| s.visible_board(i, &l.boards).unwrap().title.as_str())
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                "Võ Lâm Phú Hộ",
+                "Võ Lâm Sát Thủ",
+                "Thiên Vương Cao Thủ",
+                "Thiên Vương Phú Hộ",
+            ]
+        );
+        assert_eq!(s.max_top(&l), 0);
+
+        let x = l.index.x + 4.0;
+        let count = s.visible_len(&l.boards);
+        for row in 0..4 {
+            let y = l.index.y + (row as f32 + 0.5) * l.line_h;
+            assert_eq!(l.board_at_count(Vec2::new(x, y), s.top, count), Some(row));
+        }
+        let y_after = l.index.y + 4.5 * l.line_h;
+        assert_eq!(l.board_at_count(Vec2::new(x, y_after), s.top, count), None);
     }
 }

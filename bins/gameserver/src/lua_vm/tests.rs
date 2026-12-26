@@ -43,7 +43,15 @@ fn uk2n_action_frames_clamp_at_integer_limits() {
 }
 
 mod emei;
+mod kunlun;
+mod kunlun_30_40;
+mod kunlun_disciple;
 mod six_sects;
+mod tianren;
+mod tianren_disciple;
+mod tianwang;
+mod tianwang_30_40;
+mod tianwang_disciple;
 
 fn gwc4_fixture() -> (DataRoot, PlayerTables, CharacterStats) {
     use crate::player::PlayerSkill;
@@ -2156,21 +2164,23 @@ SetNpcScript(55, "\\script\\npc.lua")
 
 OpenMission(10)
 SetMissionV(2, 88, 10)
-assert(GetMissionV(2, 10) == 77)
+assert(GetMissionV(2, 10) == 88)
 SetMissionS(1, "abc", 10)
-assert(GetMissionS(1, 10) == "tong_kim")
+assert(GetMissionS(1, 10) == "abc")
 StartMissionTimer(10, 20, 90)
-assert(GetMSRestTime(10, 20) == 180)
+assert(GetMSRestTime(10, 20) == 90)
 AddMSPlayer(10, 1)
 assert(GetMSPlayerCount(10, 0) == 3)
-assert(GetMSPlayerCount(10, 1) == 2)
+assert(GetMSPlayerCount(10, 1) == 3)
 local idx, pid = GetNextPlayer(10, 0, 1)
 assert(idx == 1 and pid == 111)
 local idx2, pid2 = GetNextPlayer(10, idx, 1)
-assert(idx2 == 3 and pid2 == 333)
+assert(idx2 == 2 and pid2 == 222)
+local idx3, pid3 = GetNextPlayer(10, idx2, 1)
+assert(idx3 == 3 and pid3 == 333)
 assert(PIdx2MSDIdx(10, 222) == 2)
 assert(MSDIdx2PIdx(10, 2) == 222)
-assert(GetMSIdxGroup(10, 2) == 2)
+assert(GetMSIdxGroup(10, 2) == 1)
 assert(GetPMParam(10, 2, 1) == 42)
 assert(GetPMParam(10, 2, 2) == 7)
 SetPMParam(10, 2, 1, 99)
@@ -3049,6 +3059,7 @@ end
         &mut caller,
         HashMap::from([(mate_pid, mate)]),
         true,
+        None,
     )
     .expect("real teamhead.lua");
 
@@ -3095,4 +3106,334 @@ fn script_may_switch_player_index_detects_direct_transitive_and_dynamic_includes
     assert!(script_may_switch_player_index(&root, r"\script\dynamic_inc.lua"));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn marriage_lua_apis_and_get_task_temp_last_arg_362() {
+    let dir = std::env::temp_dir().join(format!("jx_marry_api_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("script")).unwrap();
+    std::fs::write(
+        dir.join("script/marry_api.lua"),
+        r#"
+function test_all()
+    SetTaskTemp(5, 77)
+    local last = GetTaskTemp(0, 5)
+    local now = GetCurServerTime()
+    local pid_b = SearchPlayer("NuHiep")
+    local pid_missing = SearchPlayer("KhongTonTai")
+    DoMarry(GetTeam())
+    local m_a = GetMateName()
+    local old = PlayerIndex
+    PlayerIndex = pid_b
+    local m_b = GetMateName()
+    PlayerIndex = old
+    Msg2Player(last.."|"..(now > 1700000000 and 1 or 0).."|"..pid_b.."|"..pid_missing.."|"..m_a.."|"..m_b)
+end
+function test_unmarry_team()
+    UnMarry(GetTeam())
+    Msg2Player("a="..GetMateName())
+end
+function test_unmarry_single()
+    UnMarry()
+    Msg2Player("s="..GetMateName())
+end
+"#,
+    )
+    .unwrap();
+
+    let root = DataRoot::open(&dir).unwrap();
+    let tables = PlayerTables::load(&root);
+    let make_view = |name: &str, sex: i32, is_leader: bool| ScriptPlayerView {
+        name: name.into(),
+        team: ScriptTeamView { id: 9, is_leader, members: vec![101, 202] },
+        world: 20,
+        x: 1000,
+        y: 1000,
+        stats: {
+            let mut s = CharacterStats::new_wood(&tables);
+            s.sex = sex;
+            s
+        },
+    };
+    let mut male = make_view("NamHiep", 0, true);
+    let female = make_view("NuHiep", 1, false);
+
+    let res = run_script_multi(
+        &root,
+        &tables,
+        &HashMap::new(),
+        r"\script\marry_api.lua",
+        "test_all",
+        0,
+        101,
+        &mut male,
+        HashMap::from([(202, female)]),
+    )
+    .expect("test_all");
+    assert_eq!(res.caller.messages, vec!["77|1|202|0|NuHiep|NamHiep"]);
+    assert_eq!(
+        res.caller.married_pairs,
+        vec![("NamHiep".to_string(), "NuHiep".to_string())]
+    );
+    assert_eq!(male.stats.mate_name, "NuHiep");
+    let mut female = res.others.get(&202).unwrap().0.clone();
+    assert_eq!(female.stats.mate_name, "NamHiep");
+
+    // Consensual UnMarry(team_id) clears both online spouses.
+    let res = run_script_multi(
+        &root,
+        &tables,
+        &HashMap::new(),
+        r"\script\marry_api.lua",
+        "test_unmarry_team",
+        0,
+        101,
+        &mut male,
+        HashMap::from([(202, female.clone())]),
+    )
+    .expect("test_unmarry_team");
+    assert_eq!(male.stats.mate_name, "");
+    assert_eq!(res.others.get(&202).unwrap().0.stats.mate_name, "");
+
+    // Unilateral UnMarry() with spouse offline records dismissed_offline_mates.
+    male.stats.set_mate_name("NuHiep");
+    let res = run_script_multi(
+        &root,
+        &tables,
+        &HashMap::new(),
+        r"\script\marry_api.lua",
+        "test_unmarry_single",
+        0,
+        101,
+        &mut male,
+        HashMap::new(),
+    )
+    .expect("test_unmarry_single");
+    assert_eq!(male.stats.mate_name, "");
+    assert_eq!(res.caller.dismissed_offline_mates, vec![("NamHiep".into(), "NuHiep".into())]);
+
+    // Unilateral UnMarry() with spouse online clears both immediately.
+    male.stats.set_mate_name("NuHiep");
+    female.stats.set_mate_name("NamHiep");
+    let res = run_script_multi(
+        &root,
+        &tables,
+        &HashMap::new(),
+        r"\script\marry_api.lua",
+        "test_unmarry_single",
+        0,
+        101,
+        &mut male,
+        HashMap::from([(202, female)]),
+    )
+    .expect("test_unmarry_single online");
+    assert_eq!(male.stats.mate_name, "");
+    assert_eq!(res.others.get(&202).unwrap().0.stats.mate_name, "");
+    assert!(res.caller.dismissed_offline_mates.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn yuelao_real_script_marry_divorce_and_ring_362() {
+    let Some(root) = server_data() else { return };
+    let tables = PlayerTables::load(&root);
+    let loaded = HashMap::from([(20, (50_000, 100_000))]);
+    let script = r"\script\西南北区\江津村\职能npc\月老.lua";
+
+    let mk = |name: &str, sex: i32, level: i32, faction: &str, team: ScriptTeamView| {
+        let mut stats = CharacterStats::new_wood(&tables);
+        stats.sex = sex;
+        stats.level = level;
+        stats.faction = faction.into();
+        stats.cash = 200_000;
+        stats.add_repute(50);
+        ScriptPlayerView { name: name.into(), team, world: 20, x: 50_000, y: 100_000, stats }
+    };
+    let team_cap = ScriptTeamView { id: 1, is_leader: true, members: vec![10, 20] };
+    let team_mem = ScriptTeamView { id: 1, is_leader: false, members: vec![10, 20] };
+
+    // Helper to execute a function on 月老.lua without resetting the VM mid-flow.
+    let call_pair = |func: &str,
+                     caller_pid: u32,
+                     caller: &mut ScriptPlayerView,
+                     other_pid: u32,
+                     other: &mut ScriptPlayerView| {
+        let out = run_script_multi(
+            &root,
+            &tables,
+            &loaded,
+            script,
+            func,
+            0,
+            caller_pid,
+            caller,
+            HashMap::from([(other_pid, other.clone())]),
+        )
+        .unwrap_or_else(|e| panic!("yuelao {func} failed: {e}"));
+        if let Some((ov, _)) = out.others.get(&other_pid) {
+            *other = ov.clone();
+        }
+        out
+    };
+    let dlg_text = |o: &ScriptOutcome| match &o.dialog {
+        Some(LuaDialog::Talk { pages, .. }) => pages.join(" "),
+        Some(LuaDialog::Select { text, .. }) => text.clone(),
+        Some(LuaDialog::Prise { text, .. }) => text.clone(),
+        None => String::new(),
+    };
+    let bit = |v: i32, b: u32| (v >> (b - 1)) & 1;
+
+    // 1. All Qmarry rejection conditions.
+    {
+        let mut sl = mk("Su", 0, 30, "shaolin", team_cap.clone());
+        let mut f = mk("Lan", 1, 30, "", team_mem.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut sl, 20, &mut f).caller).contains("xuất gia"));
+
+        let mut m = mk("Hung", 0, 30, "", team_cap.clone());
+        let mut em = mk("Ngoc", 1, 30, "emei", team_mem.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m, 20, &mut em).caller).contains("ni cô"));
+
+        let mut f_cap = mk("Lan", 1, 30, "", team_cap.clone());
+        let mut m_mem = mk("Hung", 0, 30, "", team_mem.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut f_cap, 20, &mut m_mem).caller).contains("tân lang"));
+
+        let mut m_solo = mk("Hung", 0, 30, "", ScriptTeamView::default());
+        let mut f_solo = mk("Lan", 1, 30, "", ScriptTeamView::default());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m_solo, 20, &mut f_solo).caller).contains("cùng nhau"));
+
+        let mut m_not_cap = mk("Hung", 0, 30, "", team_mem.clone());
+        let mut f_cap2 = mk("Lan", 1, 30, "", team_cap.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m_not_cap, 20, &mut f_cap2).caller).contains("cùng nhau"));
+
+        let mut m1 = mk("Hung", 0, 30, "", team_cap.clone());
+        let mut m2 = mk("Minh", 0, 30, "", team_mem.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m1, 20, &mut m2).caller).contains("đại nam nhân"));
+
+        let mut m_married = mk("Hung", 0, 30, "", team_cap.clone());
+        m_married.stats.tasks.insert(67, 1 << 23);
+        let mut f_free = mk("Lan", 1, 30, "", team_mem.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m_married, 20, &mut f_free).caller).contains("thê tử"));
+
+        let mut m_free = mk("Hung", 0, 30, "", team_cap.clone());
+        let mut f_married = mk("Lan", 1, 30, "", team_mem.clone());
+        f_married.stats.tasks.insert(67, 1 << 23);
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m_free, 20, &mut f_married).caller).contains("đã gả"));
+
+        let mut m_young = mk("Hung", 0, 19, "", team_cap.clone());
+        let mut f_ok = mk("Lan", 1, 30, "", team_mem.clone());
+        assert!(dlg_text(&call_pair("Qmarry", 10, &mut m_young, 20, &mut f_ok).caller).contains("còn nhỏ"));
+    }
+
+    // 2. Proposal + female_cancel clears task temps 5/6/7.
+    let mut male = mk("Hung", 0, 30, "", team_cap.clone());
+    let mut female = mk("Lan", 1, 30, "", team_mem.clone());
+    let q = call_pair("Qmarry", 10, &mut male, 20, &mut female);
+    assert!(matches!(q.caller.dialog, Some(LuaDialog::Select { .. })));
+    call_pair("qmarry_get", 10, &mut male, 20, &mut female);
+    assert_eq!(male.stats.task_temps.get(&5).copied(), Some(1));
+    assert_eq!(female.stats.task_temps.get(&5).copied(), Some(1));
+    call_pair("female_cancel", 20, &mut female, 10, &mut male);
+    assert_eq!(male.stats.task_temps.get(&5).copied(), Some(0));
+    assert_eq!(female.stats.task_temps.get(&5).copied(), Some(0));
+    assert_eq!(male.stats.mate_name, "");
+
+    // 3. Proposal + male_cancel clears task temps 5/6/7.
+    call_pair("Qmarry", 10, &mut male, 20, &mut female);
+    call_pair("qmarry_get", 10, &mut male, 20, &mut female);
+    call_pair("male_cancel", 10, &mut male, 20, &mut female);
+    assert_eq!(male.stats.task_temps.get(&5).copied(), Some(0));
+    assert_eq!(female.stats.task_temps.get(&5).copied(), Some(0));
+
+    // 4. Proposal + female_yes at level 30 (< 50): married, NO ring.
+    call_pair("Qmarry", 10, &mut male, 20, &mut female);
+    call_pair("qmarry_get", 10, &mut male, 20, &mut female);
+    let yes = call_pair("female_yes", 20, &mut female, 10, &mut male);
+    assert_eq!(male.stats.mate_name, "Lan");
+    assert_eq!(female.stats.mate_name, "Hung");
+    assert_eq!(bit(male.stats.tasks[&67], 24), 1);
+    assert_eq!(bit(female.stats.tasks[&67], 24), 1);
+    assert_eq!(bit(male.stats.tasks[&67], 2), 0);
+    assert!(yes.caller.added_items.is_empty(), "lv 30 gets no ring");
+
+    // 5. Consensual divorce: < 50k fails, >= 50k deducts 50k, clears mate & bit 24, byte 2 = 1, repute -10.
+    male.stats.cash = 49_999;
+    let d1 = call_pair("divorce", 10, &mut male, 20, &mut female);
+    assert!(matches!(d1.caller.dialog, Some(LuaDialog::Select { .. })));
+    let dy_fail = call_pair("divorce_yes", 10, &mut male, 20, &mut female);
+    assert!(dlg_text(&dy_fail.caller).contains("5 vạn lượng"));
+    assert_eq!(male.stats.mate_name, "Lan");
+
+    male.stats.cash = 100_000;
+    let _ = call_pair("divorce_yes", 10, &mut male, 20, &mut female);
+    assert_eq!(male.stats.cash, 50_000);
+    assert_eq!(male.stats.mate_name, "");
+    assert_eq!(female.stats.mate_name, "");
+    assert_eq!(bit(male.stats.tasks[&67], 24), 0);
+    assert_eq!(bit(female.stats.tasks[&67], 24), 0);
+    assert_eq!((male.stats.tasks[&67] >> 8) & 0xFF, 1);
+    assert_eq!((female.stats.tasks[&67] >> 8) & 0xFF, 1);
+    assert_eq!(male.stats.repute(), 40);
+    assert_eq!(female.stats.repute(), 40);
+
+    // 6. Remarry at level >= 50 grants ring ONCE; divorcing & remarrying again does NOT grant a 2nd ring.
+    male.stats.level = 55;
+    female.stats.level = 55;
+    call_pair("Qmarry", 10, &mut male, 20, &mut female);
+    call_pair("qmarry_get", 10, &mut male, 20, &mut female);
+    let r1 = call_pair("female_yes", 20, &mut female, 10, &mut male);
+    assert_eq!(bit(male.stats.tasks[&67], 2), 1);
+    assert_eq!(bit(female.stats.tasks[&67], 2), 1);
+    assert_eq!(r1.caller.added_items.len(), 1);
+    assert_eq!((r1.caller.added_items[0].genre, r1.caller.added_items[0].detail), (0, 3));
+    assert_eq!(r1.others.get(&10).unwrap().1.added_items.len(), 1);
+
+    // 7. Reconnect marriage (fix_marry) when both have bit 24 = 1 and empty mate_name.
+    male.stats.mate_name.clear();
+    female.stats.mate_name.clear();
+    call_pair("fix_marry", 10, &mut male, 20, &mut female);
+    assert_eq!(male.stats.mate_name, "Lan");
+    assert_eq!(female.stats.mate_name, "Hung");
+
+    // 8. Unilateral divorce: < 7 days rejected, >= 7 days with 1,000,000 cash clears caller & records offline spouse.
+    male.stats.cash = 1_500_000;
+    let apply_out = run_script_multi(
+        &root, &tables, &loaded, script, "makesure_apply", 0, 10, &mut male, HashMap::new(),
+    ).unwrap();
+    assert!(dlg_text(&apply_out.caller).contains("một tuần"));
+    let early = run_script_multi(
+        &root, &tables, &loaded, script, "sure_process_dinglediv", 0, 10, &mut male, HashMap::new(),
+    ).unwrap();
+    assert!(dlg_text(&early.caller).contains("chưa đủ 1 tuần"));
+
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i32;
+    male.stats.tasks.insert(1779, now_secs - 7 * 86_400 - 60);
+    let div_out = run_script_multi(
+        &root, &tables, &loaded, script, "process_dinglediv", 0, 10, &mut male, HashMap::new(),
+    ).unwrap();
+    assert_eq!(male.stats.cash, 500_000);
+    assert_eq!(male.stats.mate_name, "");
+    assert_eq!(bit(male.stats.tasks[&67], 24), 0);
+    assert_eq!(male.stats.tasks.get(&1779).copied(), Some(0));
+    assert_eq!(div_out.caller.dismissed_offline_mates, vec![("Hung".into(), "Lan".into())]);
+
+    // When offline spouse logs back in with mate_name cleared by pending_dismiss_mates, main() clears bit 24.
+    female.stats.mate_name.clear();
+    let _ = run_script_multi(
+        &root, &tables, &loaded, script, "main", 0, 20, &mut female, HashMap::new(),
+    ).unwrap();
+    assert_eq!(bit(female.stats.tasks[&67], 24), 0);
+
+    // Remarry again at level 55 -> NO second ring because bit 2 is already 1!
+    call_pair("Qmarry", 10, &mut male, 20, &mut female);
+    call_pair("qmarry_get", 10, &mut male, 20, &mut female);
+    let r2 = call_pair("female_yes", 20, &mut female, 10, &mut male);
+    assert_eq!(male.stats.mate_name, "Lan");
+    assert!(r2.caller.added_items.is_empty(), "must not grant a second ring");
+    assert!(r2.others.get(&10).unwrap().1.added_items.is_empty());
 }

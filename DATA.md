@@ -67,6 +67,16 @@ client hoặc chứng minh mọi producer/callback đã chạy. Nội dung task 
 lọc menu/hook và phần thưởng thuộc các issue triển khai; không chuyển logic Lua
 sang Rust hoặc thay dữ liệu phái khác trong PR nền.
 
+## Bản đồ sơn động (nút `[CaveMapBtn]` dưới minimap)
+
+Cửa sổ `bins/client/src/cave_map.rs` cần ba file trong `data/client`, `pak-export client` rồi `spr` xuất từ pak client:
+
+- `ui/ui3/小地图_山洞地图版.ini`: kích thước và đường dẫn ảnh.
+- `spr/Ui3/小地图/打怪向导山洞图.spr`: ảnh "Phân bố các mê cung sơn động".
+- `settings/cavelist.ini`: vị trí mũi tên theo map, `<map_id>_MapPos=x,y`.
+
+Thiếu ảnh thì client ẩn nút; thiếu `cavelist.ini` thì chỉ mất mũi tên.
+
 ## Hồi quy nhập môn Ngũ Độc và phòng môn phái (#394)
 
 Test `sect_entry_advances_uworld1000_to_260_and_unlocks_long_wu_next_step` chạy
@@ -672,3 +682,159 @@ cargo test -p gameserver kunlun_data_tests
   `#560` không sửa logic nhiệm vụ.
 - **Map `228` (Hậu sơn Côn Lôn):** vào qua NPC `路人_邵玉飞.lua` / `路人_鱼素真.lua`
   tại map `131`, rời về `131` qua trap `昆仑后山/trap/离开.lua`.
+
+---
+
+## Kiểm kê và đồng bộ map Tống Kim (#527)
+
+Phạm vi: map `44`, `323-331`, `344-355`, `357-386`, `516-517` (loại trừ `332-335`,
+`336-343`, `356` không phải bản đồ Tống Kim).
+
+```sh
+python scripts/sync_tong_kim_maps.py --check
+python scripts/sync_tong_kim_maps.py --client-pak-dir <thư mục chứa update01.pak SHXT 2006>
+python -m unittest scripts/test_sync_tong_kim_maps.py
+cargo test -p gameserver tong_kim_map_tests
+```
+
+- **Map `44`, `323-331`, `344-355`, `360-380`, `384-386`, `516-517`:** đã có trong
+  `WorldSet.ini`, đủ `_Region_S.dat` và `_Region_C.dat`.
+- **Map `357-359` (`特殊用地/平原单挑战场`, rect `95,95,100,99`):** server có sẵn
+  21 `_Region_S.dat`. Client đã được bổ sung đủ **25 `_Region_C.dat`** trích xuất
+  từ `SHXT 2006\data\update01.pak` (17.609 entries) qua `pak-unpack` theo rect
+  chuẩn `95,95,100,99` từ `server/maps/特殊用地/平原单挑战场.wor` (đồng thời sửa
+  `client/maps/特殊用地/平原单挑战场.wor` vốn bị `rect=95,94,100,80` đảo ngược
+  trong `update01.pak`); phủ 100% cả 21 tọa độ vùng của server.
+- **Map `381-383` (`特殊用地/密林战场`, rect `97,78,132,102`) — blocker nguồn dữ liệu:**
+  client có đủ 420 `_Region_C.dat`, nhưng server **không có** `_Region_S.dat` và
+  chưa đăng ký vào `WorldSet.ini`. Bản server 6.0 `maps.pak` chỉ có `新密林战场`
+  (330 file) thay cho `密林战场`; `update03.pak`/`update3.pak` chỉ có 7 file
+  `_Region_S.dat`, không đủ để mở bản đồ.
+
+---
+
+## Đồng bộ động luyện công Hoàng Hà và Dược Vương Cốc (#365)
+
+Phạm vi: 12 map luyện công `123` (Lão Hổ động, 75), `124` (Cán Viên động, 95),
+`142-144` (Dược Vương động tầng 2-4, 75/85/95), `146-152` (Tuyết Báo động tầng
+2-8, 35/55/65/75/85/85/95). Không mở Lưu Tiên động `125-130` (`#283`).
+
+```sh
+python3 scripts/sync_huanghe_yaowang_maps.py --check
+python3 scripts/sync_huanghe_yaowang_maps.py <SHXT 2006> <server 6.0>
+python3 -m unittest scripts/test_sync_huanghe_yaowang_maps.py
+cargo test -p gameserver huanghe_yaowang_map_tests
+```
+
+- **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` từ client SHXT
+  2006 (`data/client/`). Khi đầu vào có `package.ini`, script gọi `pak-export`
+  để trích `_Region_S.dat` từ `maps.pak` của server 6.0 (theo mẫu
+  `scripts/sync_thuy_yen.py`); với cây đã giải nén thì sao chép trực tiếp.
+- **An toàn lối sang `125-130`:** `cb_new_world` kiểm tra map đã tải; khi `125`
+  chưa nạp, người chơi giữ nguyên ở map `122` và nhận thông báo chưa tải map.
+- **Danh sách 93 script khu vực lấy từ server 6.0** (không có ở client SHXT 2006):
+  - `script/西北北区/黄河源头/` (44 file):
+    - `留仙洞一层/npc/战斗_kll60_中原山贼首领.lua`, `留仙洞一层/trap/留仙洞一层1to黄河源头4.lua`, `留仙洞一层/trap/留仙洞一层2to黄河源头5.lua`, `留仙洞一层/trap/留仙洞一层4to留仙洞二层1.lua`, `留仙洞一层/trap/留仙洞一层5to留仙洞二层2.lua`, `留仙洞一层/trap/留仙洞一层6to留仙洞二层3.lua`
+    - `留仙洞二层/npc/战斗_kll60_西南山贼首领.lua`, `留仙洞二层/trap/留仙洞二层1to留仙洞一层4.lua`, `留仙洞二层/trap/留仙洞二层2to留仙洞一层5.lua`, `留仙洞二层/trap/留仙洞二层3to留仙洞一层6.lua`, `留仙洞二层/trap/留仙洞二层4to留仙洞三层1.lua`, `留仙洞二层/trap/留仙洞二层5to留仙洞三层2.lua`
+    - `留仙洞三层/npc/战斗_kll60_江南山贼首领.lua`, `留仙洞三层/trap/留仙洞三层1to留仙洞二层4.lua`, `留仙洞三层/trap/留仙洞三层2to留仙洞二层5.lua`, `留仙洞三层/trap/留仙洞三层3to留仙洞四层1.lua`, `留仙洞三层/trap/留仙洞三层4to留仙洞四层2.lua`, `留仙洞三层/trap/留仙洞三层5to留仙洞四层3.lua`
+    - `留仙洞四层/npc/战斗_kll60_西北山贼首领.lua`, `留仙洞四层/trap/留仙洞四层1to留仙洞三层3.lua`, `留仙洞四层/trap/留仙洞四层2to留仙洞三层4.lua`, `留仙洞四层/trap/留仙洞四层3to留仙洞三层5.lua`, `留仙洞四层/trap/留仙洞四层4to留仙洞五层1.lua`, `留仙洞四层/trap/留仙洞四层5to留仙洞五层2.lua`
+    - `留仙洞五层/npc/战斗_kll60_山贼首领.lua`, `留仙洞五层/trap/留仙洞五层1to留仙洞四层4.lua`, `留仙洞五层/trap/留仙洞五层2to留仙洞四层5.lua`, `留仙洞五层/trap/留仙洞五层3to留仙洞六层.lua`
+    - `留仙洞六层/obj/捡拾_kll60_宝箱.lua`, `留仙洞六层/trap/留仙洞六层to留仙洞五层3.lua`
+    - `老虎洞迷宫/trap/老虎洞迷宫1to黄河源头1.lua`, `老虎洞迷宫/trap/老虎洞迷宫2to轩辕洞迷宫3.lua`
+    - `轩辕洞迷宫/trap/轩辕洞迷宫1to黄河源头2.lua`, `轩辕洞迷宫/trap/轩辕洞迷宫2to黄河源头3.lua`, `轩辕洞迷宫/trap/轩辕洞迷宫3to老虎洞迷宫2.lua`
+    - `黄河源头/npc/战斗_雪豹王.lua`, `黄河源头/npc/路人_kll60_老者.lua`, `黄河源头/obj/路标_黄河源头to龙门镇.lua`, `黄河源头/trap/黄河源头1to老虎洞迷宫1.lua`, `黄河源头/trap/黄河源头2to轩辕洞迷宫1.lua`, `黄河源头/trap/黄河源头3to轩辕洞迷宫2.lua`, `黄河源头/trap/黄河源头4to留仙洞一层1.lua`, `黄河源头/trap/黄河源头5to留仙洞一层2.lua`, `黄河源头/trap/黄河源头to龙门镇.lua`
+  - `script/西北北区/药王谷/` (49 file):
+    - `药王洞一层/npc/战斗_kll20_土匪.lua`, `药王洞一层/trap/药王洞一层1to药王谷2.lua`, `药王洞一层/trap/药王洞一层2to药王洞二层2.lua`, `药王洞一层/trap/药王洞一层3to药王洞二层3.lua`, `药王洞一层/trap/药王洞一层4to药王洞二层4.lua`, `药王洞一层/trap/药王洞一层5to药王洞二层5.lua`, `药王洞一层/trap/药王洞一层6to药王洞三层1.lua`
+    - `药王洞二层/trap/药王洞二层1to药王谷3.lua`, `药王洞二层/trap/药王洞二层2to药王洞一层2.lua`, `药王洞二层/trap/药王洞二层3to药王洞一层3.lua`, `药王洞二层/trap/药王洞二层4to药王洞一层4.lua`, `药王洞二层/trap/药王洞二层5to药王洞一层5.lua`
+    - `药王洞三层/trap/药王洞三层1to药王洞一层6.lua`, `药王洞三层/trap/药王洞三层2to药王洞三层3.lua`, `药王洞三层/trap/药王洞三层3to药王洞三层2.lua`, `药王洞三层/trap/药王洞三层4to药王洞四层1.lua`, `药王洞三层/trap/药王洞三层5to药王洞四层2.lua`
+    - `药王洞四层/npc/战斗_穿山.lua`, `药王洞四层/trap/药王洞四层1to药王洞三层4.lua`, `药王洞四层/trap/药王洞四层2to药王洞三层5.lua`
+    - `药王谷/npc/战斗_kll10_动物.lua`, `药王谷/npc/洗潜能的道士.lua`, `药王谷/obj/路标_药王谷to龙门镇.lua`, `药王谷/trap/药王谷1to雪豹洞一层1.lua`, `药王谷/trap/药王谷2to药王洞一层1.lua`, `药王谷/trap/药王谷3to药王洞二层1.lua`, `药王谷/trap/药王谷to龙门镇.lua`
+    - `雪豹洞一层/npc/战斗_kll30_雪豹.lua`, `雪豹洞一层/trap/雪豹洞一层1to药王谷1.lua`, `雪豹洞一层/trap/雪豹洞一层2to雪豹洞二层1.lua`, `雪豹洞一层/trap/雪豹洞一层3to雪豹洞四层1.lua`, `雪豹洞一层/trap/雪豹洞一层4to雪豹洞八层1.lua`
+    - `雪豹洞二层/trap/雪豹洞二层1to雪豹洞一层2.lua`, `雪豹洞二层/trap/雪豹洞二层2to雪豹洞六层1.lua`, `雪豹洞二层/trap/雪豹洞二层3to雪豹洞八层1.lua`, `雪豹洞二层/trap/雪豹洞二层4to雪豹洞八层1.lua`
+    - `雪豹洞三层/trap/雪豹洞三层1to雪豹洞四层2.lua`, `雪豹洞三层/trap/雪豹洞三层2to雪豹洞五层1.lua`
+    - `雪豹洞四层/trap/雪豹洞四层1to雪豹洞一层3.lua`, `雪豹洞四层/trap/雪豹洞四层2to雪豹洞三层1.lua`, `雪豹洞四层/trap/雪豹洞四层3to雪豹洞二层1.lua`, `雪豹洞四层/trap/雪豹洞四层4to雪豹洞八层1.lua`
+    - `雪豹洞五层/trap/雪豹洞五层1to雪豹洞三层2.lua`
+    - `雪豹洞六层/trap/雪豹洞六层1to雪豹洞二层2.lua`
+    - `雪豹洞七层/trap/雪豹洞七层1to雪豹洞八层2.lua`
+    - `雪豹洞八层/trap/雪豹洞八层1to雪豹洞一层4.lua`, `雪豹洞八层/trap/雪豹洞八层2to雪豹洞七层1.lua`, `雪豹洞八层/trap/雪豹洞八层3to雪豹洞二层1.lua`, `雪豹洞八层/trap/雪豹洞八层4to雪豹洞二层1.lua`
+
+---
+
+## Đồng bộ nền nhiệm vụ Thiên Vương (#561)
+
+`scripts/tianwang_data_manifest.json` liệt kê **97 script** và **18 map**: Ba Lăng
+huyện (`53`), khu Thiên Vương Bang (`59` Thiên Vương Bang, `60` Tiền điện, `61`
+Thiên Vương Đại điện, `62` Tẩm cung, `65` Thiên Vương đảo sơn động, `66–67` Đáy
+Động Đình hồ tầng 1–2, `68` Thanh Loa đảo, `69` Thanh Loa đảo sơn động), Vũ Lăng
+sơn (`70`), Bạch Thủy động (`71`), Phục Lưu động (`73`), Miêu Lĩnh/Thần Nông Giá
+(`74`), Yến Tử động (`77` — không phải `75` Khoả Lang động), cùng ba map liên
+phái cấp 90: Côn Lôn (`131`), Bách Hoa sảnh Thúy Yên (`155`) và Lâm An (`176`).
+Không mở phòng đệ tử `63/64` (chưa có `.wor` và chưa đăng ký trong `worldset.ini`).
+
+```sh
+PYTHONUTF8=1 python scripts/sync_tianwang.py data/client data/server --output data --check --report /tmp/tianwang-sources.json
+PYTHONUTF8=1 python scripts/sync_tianwang.py data/client data/server --output data --report /tmp/tianwang-sources.json
+python -m unittest scripts/test_sync_tianwang.py
+cargo test -p gameserver tianwang_data_tests
+```
+
+- **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` lấy từ client
+  SHXT 2006 (`data/client/`). Client không có `_Region_S.dat` và 97 script trong
+  manifest (`script/global/各派接引弟子/天王接引弟子.lua`, `script/两湖区/天王帮/`,
+  các NPC/trap/obj liên quan tại `巴陵县`, `武陵山`, `神农架`, cùng 3 NPC liên
+  phái `路人_张小泉.lua`, `路人_何暮雪.lua`, `路人_丘英.lua`), nên các file này
+  lấy từ `data/server/` (bản 6.0).
+- **Bảo toàn dữ liệu dùng chung:** công cụ không ghi đè file đã có ở đích (giữ
+  nguyên `script/global/skills_table.lua`, nhánh Sơ nhập Long Ngũ
+  `jiaoyutasknpc.lua` trên `巴陵县_杂货店老板对话.lua` và
+  `巴陵县_药店老板对话.lua`, và các script phái khác).
+- **Lưu ý hậu SHXT:** `twnpc03.lua` còn hook `EventSys`, `twnpc10.lua` còn
+  `Include` tới `120skill`/`150skill`/`daiyitoushi`/`G_TASK`. PR nền `#561` không
+  sửa logic nhiệm vụ; việc dọn hook và chỉnh `add_tw` thực hiện ở task con.
+- **Tuyến thuyền hai chiều:** Ba Lăng (`53`, `巴陵县_洞庭湖码头船夫1/2对话.lua`)
+  ↔ Thiên Vương (`59`, `天王帮_码头帮众对话.lua`) ↔ Thanh Loa đảo (`68`,
+  `twnpc11.lua`).
+- **Đáy Động Đình hồ tầng 1 ↔ tầng 2 (`66 ↔ 67`):** lối đi đặt trong `OBJ_SECTION`
+  (vật thể cầu thang) trỏ tới `洞庭湖底1to洞庭湖底2.lua` / `洞庭湖底2to洞庭湖底1.lua`.
+
+---
+
+## Đồng bộ nền nhiệm vụ Thiên Nhẫn (#562)
+
+`scripts/tianren_data_manifest.json` liệt kê **86 script** và **18 map**: Hoa Sơn
+(`2`), Kiếm Các Tây Bắc (`3`), Tỏa Vân động (`6`, phối hợp `#364`), Tần Lăng
+(`7`), Lăng Tần Thủy Hoàng tầng 1 (`8`), Biện Kinh (`37`), Thiết Tháp tầng 1–3
+(`38–40`), Kiếm Các Trung Nguyên (`43`, phối hợp `#364`), và khu Thiên Nhẫn Giáo
+(`45–52`: ngoại môn, nội đường 1/tả 2/hữu 2/3, Thất Sát động `50`, Thánh động
+1–2 `51–52`).
+
+```sh
+PYTHONUTF8=1 python scripts/sync_tianren.py data/client data/server --output data --check --report /tmp/tianren-sources.json
+PYTHONUTF8=1 python scripts/sync_tianren.py data/client data/server --output data --report /tmp/tianren-sources.json
+python -m unittest scripts/test_sync_tianren.py
+cargo test -p gameserver tianren_data_tests
+```
+
+- **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` lấy từ client
+  SHXT 2006 (`data/client/`). Client không có `_Region_S.dat` và 86 script trong
+  manifest (`script/global/各派接引弟子/天忍接引弟子.lua`, `script/中原北区/天忍教/`,
+  các script liên quan tại `华山`, `秦陵`, `剑阁西北`, `剑阁中原`, `汴京` và
+  `铁塔迷宫1..3`), nên các file này lấy từ `data/server/` (bản 6.0).
+- **Phối hợp `scripts/sync_tianren_shxt.py`:** `scripts/sync_tianren.py` kiểm
+  tra và gọi `sync_tianren_shxt.sync` để bỏ kỹ năng 120 (`715`), không ghi đè
+  trọn `script/global/skills_table.lua`. Chạy lại idempotent.
+- **Bảo toàn nhánh dùng chung:** không ghi đè file đã có ở đích; giữ nguyên
+  nhánh Thiếu Lâm (`task 38` byte 2 trên `汴京_路人16乞丐对话.lua`), Cái Bang
+  (`task 30` byte 2 trên `汴京_路人15刘员外对话.lua` và `trnpc03.lua`), Đường
+  Môn (`Uworld123 == 60`), Hoàng Kim Tà phái (`Uworld1003 == 360`) và thế giới
+  (`Uworld51 == 50` trên `trnpc08.lua`).
+- **Thiết Tháp tầng 1 ↔ 2 ↔ 3 (`38 ↔ 39 ↔ 40`):** lối đi đặt bằng `OBJ_SECTION`
+  (vật thể cầu thang) trỏ tới `铁塔迷宫1to铁塔迷宫2.lua`,
+  `铁塔迷宫2to铁塔迷宫1.lua`, `铁塔迷宫2to铁塔迷宫3.lua`,
+  `铁塔迷宫3to铁塔迷宫2.lua`.
+- **Phối hợp `#364` (map `6/43`):** map `6` có `trenemy04_1/2` trong vùng đã
+  nạp, map `43` có trap `剑阁中原to锁云洞.lua` tới `6`, và `trnpc03.lua` có đường
+  `NewWorld(43, ...)`.
+- **Lưu ý hậu SHXT:** `trnpc08.lua` còn `Include` `150skilltask`/`G_TASK`,
+  `trnpc09.lua` còn `120skill`/`daiyitoushi`. PR nền `#562` không sửa logic
+  nhiệm vụ hay `add_tr`.

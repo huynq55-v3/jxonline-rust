@@ -5,7 +5,7 @@ name: discord-pr-notify
 # An toàn: KHÔNG checkout code từ nhánh PR và KHÔNG nội suy dữ liệu sự kiện trực tiếp vào shell.
 on:
   pull_request_target:
-    types: [opened, ready_for_review, review_requested, closed]
+    types: [opened, ready_for_review, review_requested]
   pull_request_review:
     types: [submitted]
 
@@ -76,14 +76,14 @@ jobs:
             | (
                 if $event_name == "pull_request_target" and $action == "opened" then
                   {
-                    skip: false,
-                    heading: (if $pr.draft then "📝 PR nháp mới #\($num)" else "🆕 PR mới #\($num)" end),
-                    color: (if $pr.draft then 9807270 else 3066993 end),
+                    skip: ($pr.draft == true),
+                    heading: "🆕 PR mới #\($num)",
+                    color: 3066993,
                     desc: ("**\($title)**\nTác giả: `\($author)`" +
                       (if ($req_reviewers | length) > 0
                        then "\nReviewer: " + ([$req_reviewers[] | fmt_user(.)] | join(", "))
                        else "" end)),
-                    ping_logins: (if $pr.draft then [] else $req_reviewers end)
+                    ping_logins: $req_reviewers
                   }
                 elif $event_name == "pull_request_target" and $action == "ready_for_review" then
                   {
@@ -108,31 +108,14 @@ jobs:
                          else "team `\($r_team)`" end)),
                       ping_logins: (if $r_login != null then [$r_login] else [] end)
                     }
-                elif $event_name == "pull_request_target" and $action == "closed" then
-                  {
-                    skip: false,
-                    heading: (if $pr.merged then "✅ PR đã merge #\($num)" else "❌ PR đã đóng #\($num)" end),
-                    color: (if $pr.merged then 10181046 else 15158332 end),
-                    desc: ("**\($title)**\nTác giả: " + fmt_user($author) +
-                      "\nThực hiện bởi: `\($e.sender.login // "unknown")`"),
-                    ping_logins: [$author]
-                  }
                 elif $event_name == "pull_request_review" and $action == "submitted" then
                   ($e.review.state // "" | ascii_downcase) as $state
                   | ($e.review.user.login // "unknown") as $reviewer
                   | (clip($e.review.body; 300)) as $rbody
                   | {
-                      skip: false,
-                      heading: (
-                        if $state == "approved" then "✅ Đã approve PR #\($num)"
-                        elif $state == "changes_requested" then "🔁 Yêu cầu chỉnh sửa PR #\($num)"
-                        else "💬 Đã review (comment) PR #\($num)"
-                        end),
-                      color: (
-                        if $state == "approved" then 3066993
-                        elif $state == "changes_requested" then 15105570
-                        else 3447003
-                        end),
+                      skip: ($state != "changes_requested"),
+                      heading: "🔁 Yêu cầu chỉnh sửa PR #\($num)",
+                      color: 15105570,
                       desc: ("**\($title)**\nTác giả: " + fmt_user($author) +
                         "\nReviewer: `\($reviewer)`" +
                         (if ($rbody | length) > 0 then "\n> " + ($rbody | gsub("\n"; "\n> ")) else "" end)),

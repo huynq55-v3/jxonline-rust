@@ -233,6 +233,8 @@ fn world_map_tile_colors(kind: WorldMapKind, is_cur: bool, hot: bool) -> (Color,
 #[derive(Resource, Default)]
 pub struct WorldMapState {
     pub open: bool,
+    /// Show the cave map (`cave_map.rs`) instead of the world map.
+    pub cave: bool,
     pub current_world: i32,
 }
 
@@ -511,14 +513,15 @@ pub fn update_world_map(
     if !chat.typing && !minimap.blocks_keyboard() && !dialog.open && ui_pointer.active_modal.is_none() {
         if hotkeys.pressed(crate::hotkeys::HotkeyAction::ToggleWorldMap) {
             wm.open = !wm.open;
+            wm.cave = false;
             audio.play_ui(UiSound::WndOpenClose);
         }
     }
 
     for mut n in &mut q.overlay_q {
-        n.display = if wm.open { Display::Flex } else { Display::None };
+        n.display = if wm.open && !wm.cave { Display::Flex } else { Display::None };
     }
-    if !wm.open {
+    if !wm.open || wm.cave {
         return;
     }
 

@@ -14,6 +14,8 @@ mod fengling_ferry_data_tests;
 #[cfg(test)]
 mod gaibang_data_tests;
 #[cfg(test)]
+mod huanghe_yaowang_map_tests;
+#[cfg(test)]
 mod jail_tests;
 #[cfg(test)]
 mod killer_cot_data_tests;
@@ -23,6 +25,8 @@ mod killer_cot_scripts_tests;
 mod killer_quest_tests;
 #[cfg(test)]
 mod kunlun_data_tests;
+#[cfg(test)]
+mod mission_lua_tests;
 mod item;
 mod listen;
 mod lua_vm;
@@ -49,6 +53,10 @@ mod wudang_quest_tests;
 mod xishan_liangshui_map_tests;
 #[cfg(test)]
 mod tangmen_data_tests;
+#[cfg(test)]
+mod tong_kim_map_tests;
+mod tianwang_data_tests;
+mod tianren_data_tests;
 
 use std::env;
 use std::io::Write;

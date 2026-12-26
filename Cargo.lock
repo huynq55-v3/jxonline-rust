@@ -2401,7 +2401,7 @@ dependencies = [
  "jx-pak",
  "jx-role",
  "jx-simbot",
- "libloading",
+ "lua-src",
  "serde_json",
 ]
 
@@ -3105,6 +3105,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b915f4c80ef3d8d1108ceb52f698129f02f7d9c1b30b82b2c57b7aa391b4735"
 dependencies = [
  "logos-codegen",
+]
+
+[[package]]
+name = "lua-src"
+version = "551.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc850974ab58b3b4bb65ac2415a077861a1c16b087629ee01cd04ccb9c82be61"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

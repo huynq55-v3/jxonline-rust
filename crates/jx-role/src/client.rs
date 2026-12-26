@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::protocol::{LadderEntry, Request, Response};
-use crate::schema::{role_crc32, RoleData, RoleSummary};
+use crate::schema::{role_crc32, RoleData, RoleSummary, TongData, TongFigure, TongMember, TongSummary};
 
 #[derive(Debug, Clone)]
 pub enum ClientError {
@@ -250,6 +250,100 @@ impl GoddessClient {
         })? {
             Response::Ok => Ok(()),
             other => Err(ClientError::Transport(format!("unexpected unlock_all reply: {other:?}"))),
+        }
+    }
+
+    pub fn create_tong(&self, name: &str, master: &str, camp: i32) -> Result<TongData, ClientError> {
+        match self.request(&Request::CreateTong {
+            name: name.to_string(),
+            master: master.to_string(),
+            camp,
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected create_tong reply: {other:?}"))),
+        }
+    }
+
+    pub fn get_tong(&self, name: &str) -> Result<TongData, ClientError> {
+        match self.request(&Request::GetTong {
+            name: name.to_string(),
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected get_tong reply: {other:?}"))),
+        }
+    }
+
+    pub fn list_tongs(&self) -> Result<Vec<TongSummary>, ClientError> {
+        match self.request(&Request::ListTongs)? {
+            Response::TongList { tongs } => Ok(tongs),
+            other => Err(ClientError::Transport(format!("unexpected list_tongs reply: {other:?}"))),
+        }
+    }
+
+    pub fn add_tong_member(&self, tong_name: &str, member: TongMember) -> Result<TongData, ClientError> {
+        match self.request(&Request::AddTongMember {
+            tong_name: tong_name.to_string(),
+            member,
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected add_tong_member reply: {other:?}"))),
+        }
+    }
+
+    pub fn remove_tong_member(&self, tong_name: &str, member_name: &str) -> Result<TongData, ClientError> {
+        match self.request(&Request::RemoveTongMember {
+            tong_name: tong_name.to_string(),
+            member_name: member_name.to_string(),
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected remove_tong_member reply: {other:?}"))),
+        }
+    }
+
+    pub fn set_tong_member_figure(
+        &self,
+        tong_name: &str,
+        member_name: &str,
+        figure: TongFigure,
+        title: Option<String>,
+    ) -> Result<TongData, ClientError> {
+        match self.request(&Request::SetTongMemberFigure {
+            tong_name: tong_name.to_string(),
+            member_name: member_name.to_string(),
+            figure,
+            title,
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected set_tong_member_figure reply: {other:?}"))),
+        }
+    }
+
+    pub fn change_tong_master(&self, tong_name: &str, new_master: &str) -> Result<TongData, ClientError> {
+        match self.request(&Request::ChangeTongMaster {
+            tong_name: tong_name.to_string(),
+            new_master: new_master.to_string(),
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected change_tong_master reply: {other:?}"))),
+        }
+    }
+
+    pub fn set_tong_recruiting(&self, tong_name: &str, recruiting: bool) -> Result<TongData, ClientError> {
+        match self.request(&Request::SetTongRecruiting {
+            tong_name: tong_name.to_string(),
+            recruiting,
+        })? {
+            Response::Tong { tong } => Ok(*tong),
+            other => Err(ClientError::Transport(format!("unexpected set_tong_recruiting reply: {other:?}"))),
+        }
+    }
+
+    pub fn disband_tong(&self, name: &str) -> Result<(), ClientError> {
+        match self.request(&Request::DisbandTong {
+            name: name.to_string(),
+        })? {
+            Response::Ok => Ok(()),
+            other => Err(ClientError::Transport(format!("unexpected disband_tong reply: {other:?}"))),
         }
     }
 }

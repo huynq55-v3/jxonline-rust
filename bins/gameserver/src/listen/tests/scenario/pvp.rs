@@ -51,7 +51,7 @@ fn scenario_pvp_pk_modes_500() {
     // 2. Fight zone, both in Practice mode (pk_mode=0) -> blocked.
     sc.with_role_mut("p1", |r| {
         r.stats.fight_state = 1;
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     sc.with_role_mut("p2", |r| {
         r.stats.fight_state = 1;
@@ -80,7 +80,7 @@ fn scenario_pvp_pk_modes_500() {
 
     // 4. Same camp (camp=1 vs camp=1) is still blocked even in Slaughter mode.
     sc.with_role_mut("p1", |r| {
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     let out_same_camp = sc.exec("p1", &format!("attack {p2_hash} 361"));
     let (p2_hp, ..) = sc.role_snapshot("p2");
@@ -98,7 +98,7 @@ fn scenario_pvp_pk_modes_500() {
         r.stats.cur_camp = 2;
     });
     sc.with_role_mut("p1", |r| {
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     let hp_before = sc.role_snapshot("p2").0;
     let out_hit = sc.exec("p1", &format!("attack {p2_hash} 361"));
@@ -116,7 +116,7 @@ fn scenario_pvp_pk_modes_500() {
     // 6. Lethal blow kills defender, clears active skill_states, and increments killer PKValue.
     let pk_before = sc.role_snapshot("p1").3;
     sc.with_role_mut("p1", |r| {
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     sc.with_role_mut("p2", |r| {
         r.stats.life = 1;
@@ -211,7 +211,7 @@ fn scenario_set_punish_and_forbid_pk_525() {
 
     // 3. Clear ForbidChangePK and re-enable SetPunish(1).
     sc.with_role_mut("p1", |r| {
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     sc.with_role_mut("p2", |r| {
         r.stats.forbid_change_pk = false;

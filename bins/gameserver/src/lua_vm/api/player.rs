@@ -348,12 +348,19 @@ lua_cb!(cb_set_task, |ctx, lib, l| {
     0
 });
 
+// `LuaGetTempTaskValue` (`0x081303f0`): reads `lua_tonumber(L, lua_gettop(L))` (last arg).
+// Needed because `月老.lua` calls `OtherPlayer(His_ID, GetTaskTemp, 0, 5)` -> `GetTaskTemp(0, 5)`.
 lua_cb!(cb_get_task_temp, |ctx, lib, l| {
     let Some(p) = ctx.cur_player(l) else {
         (lib.pushinteger)(l, 0);
         return 1;
     };
-    let id = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
+    let top = (lib.gettop)(l);
+    let id = if top >= 1 {
+        (lib.tointegerx)(l, top, ptr::null_mut()) as i32
+    } else {
+        -1
+    };
     let val = if (0..=255).contains(&id) {
         p.stats.task_temps.get(&id).copied().unwrap_or(0)
     } else {
@@ -372,6 +379,152 @@ lua_cb!(cb_set_task_temp, |ctx, lib, l| {
         }
     }
     0
+});
+
+// `LuaGetPlayerMateName` (`0x08123860`): returns `m_szMateName` ("" when PlayerIndex invalid).
+lua_cb!(cb_get_mate_name, |ctx, lib, l| {
+    let Some(p) = ctx.cur_player(l) else {
+        push_str(lib, l, "");
+        return 1;
+    };
+    push_str(lib, l, &p.stats.mate_name);
+    1
+});
+
+// `LuaSearchPlayer` (`0x08119430`): returns online player's `PlayerIndex` matching role name, or 0.
+lua_cb!(cb_search_player, |ctx, lib, l| {
+    if (lib.gettop)(l) < 1 {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    }
+    let Some(target) = read_str(lib, l, 1) else {
+        (lib.pushinteger)(l, 0);
+        return 1;
+    };
+    let found = ctx
+        .players
+        .iter()
+        .find(|(_, slot)| slot.view.name == target)
+        .map(|(&pid, _)| pid as i64)
+        .unwrap_or(0);
+    (lib.pushinteger)(l, found);
+    1
+});
+
+/// Finds the `(captain_pid, member_pid)` pair for a 2-member party whose members are both online.
+fn find_two_member_team(ctx: &ScriptCtx, team_id: i64) -> Option<(u32, u32)> {
+    if team_id <= 0 {
+        return None;
+    }
+    let team_id = team_id as u32;
+    let (cap_pid, mem_pid) = ctx.players.values().find_map(|slot| {
+        if slot.view.team.id == team_id && slot.view.team.members.len() == 2 {
+            Some((slot.view.team.members[0], slot.view.team.members[1]))
+        } else {
+            None
+        }
+    })?;
+    if cap_pid == mem_pid
+        || !ctx.players.contains_key(&cap_pid)
+        || !ctx.players.contains_key(&mem_pid)
+    {
+        return None;
+    }
+    Some((cap_pid, mem_pid))
+}
+
+// `LuaDoMarry` (`0x0811bf30`): takes `team_id`; requires exactly 2 online members (captain + 1),
+// sets each player's `SetMateName` to the other's name (`KPlayerChat::MakeMate` `0x081dea60`).
+lua_cb!(cb_do_marry, |ctx, lib, l| {
+    if (lib.gettop)(l) < 1 {
+        return 0;
+    }
+    let Some((cap_pid, mem_pid)) = find_two_member_team(ctx, (lib.tointegerx)(l, 1, ptr::null_mut())) else {
+        return 0;
+    };
+    let cap_name = ctx.players[&cap_pid].view.name.clone();
+    let mem_name = ctx.players[&mem_pid].view.name.clone();
+    if let Some(cap) = ctx.players.get_mut(&cap_pid) {
+        cap.view.stats.set_mate_name(&mem_name);
+        cap.dirty = true;
+    }
+    if let Some(mem) = ctx.players.get_mut(&mem_pid) {
+        mem.view.stats.set_mate_name(&cap_name);
+        mem.dirty = true;
+    }
+    ctx.caller_slot_mut()
+        .outcome
+        .married_pairs
+        .push((cap_name, mem_name));
+    0
+});
+
+// `LuaDoMarryDismiss` (`0x081232e0`):
+// - 0 args (`UnMarry()`): unilateral divorce (`DismissMate(self_name, mate_name)`).
+// - 1+ args (`UnMarry(team_id)`): consensual divorce; requires 2-member team with captain married to member.
+lua_cb!(cb_un_marry, |ctx, lib, l| {
+    let Some(cur_pid) = ctx.current_player_id(l) else {
+        return 0;
+    };
+    let top = (lib.gettop)(l);
+    if top == 0 {
+        let (my_name, old_mate) = {
+            let slot = &ctx.players[&cur_pid];
+            (slot.view.name.clone(), slot.view.stats.mate_name.clone())
+        };
+        if old_mate.is_empty() {
+            return 0;
+        }
+        if let Some(slot) = ctx.players.get_mut(&cur_pid) {
+            slot.view.stats.mate_name.clear();
+            slot.dirty = true;
+        }
+        let online_mate_pid = ctx
+            .players
+            .iter()
+            .find(|(&pid, slot)| pid != cur_pid && slot.view.name == old_mate)
+            .map(|(&pid, _)| pid);
+        if let Some(mate_pid) = online_mate_pid {
+            if let Some(mate) = ctx.players.get_mut(&mate_pid) {
+                mate.view.stats.mate_name.clear();
+                mate.dirty = true;
+            }
+        } else {
+            ctx.caller_slot_mut()
+                .outcome
+                .dismissed_offline_mates
+                .push((my_name, old_mate));
+        }
+        return 0;
+    }
+
+    let Some((cap_pid, mem_pid)) = find_two_member_team(ctx, (lib.tointegerx)(l, 1, ptr::null_mut())) else {
+        return 0;
+    };
+    let cap_mate = ctx.players[&cap_pid].view.stats.mate_name.clone();
+    let mem_name = ctx.players[&mem_pid].view.name.clone();
+    if cap_mate != mem_name || mem_name.is_empty() {
+        return 0;
+    }
+    if let Some(cap) = ctx.players.get_mut(&cap_pid) {
+        cap.view.stats.mate_name.clear();
+        cap.dirty = true;
+    }
+    if let Some(mem) = ctx.players.get_mut(&mem_pid) {
+        mem.view.stats.mate_name.clear();
+        mem.dirty = true;
+    }
+    0
+});
+
+// `LuaGetCurServerTime` (`0x0811ade0`): current Unix timestamp in seconds (`time(NULL)`).
+lua_cb!(cb_get_cur_server_time, |_ctx, lib, l| {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    (lib.pushinteger)(l, secs);
+    1
 });
 
 // `LuaGetPlayerCashMoney` (`0x081246c0`): returns 0 when `GetPlayerIndex(L) <= 0`.

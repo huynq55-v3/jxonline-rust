@@ -1,0 +1,23 @@
+[Unit]
+Description=JX Online Rust Server Cluster (goddess + bishop + gameserver)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/jxonline
+Environment=PATH=/opt/jxonline/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=JX_SERVER_DATA=/opt/jxonline/data/server
+Environment=JX_GODDESS_DIR=/opt/jxonline/data/roledb
+Environment=JX_BIND_HOST=0.0.0.0
+Environment=JX_GS_LISTEN_HOST=0.0.0.0
+Environment=JX_GS_LINK_HOST=127.0.0.1
+EnvironmentFile=-/opt/jxonline/server.env
+ExecStart=/opt/jxonline/bin/start-container.sh
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

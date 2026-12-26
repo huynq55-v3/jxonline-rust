@@ -164,7 +164,10 @@ pub struct MinimapTitle;
 pub struct MinimapToggleBtn;
 
 #[derive(Component)]
-pub struct MinimapWorldBtn;
+pub struct MinimapWorldBtn {
+    /// `[CaveMapBtn]` (cave map) instead of `[WorldMapBtn]` (world map).
+    pub cave: bool,
+}
 
 #[derive(Component)]
 pub struct MinimapToggleLabel;
@@ -435,6 +438,13 @@ pub fn spawn_minimap_ui(
         .unwrap_or(r"\Spr\Ui3\小地图\小地图－世界大地图按钮.spr");
     let switch_icon = crate::ui::load_spr_frame(files, images, switch_path, 0);
     let world_icon = crate::ui::load_spr_frame(files, images, world_path, 0);
+    let cave_path = ini_sec("CaveMapBtn")
+        .and_then(|s| s.str("Image"))
+        .unwrap_or(r"\Spr\Ui3\小地图\小地图－洞窟.spr");
+    // No button for a data tree without the cave map picture.
+    let cave_icon = crate::cave_map::available(files)
+        .then(|| crate::ui::load_spr_frame(files, images, cave_path, 0))
+        .flatten();
     let small_w = ini_sec("MiniMap").and_then(|s| s.num("Width")).unwrap_or(COMPACT_PANEL_W);
     let map_rect = ini_sec("MapRect");
     let small_vp_w = map_rect.and_then(|s| s.num("Width")).unwrap_or(COMPACT_VP_W);
@@ -595,7 +605,7 @@ pub fn spawn_minimap_ui(
                     });
                 });
 
-                // SHXT 2006 bottom bar (`Top=129, Height=14`): `[ScenePos]` / inline `[MapPosInput]` + `[SwitchBtn]` + `[WorldMapBtn]`
+                // SHXT 2006 bottom bar (`Top=129, Height=14`): `[ScenePos]` / inline `[MapPosInput]` + `[SwitchBtn]` + `[WorldMapBtn]` + `[CaveMapBtn]`
                 root.spawn((
                     Node {
                         width: Val::Percent(100.0),
@@ -685,7 +695,7 @@ pub fn spawn_minimap_ui(
                         });
                     });
 
-                    // Right: `[SwitchBtn]` (14x14) + `[WorldMapBtn]` (14x14)
+                    // Right: `[SwitchBtn]` + `[WorldMapBtn]` + `[CaveMapBtn]` (14x14 each)
                     r.spawn((
                         Node {
                             flex_direction: FlexDirection::Row,
@@ -728,7 +738,8 @@ pub fn spawn_minimap_ui(
                                 MinimapToggleLabel,
                             ));
                         });
-                        if let Some(wh) = world_icon {
+                        for (icon, cave) in [(world_icon, false), (cave_icon, true)] {
+                            let Some(icon) = icon else { continue };
                             btns.spawn((
                                 Node {
                                     width: Val::Px(14.0),
@@ -740,11 +751,11 @@ pub fn spawn_minimap_ui(
                                 },
                                 BackgroundColor(BG_BTN),
                                 BorderColor::all(BORDER_DIM),
-                                MinimapWorldBtn,
+                                MinimapWorldBtn { cave },
                             ))
                             .with_children(|wb| {
                                 wb.spawn((
-                                    ImageNode::new(wh),
+                                    ImageNode::new(icon),
                                     Node {
                                         width: Val::Px(12.0),
                                         height: Val::Px(12.0),
@@ -877,9 +888,8 @@ pub fn update_minimap_input(
         ),
     >,
     mut world_btn_q: Query<
-        (&ComputedNode, &UiGlobalTransform, &mut BackgroundColor),
+        (&MinimapWorldBtn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor),
         (
-            With<MinimapWorldBtn>,
             Without<MinimapViewport>,
             Without<MinimapToggleBtn>,
             Without<MinimapCoordBox>,
@@ -1053,11 +1063,12 @@ pub fn update_minimap_input(
         }
     }
 
-    for (cn, tf, mut bg) in &mut world_btn_q {
+    for (btn, cn, tf, mut bg) in &mut world_btn_q {
         let hot = cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
         bg.0 = if hot { BG_BTN_HOVER } else { BG_BTN };
         if hot && released {
             wm.open = !wm.open;
+            wm.cave = btn.cave;
             ui_pointer.consume_left();
             audio.play_ui(UiSound::WndOpenClose);
             return;

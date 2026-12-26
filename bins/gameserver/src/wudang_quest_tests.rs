@@ -1,5 +1,6 @@
 //! Runs the Võ Đang quest scripts from the entry to the level 90 reward.
-//! `scripts/sync_vo_dang.py` adds the maps and scripts. Without them the tests skip.
+//! `scripts/sync_vo_dang.py` adds the maps and scripts. With data/server present,
+//! incomplete quest data must fail; only CI without data/server ignores these tests.
 
 use crate::quest_walk::{data, QuestMaps, Walk};
 
@@ -68,24 +69,31 @@ const LEI_JUE: &str = r"\script\中原南区\伏牛山\周云泉居所\npc\战�
 const SKILLS: [u16; 17] =
     [153, 155, 152, 151, 159, 164, 158, 160, 157, 165, 166, 267, 365, 368, 716, 1078, 1079];
 
-fn walk(level: i32) -> Option<Walk> {
-    Some(Walk::new(data(&[MASTER, BANDIT, LEI_JUE])?, 81, 4, 0, level))
+fn quest_data() -> jx_data::DataRoot {
+    data(&[MASTER, BANDIT, LEI_JUE]).expect(
+        "cần đủ script Võ Đang ở data/server: wdnpc02, wdenemy05, 战斗_雷决; \
+         chạy scripts/sync_vo_dang.py để chuẩn bị dữ liệu",
+    )
 }
 
-fn disciple(level: i32, step: i32) -> Option<Walk> {
-    let mut w = walk(level)?;
+fn walk(level: i32) -> Walk {
+    Walk::new(quest_data(), 81, 4, 0, level)
+}
+
+fn disciple(level: i32, step: i32) -> Walk {
+    let mut w = walk(level);
     w.pv.stats.faction = "wudang".into();
     w.pv.stats.camp = 1;
     w.pv.stats.cur_camp = 1;
     w.pv.stats.tasks.insert(5, step);
-    Some(w)
+    w
 }
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn joining_gives_only_the_two_entry_skills_at_each_level() {
     for level in [10, 60, 90] {
-        let Some(mut w) = walk(level) else { return };
+        let mut w = walk(level);
         w.call(RECRUITER, "go");
         assert_eq!(w.pv.stats.faction, "wudang");
         assert_eq!(w.task(5), 10 * 256);
@@ -96,7 +104,7 @@ fn joining_gives_only_the_two_entry_skills_at_each_level() {
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn sect_quests_run_from_the_entry_to_the_level_90_reward() {
-    let Some(mut w) = walk(10) else { return };
+    let mut w = walk(10);
 
     // Registered disciple: the bucket in the well.
     w.talk(QINGFENG, &["uworld31_get_yes"]);
@@ -230,7 +238,7 @@ fn sect_quests_run_from_the_entry_to_the_level_90_reward() {
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn level_90_grant_has_no_skill_after_shxt() {
-    let Some(mut w) = walk(90) else { return };
+    let mut w = walk(90);
     w.call_with(r"\script\global\skills_table.lua", "add_wd", 90);
     assert_eq!(w.owned(&SKILLS), SKILLS[..14]);
     assert_eq!((w.pv.stats.have_magic(365), w.pv.stats.have_magic(368)), (1, 1));
@@ -239,7 +247,7 @@ fn level_90_grant_has_no_skill_after_shxt() {
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn herb_quest_fails_when_the_timer_ends_and_can_start_again() {
-    let Some(mut w) = disciple(30, 30 * 256) else { return };
+    let mut w = disciple(30, 30 * 256);
     w.talk(XU, &["L30_get_yes"]);
     w.hunt(HERB_FOE, |w| w.item("133") >= 3);
     w.call(HERB_TIMER, "OnTimer");
@@ -259,7 +267,7 @@ fn lost_quest_items_can_be_found_again() {
         (40 * 256 + 20, "163", ZHOU, &[ZHOU_TALK]),
         (40 * 256 + 80, "164", ZHOU, &[ZHOU_TALK]),
     ] {
-        let Some(mut w) = disciple(50, step) else { return };
+        let mut w = disciple(50, step);
         w.talk(npc, picks);
         assert_eq!(w.item(item), 1, "item {item}");
     }
@@ -268,7 +276,7 @@ fn lost_quest_items_can_be_found_again() {
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn quest_maps_place_each_target_and_connect_both_ways() {
-    let Some(root) = data(&[MASTER, BANDIT, LEI_JUE]) else { return };
+    let root = quest_data();
     let maps = QuestMaps::load(root, &[37, 41, 42, 78, 79, 81, 82, 83, 84, 85, 86, 87, 90, 91, 232]);
 
     let mut targets = vec![

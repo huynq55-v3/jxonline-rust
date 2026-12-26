@@ -12,7 +12,8 @@ use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt
 use argon2::Argon2;
 use jx_role::net::constant_time_eq;
 use jx_role::{
-    role_crc32, AccountRecord, LadderEntry, Request, Response, RoleData, RoleSummary, MAX_ROLES_PER_ACCOUNT,
+    role_crc32, AccountRecord, LadderEntry, Request, Response, RoleData, RoleSummary, TongData,
+    TongFigure, TongSummary, MAX_ROLES_PER_ACCOUNT, SCHEMA_VERSION,
 };
 use serde::Serialize;
 
@@ -99,6 +100,7 @@ pub struct RoleStore {
     root: PathBuf,
     accounts: HashMap<String, AccountRecord>,
     roles: HashMap<String, RoleData>,
+    tongs: HashMap<String, TongData>,
     locks: HashMap<String, LockEntry>,
     dirty_since_backup: bool,
     ladder: Vec<Vec<LadderEntry>>,
@@ -109,9 +111,11 @@ impl RoleStore {
         let root = root.into();
         let acct_dir = root.join("accounts");
         let role_dir = root.join("roles");
+        let tong_dir = root.join("tongs");
         let backup_dir = root.join("backups");
         fs::create_dir_all(&acct_dir)?;
         fs::create_dir_all(&role_dir)?;
+        fs::create_dir_all(&tong_dir)?;
         fs::create_dir_all(&backup_dir)?;
 
         let mut accounts = HashMap::new();
@@ -167,10 +171,29 @@ impl RoleStore {
             acct.roles.retain(|r| roles.contains_key(r));
         }
 
+        let mut tongs = HashMap::new();
+        for entry in fs::read_dir(&tong_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let bytes = fs::read(&path)?;
+            match serde_json::from_slice::<TongData>(&bytes) {
+                Ok(tong) => {
+                    tongs.insert(tong.name.clone(), tong);
+                }
+                Err(err) => {
+                    eprintln!("goddess: ignoring malformed tong file {}: {err}", path.display());
+                }
+            }
+        }
+
         Ok(Self {
             root,
             accounts,
             roles,
+            tongs,
             locks: HashMap::new(),
             dirty_since_backup: false,
             ladder: Vec::new(),
@@ -299,6 +322,44 @@ impl RoleStore {
 
     fn role_path(&self, role_name: &str) -> PathBuf {
         self.root.join("roles").join(safe_filename(role_name))
+    }
+
+    fn tong_path(&self, tong_name: &str) -> PathBuf {
+        self.root.join("tongs").join(safe_filename(tong_name))
+    }
+
+    fn find_tong_key(&self, name: &str) -> Option<String> {
+        let needle = name.trim().to_lowercase();
+        self.tongs
+            .keys()
+            .find(|k| k.to_lowercase() == needle)
+            .cloned()
+    }
+
+    fn member_in_any_tong(&self, member_name: &str) -> bool {
+        let needle = member_name.trim().to_lowercase();
+        self.tongs
+            .values()
+            .any(|t| t.members.iter().any(|m| m.name.to_lowercase() == needle))
+    }
+
+    fn sync_role_tong(
+        &mut self,
+        role_name: &str,
+        tong_name: String,
+        figure: Option<TongFigure>,
+        joined_at_unix: u64,
+    ) {
+        let role_path = self.role_path(role_name);
+        if let Some(role) = self.roles.get_mut(role_name) {
+            role.tong_name = tong_name;
+            role.tong_figure = figure;
+            role.tong_joined_at_unix = joined_at_unix;
+            role.saved_at_unix = unix_now();
+            if let Err(err) = write_json_atomic(&role_path, role) {
+                eprintln!("goddess: failed to sync tong on role {role_name}: {err}");
+            }
+        }
     }
 
     fn prune_expired_locks(&mut self) {
@@ -450,14 +511,19 @@ impl RoleStore {
                 if role_crc32(&role) != crc32 {
                     return Self::err("crc_mismatch", "SaveRole CRC32 mismatch");
                 }
-                if !self.roles.contains_key(&role.name) {
+                let Some(existing) = self.roles.get(&role.name) else {
                     return Self::err("not_found", "role not found");
-                }
+                };
                 if let Some(lock) = self.locks.get(&role.name) {
                     if lock.owner != lock_owner {
                         return Self::err("role_locked", format!("locked by {}", lock.owner));
                     }
                 }
+                // Goddess `tongs/` store is the source of truth for guild membership;
+                // preserve these fields even when gameserver sends empty defaults on SaveRole.
+                role.tong_name = existing.tong_name.clone();
+                role.tong_figure = existing.tong_figure;
+                role.tong_joined_at_unix = existing.tong_joined_at_unix;
                 role.account = role.account.trim().to_ascii_lowercase();
                 role.saved_at_unix = unix_now();
                 if let Err(e) = write_json_atomic(&self.role_path(&role.name), &role) {
@@ -513,6 +579,228 @@ impl RoleStore {
                 Response::Ok
             }
             Request::GetLadder => Response::Ladder { boards: self.ladder.clone() },
+            Request::CreateTong { name, master, camp } => {
+                let name = name.trim().to_string();
+                let master = master.trim().to_string();
+                if name.is_empty() || name.chars().count() > 32 {
+                    return Self::err("invalid_tong_name", "tong name must be 1..=32 chars");
+                }
+                if master.is_empty() {
+                    return Self::err("invalid_master", "master name cannot be empty");
+                }
+                if !(1..=3).contains(&camp) {
+                    return Self::err("invalid_camp", "tong camp must be 1..=3");
+                }
+                if self.find_tong_key(&name).is_some() {
+                    return Self::err("tong_exists", "tong name already exists");
+                }
+                if self.member_in_any_tong(&master) {
+                    return Self::err("already_in_tong", "master already belongs to a tong");
+                }
+                let now = unix_now();
+                let tong = TongData {
+                    version: SCHEMA_VERSION,
+                    name: name.clone(),
+                    master: master.clone(),
+                    camp,
+                    money: 0,
+                    recruiting: true,
+                    members: vec![jx_role::TongMember {
+                        name: master.clone(),
+                        figure: TongFigure::Master,
+                        title: String::new(),
+                        joined_at_unix: now,
+                        is_bot: false,
+                    }],
+                    created_at_unix: now,
+                    saved_at_unix: now,
+                };
+                if let Err(e) = write_json_atomic(&self.tong_path(&name), &tong) {
+                    return Self::err("io_error", e.to_string());
+                }
+                self.tongs.insert(name.clone(), tong.clone());
+                self.sync_role_tong(&master, name, Some(TongFigure::Master), now);
+                self.dirty_since_backup = true;
+                Response::Tong { tong: Box::new(tong) }
+            }
+            Request::GetTong { name } => {
+                let Some(key) = self.find_tong_key(&name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                let tong = self.tongs[&key].clone();
+                Response::Tong { tong: Box::new(tong) }
+            }
+            Request::ListTongs => {
+                let mut tongs: Vec<TongSummary> = self.tongs.values().map(TongData::summary).collect();
+                tongs.sort_by(|a, b| a.name.cmp(&b.name));
+                Response::TongList { tongs }
+            }
+            Request::AddTongMember { tong_name, mut member } => {
+                member.name = member.name.trim().to_string();
+                if member.name.is_empty() {
+                    return Self::err("invalid_member", "member name cannot be empty");
+                }
+                if member.figure == TongFigure::Master {
+                    return Self::err("invalid_figure", "cannot add member directly as master");
+                }
+                let Some(key) = self.find_tong_key(&tong_name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                if self.member_in_any_tong(&member.name) {
+                    return Self::err("already_in_tong", "member already belongs to a tong");
+                }
+                let now = unix_now();
+                if member.joined_at_unix == 0 {
+                    member.joined_at_unix = now;
+                }
+                let mut updated = self.tongs[&key].clone();
+                updated.members.push(member.clone());
+                updated.saved_at_unix = now;
+                if let Err(e) = write_json_atomic(&self.tong_path(&key), &updated) {
+                    return Self::err("io_error", e.to_string());
+                }
+                self.tongs.insert(key.clone(), updated.clone());
+                if !member.is_bot {
+                    self.sync_role_tong(&member.name, key, Some(member.figure), member.joined_at_unix);
+                }
+                self.dirty_since_backup = true;
+                Response::Tong { tong: Box::new(updated) }
+            }
+            Request::RemoveTongMember { tong_name, member_name } => {
+                let Some(key) = self.find_tong_key(&tong_name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                let target = member_name.trim().to_lowercase();
+                let mut updated = self.tongs[&key].clone();
+                let Some(pos) = updated.members.iter().position(|m| m.name.to_lowercase() == target) else {
+                    return Self::err("member_not_found", "member not found in tong");
+                };
+                if updated.master.to_lowercase() == target || updated.members[pos].figure == TongFigure::Master {
+                    return Self::err("cannot_remove_master", "cannot remove tong master");
+                }
+                let removed = updated.members.remove(pos);
+                updated.saved_at_unix = unix_now();
+                if let Err(e) = write_json_atomic(&self.tong_path(&key), &updated) {
+                    return Self::err("io_error", e.to_string());
+                }
+                self.tongs.insert(key, updated.clone());
+                if !removed.is_bot {
+                    self.sync_role_tong(&removed.name, String::new(), None, 0);
+                }
+                self.dirty_since_backup = true;
+                Response::Tong { tong: Box::new(updated) }
+            }
+            Request::SetTongMemberFigure { tong_name, member_name, figure, title } => {
+                if figure == TongFigure::Master {
+                    return Self::err("invalid_figure", "use ChangeTongMaster to transfer master");
+                }
+                let Some(key) = self.find_tong_key(&tong_name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                let target = member_name.trim().to_lowercase();
+                let mut updated = self.tongs[&key].clone();
+                let Some(member) = updated.members.iter_mut().find(|m| m.name.to_lowercase() == target) else {
+                    return Self::err("member_not_found", "member not found in tong");
+                };
+                if updated.master.to_lowercase() == target || member.figure == TongFigure::Master {
+                    return Self::err("cannot_demote_master", "cannot change figure of tong master");
+                }
+                member.figure = figure;
+                if let Some(t) = title {
+                    member.title = t;
+                }
+                let (sync_name, sync_bot, sync_joined) = (member.name.clone(), member.is_bot, member.joined_at_unix);
+                updated.saved_at_unix = unix_now();
+                if let Err(e) = write_json_atomic(&self.tong_path(&key), &updated) {
+                    return Self::err("io_error", e.to_string());
+                }
+                self.tongs.insert(key.clone(), updated.clone());
+                if !sync_bot {
+                    self.sync_role_tong(&sync_name, key, Some(figure), sync_joined);
+                }
+                self.dirty_since_backup = true;
+                Response::Tong { tong: Box::new(updated) }
+            }
+            Request::ChangeTongMaster { tong_name, new_master } => {
+                let Some(key) = self.find_tong_key(&tong_name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                let target = new_master.trim().to_lowercase();
+                let mut updated = self.tongs[&key].clone();
+                if updated.master.to_lowercase() == target {
+                    return Self::err("already_master", "member is already tong master");
+                }
+                let Some(canonical_target) = updated
+                    .members
+                    .iter()
+                    .find(|m| m.name.to_lowercase() == target)
+                    .map(|m| m.name.clone())
+                else {
+                    return Self::err("member_not_found", "new master not found in tong");
+                };
+                let old_master = updated.master.clone();
+                let mut old_info = None;
+                let mut new_info = None;
+                for m in &mut updated.members {
+                    if m.name == old_master {
+                        m.figure = TongFigure::Member;
+                        old_info = Some((m.name.clone(), m.is_bot, m.joined_at_unix));
+                    } else if m.name == canonical_target {
+                        m.figure = TongFigure::Master;
+                        new_info = Some((m.name.clone(), m.is_bot, m.joined_at_unix));
+                    }
+                }
+                updated.master = canonical_target;
+                updated.saved_at_unix = unix_now();
+                if let Err(e) = write_json_atomic(&self.tong_path(&key), &updated) {
+                    return Self::err("io_error", e.to_string());
+                }
+                self.tongs.insert(key.clone(), updated.clone());
+                if let Some((n, is_bot, joined)) = old_info {
+                    if !is_bot {
+                        self.sync_role_tong(&n, key.clone(), Some(TongFigure::Member), joined);
+                    }
+                }
+                if let Some((n, is_bot, joined)) = new_info {
+                    if !is_bot {
+                        self.sync_role_tong(&n, key, Some(TongFigure::Master), joined);
+                    }
+                }
+                self.dirty_since_backup = true;
+                Response::Tong { tong: Box::new(updated) }
+            }
+            Request::SetTongRecruiting { tong_name, recruiting } => {
+                let Some(key) = self.find_tong_key(&tong_name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                let mut updated = self.tongs[&key].clone();
+                updated.recruiting = recruiting;
+                updated.saved_at_unix = unix_now();
+                if let Err(e) = write_json_atomic(&self.tong_path(&key), &updated) {
+                    return Self::err("io_error", e.to_string());
+                }
+                self.tongs.insert(key, updated.clone());
+                self.dirty_since_backup = true;
+                Response::Tong { tong: Box::new(updated) }
+            }
+            Request::DisbandTong { name } => {
+                let Some(key) = self.find_tong_key(&name) else {
+                    return Self::err("not_found", "tong not found");
+                };
+                match fs::remove_file(self.tong_path(&key)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Self::err("io_error", e.to_string()),
+                }
+                let removed = self.tongs.remove(&key).expect("tong present");
+                for m in removed.members {
+                    if !m.is_bot {
+                        self.sync_role_tong(&m.name, String::new(), None, 0);
+                    }
+                }
+                self.dirty_since_backup = true;
+                Response::Ok
+            }
             Request::UnlockAll { lock_owner } => {
                 self.locks.retain(|_, lock| lock.owner != lock_owner);
                 Response::Ok
@@ -529,14 +817,19 @@ impl RoleStore {
         let snap_dir = backups_root.join(format!("snap-{ts}"));
         let acct_dst = snap_dir.join("accounts");
         let role_dst = snap_dir.join("roles");
+        let tong_dst = snap_dir.join("tongs");
         fs::create_dir_all(&acct_dst)?;
         fs::create_dir_all(&role_dst)?;
+        fs::create_dir_all(&tong_dst)?;
 
         for (acct_key, acct) in &self.accounts {
             write_json_atomic(&acct_dst.join(safe_filename(acct_key)), acct)?;
         }
         for (role_name, role) in &self.roles {
             write_json_atomic(&role_dst.join(safe_filename(role_name)), role)?;
+        }
+        for (tong_name, tong) in &self.tongs {
+            write_json_atomic(&tong_dst.join(safe_filename(tong_name)), tong)?;
         }
         self.dirty_since_backup = false;
 
@@ -628,6 +921,10 @@ mod tests {
             timer_task_id: 0,
             timer_rest_frames: 0,
             world_stat: 0,
+            mate_name: String::new(),
+            tong_name: String::new(),
+            tong_figure: None,
+            tong_joined_at_unix: 0,
             saved_at_unix: 0,
         }
     }
@@ -868,6 +1165,294 @@ mod tests {
             }),
             Response::Role { .. }
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persists_tongs_enforces_rules_across_reopen_backup_and_disband() {
+        let dir = temp_db("tongs");
+        {
+            let mut store = RoleStore::open(&dir).unwrap();
+            store.handle(Request::AuthAccount { account: "a".into(), password: "p".into() });
+            for name in ["Master", "Alice", "Bob"] {
+                let role = make_role("a", name);
+                let crc32 = role_crc32(&role);
+                assert!(matches!(
+                    store.handle(Request::CreateRole { role: Box::new(role), crc32 }),
+                    Response::Ok
+                ));
+            }
+
+            // Create tong & reject duplicate (case-insensitive)
+            let Response::Tong { tong } = store.handle(Request::CreateTong {
+                name: "HoaSon".into(),
+                master: "Master".into(),
+                camp: 1,
+            }) else {
+                panic!("create tong failed");
+            };
+            assert_eq!(tong.name, "HoaSon");
+            assert_eq!(tong.master, "Master");
+            assert_eq!(tong.camp, 1);
+            assert!(tong.recruiting);
+            assert_eq!(tong.members.len(), 1);
+            assert!(matches!(
+                store.handle(Request::CreateTong { name: "hoason".into(), master: "Alice".into(), camp: 2 }),
+                Response::Error { ref code, .. } if code == "tong_exists"
+            ));
+            assert!(matches!(
+                store.handle(Request::CreateTong { name: "Other".into(), master: "Master".into(), camp: 2 }),
+                Response::Error { ref code, .. } if code == "already_in_tong"
+            ));
+
+            // Add player & bot member; reject already_in_tong and invalid Master figure
+            let add_alice = store.handle(Request::AddTongMember {
+                tong_name: "HoaSon".into(),
+                member: jx_role::TongMember {
+                    name: "Alice".into(),
+                    figure: TongFigure::Member,
+                    title: String::new(),
+                    joined_at_unix: 0,
+                    is_bot: false,
+                },
+            });
+            assert!(matches!(add_alice, Response::Tong { .. }));
+            assert!(matches!(
+                store.handle(Request::AddTongMember {
+                    tong_name: "HoaSon".into(),
+                    member: jx_role::TongMember {
+                        name: "Alice".into(),
+                        figure: TongFigure::Member,
+                        title: String::new(),
+                        joined_at_unix: 0,
+                        is_bot: false,
+                    },
+                }),
+                Response::Error { ref code, .. } if code == "already_in_tong"
+            ));
+            assert!(matches!(
+                store.handle(Request::AddTongMember {
+                    tong_name: "HoaSon".into(),
+                    member: jx_role::TongMember {
+                        name: "Bob".into(),
+                        figure: TongFigure::Master,
+                        title: String::new(),
+                        joined_at_unix: 0,
+                        is_bot: false,
+                    },
+                }),
+                Response::Error { ref code, .. } if code == "invalid_figure"
+            ));
+            assert!(matches!(
+                store.handle(Request::AddTongMember {
+                    tong_name: "HoaSon".into(),
+                    member: jx_role::TongMember {
+                        name: "BotGuard".into(),
+                        figure: TongFigure::Manager,
+                        title: "Đội trưởng".into(),
+                        joined_at_unix: 100,
+                        is_bot: true,
+                    },
+                }),
+                Response::Tong { .. }
+            ));
+
+            // Set figure, reject demoting/removing master, change master, set recruiting
+            assert!(matches!(
+                store.handle(Request::SetTongMemberFigure {
+                    tong_name: "HoaSon".into(),
+                    member_name: "Alice".into(),
+                    figure: TongFigure::Director,
+                    title: Some("Trưởng lão".into()),
+                }),
+                Response::Tong { .. }
+            ));
+            assert!(matches!(
+                store.handle(Request::RemoveTongMember { tong_name: "HoaSon".into(), member_name: "Master".into() }),
+                Response::Error { ref code, .. } if code == "cannot_remove_master"
+            ));
+            assert!(matches!(
+                store.handle(Request::SetTongMemberFigure {
+                    tong_name: "HoaSon".into(),
+                    member_name: "Master".into(),
+                    figure: TongFigure::Member,
+                    title: None,
+                }),
+                Response::Error { ref code, .. } if code == "cannot_demote_master"
+            ));
+            assert!(matches!(
+                store.handle(Request::ChangeTongMaster { tong_name: "HoaSon".into(), new_master: "Alice".into() }),
+                Response::Tong { ref tong } if tong.master == "Alice"
+            ));
+            assert!(matches!(
+                store.handle(Request::SetTongRecruiting { tong_name: "HoaSon".into(), recruiting: false }),
+                Response::Tong { ref tong } if !tong.recruiting
+            ));
+            // Old master can now be removed
+            assert!(matches!(
+                store.handle(Request::RemoveTongMember { tong_name: "HoaSon".into(), member_name: "Master".into() }),
+                Response::Tong { ref tong } if tong.members.len() == 2
+            ));
+
+            // Backup snapshot includes tongs/
+            let snap = store.backup_snapshot().unwrap().expect("snapshot path");
+            assert!(snap.join("tongs").join(safe_filename("HoaSon")).is_file());
+        }
+
+        // Reopen and verify persistence
+        let mut reopened = RoleStore::open(&dir).unwrap();
+        let Response::TongList { tongs } = reopened.handle(Request::ListTongs) else {
+            panic!("list tongs failed");
+        };
+        assert_eq!(tongs.len(), 1);
+        assert_eq!(tongs[0].name, "HoaSon");
+        assert_eq!(tongs[0].master, "Alice");
+        assert_eq!(tongs[0].member_count, 2);
+        assert!(!tongs[0].recruiting);
+
+        let Response::Role { role: alice } = reopened.handle(Request::LoadRole {
+            name: "Alice".into(),
+            lock_owner: "gs".into(),
+        }) else {
+            panic!("load Alice failed");
+        };
+        assert_eq!(alice.tong_name, "HoaSon");
+        assert_eq!(alice.tong_figure, Some(TongFigure::Master));
+
+        let Response::Role { role: old_master } = reopened.handle(Request::LoadRole {
+            name: "Master".into(),
+            lock_owner: "gs".into(),
+        }) else {
+            panic!("load Master failed");
+        };
+        assert_eq!(old_master.tong_name, "");
+        assert_eq!(old_master.tong_figure, None);
+
+        // Disband and confirm gone across reopen
+        assert!(matches!(
+            reopened.handle(Request::DisbandTong { name: "HoaSon".into() }),
+            Response::Ok
+        ));
+        drop(reopened);
+
+        let mut after_disband = RoleStore::open(&dir).unwrap();
+        assert!(matches!(
+            after_disband.handle(Request::GetTong { name: "HoaSon".into() }),
+            Response::Error { ref code, .. } if code == "not_found"
+        ));
+        let Response::Role { role: alice_after } = after_disband.handle(Request::LoadRole {
+            name: "Alice".into(),
+            lock_owner: "gs".into(),
+        }) else {
+            panic!("load Alice after disband failed");
+        };
+        assert_eq!(alice_after.tong_name, "");
+        assert_eq!(alice_after.tong_figure, None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_role_preserves_tong_fields_and_member_ops_are_case_insensitive() {
+        let dir = temp_db("save_role_preserves_tong");
+        {
+            let mut store = RoleStore::open(&dir).unwrap();
+            store.handle(Request::AuthAccount { account: "a".into(), password: "p".into() });
+            for name in ["Master", "Alice"] {
+                let role = make_role("a", name);
+                let crc32 = role_crc32(&role);
+                assert!(matches!(
+                    store.handle(Request::CreateRole { role: Box::new(role), crc32 }),
+                    Response::Ok
+                ));
+            }
+            assert!(matches!(
+                store.handle(Request::CreateTong {
+                    name: "HoaSon".into(),
+                    master: "Master".into(),
+                    camp: 1,
+                }),
+                Response::Tong { .. }
+            ));
+            assert!(matches!(
+                store.handle(Request::AddTongMember {
+                    tong_name: "HoaSon".into(),
+                    member: jx_role::TongMember {
+                        name: "Alice".into(),
+                        figure: TongFigure::Member,
+                        title: String::new(),
+                        joined_at_unix: 12345,
+                        is_bot: false,
+                    },
+                }),
+                Response::Tong { .. }
+            ));
+
+            // Gameserver sends SaveRole with empty tong fields (matching Role::to_role_data()).
+            let mut stale = make_role("a", "Alice");
+            stale.level = 50;
+            stale.tong_name = String::new();
+            stale.tong_figure = None;
+            stale.tong_joined_at_unix = 0;
+            let crc32 = role_crc32(&stale);
+            assert!(matches!(
+                store.handle(Request::SaveRole {
+                    role: Box::new(stale),
+                    crc32,
+                    lock_owner: "gs".into(),
+                    unlock: true,
+                }),
+                Response::Ok
+            ));
+            let Response::Role { role: after_save } = store.handle(Request::LoadRole {
+                name: "Alice".into(),
+                lock_owner: "gs".into(),
+            }) else {
+                panic!("load Alice after SaveRole failed");
+            };
+            assert_eq!(after_save.level, 50);
+            assert_eq!(after_save.tong_name, "HoaSon");
+            assert_eq!(after_save.tong_figure, Some(TongFigure::Member));
+            assert_eq!(after_save.tong_joined_at_unix, 12345);
+
+            // Case-insensitive SetTongMemberFigure / ChangeTongMaster / RemoveTongMember.
+            assert!(matches!(
+                store.handle(Request::SetTongMemberFigure {
+                    tong_name: "hoason".into(),
+                    member_name: "alice".into(),
+                    figure: TongFigure::Director,
+                    title: Some("Trưởng lão".into()),
+                }),
+                Response::Tong { .. }
+            ));
+            assert!(matches!(
+                store.handle(Request::ChangeTongMaster {
+                    tong_name: "hoason".into(),
+                    new_master: "ALICE".into(),
+                }),
+                Response::Tong { ref tong } if tong.master == "Alice"
+            ));
+            assert!(matches!(
+                store.handle(Request::RemoveTongMember {
+                    tong_name: "hoason".into(),
+                    member_name: "master".into(),
+                }),
+                Response::Tong { ref tong } if tong.members.len() == 1
+            ));
+        }
+
+        let mut reopened = RoleStore::open(&dir).unwrap();
+        let Response::Role { role: alice } = reopened.handle(Request::LoadRole {
+            name: "Alice".into(),
+            lock_owner: "gs".into(),
+        }) else {
+            panic!("load Alice failed");
+        };
+        assert_eq!(alice.level, 50);
+        assert_eq!(alice.tong_name, "HoaSon");
+        assert_eq!(alice.tong_figure, Some(TongFigure::Master));
+        assert_eq!(alice.tong_joined_at_unix, 12345);
 
         let _ = fs::remove_dir_all(&dir);
     }

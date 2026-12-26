@@ -77,9 +77,14 @@ pub(crate) struct Role {
     pub active_aura: Option<(u16, i32)>,
     /// Shared combat status (curses, poison DoT, slow, stun) mirroring `NpcInstance`.
     pub status: crate::combat::CombatStatus,
-    /// Anti-cheat timing for movement and attacks (server wall clock).
+    /// Anti-cheat timing for movement (server wall clock).
     pub last_move_at: Option<Instant>,
-    pub last_attack_at: Option<Instant>,
+    /// Simulation frame (`world.frames`, 18 FPS) when the current attack/cast action ends
+    /// (`KNpc::DoOrdinSkill` `0x0809c160` / `m_Frames.nTotalFrame`). Shared across skill switches.
+    pub action_ready_frame: u64,
+    /// Per-skill next allowed cast frame (`KSkillList::m_Skills[i].NextCastTime`).
+    /// `KSkillList::CheckCD` (`0x080fc600`) rejects when `now < NextCastTime`.
+    pub skill_next_cast_frame: HashMap<u16, u64>,
     pub last_chat_tick: Option<u64>,
     /// Unix timestamp (seconds) when the player last switched from Luyện công (`0`) to PK (`1|2`).
     pub pk_switch_at: Option<u64>,
@@ -93,6 +98,48 @@ pub(crate) struct Role {
     pub team_id: u32,
     /// True for addon-managed simbot roles (never saved to `goddess` or `bishop`).
     pub is_simbot: bool,
+}
+
+impl Role {
+    /// Checks shared character action cadence (`KNpc::DoSkill` `m_eDoing == do_skill`)
+    /// and per-skill cooldown (`KSkillList::CheckCD` `0x080fc600`: `dwTime < NextCastTime`).
+    /// Allows casting when `now == action_ready_frame` and `now == NextCastTime`.
+    pub fn check_skill_cadence(&self, skill_id: u16, now: u64) -> Result<(), &'static str> {
+        if now < self.action_ready_frame {
+            return Err("too_fast");
+        }
+        if self
+            .skill_next_cast_frame
+            .get(&skill_id)
+            .is_some_and(|&next| now < next)
+        {
+            return Err("cooldown");
+        }
+        Ok(())
+    }
+
+    /// Commits action cadence (`nTotalFrame`) and per-skill cooldown (`TimePerCast` /
+    /// `TimePerCastOnHorse`) on the 18 FPS simulation clock (`KNpc::DoOrdinSkill` `0x0809c160`,
+    /// `KNpc::SetNextSkillCastTime` `0x0809b720`, `KSkillList::SetNextCastTime` `0x080fc780`).
+    ///
+    /// Must only be called AFTER all zone/target/weapon/horse/range/cost checks succeed.
+    pub fn commit_skill_timers(&mut self, tables: &PlayerTables, skill_id: u16, now: u64) {
+        let action_frames = self.stats.action_frames(tables, skill_id).max(0) as u64;
+        self.action_ready_frame = now.saturating_add(action_frames);
+        let delay = self.stats.skill_delay_frames(tables, skill_id);
+        if delay > 0 {
+            self.skill_next_cast_frame
+                .insert(skill_id, now.saturating_add(delay as u64));
+        } else {
+            self.skill_next_cast_frame.remove(&skill_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn reset_action_timers(&mut self) {
+        self.action_ready_frame = 0;
+        self.skill_next_cast_frame.clear();
+    }
 }
 
 pub(crate) fn role_status_flags(role: &Role, now: u64) -> u8 {
@@ -525,6 +572,7 @@ impl Role {
             cur_camp: if self.team_id != 0 { self.stats.camp } else { self.stats.cur_camp },
             rank: self.stats.rank,
             world_stat: self.stats.world_stat,
+            mate_name: self.stats.mate_name.clone(),
             cash: self.stats.cash,
             fight_state: self.stats.fight_state,
             pk_mode: self.stats.pk_mode,
@@ -576,6 +624,9 @@ impl Role {
             waypoints: self.stats.waypoints.clone(),
             timer_task_id: self.stats.timer_task_id,
             timer_rest_frames: self.stats.timer_rest_frames,
+            tong_name: String::new(),
+            tong_figure: None,
+            tong_joined_at_unix: 0,
             saved_at_unix: 0,
         }
     }
@@ -674,6 +725,7 @@ impl Role {
         }
         stats.stations = data.stations.clone();
         stats.waypoints = data.waypoints.clone();
+        stats.set_mate_name(&data.mate_name);
         stats.lead_level = data.lead_level.clamp(1, crate::player::MAX_LEAD_LEVEL);
         stats.lead_exp = data.lead_exp.max(0);
         if data.quick_potions.iter().all(Option::is_none) {
@@ -760,7 +812,8 @@ impl Role {
             active_aura: None,
             status: crate::combat::CombatStatus::default(),
             last_move_at: None,
-            last_attack_at: None,
+            action_ready_frame: 0,
+            skill_next_cast_frame: HashMap::new(),
             last_chat_tick: None,
             pk_switch_at: None,
             revenge: None,
@@ -849,6 +902,8 @@ pub(crate) struct World {
     pub(crate) pending_casts: Mutex<Vec<PendingSkillCast>>,
     /// Traps on the ground by missile id, for players who come to the map later.
     pub(crate) laid_traps: Mutex<HashMap<u32, LaidTrap>>,
+    /// Pending offline unilateral divorces (`offline_spouse_name -> divorcer_name`).
+    pub(crate) pending_dismiss_mates: Mutex<HashMap<String, String>>,
     /// (world, cell gx, cell gy) -> trap script ID
     traps: HashMap<(i32, i32, i32), u32>,
     /// Pak-style filename hash -> virtual Lua script path
@@ -918,6 +973,7 @@ pub(crate) fn new_simbot_test_world(host: crate::simbot::SimbotHost) -> World {
         toggle_gate_tids: HashSet::new(),
         quest_guide,
         simbot: Mutex::new(Some(host)),
+        pending_dismiss_mates: Default::default(),
     }
 }
 
@@ -1067,6 +1123,7 @@ pub fn serve(
         laid_traps: Default::default(),
         #[cfg(feature = "simbot")]
         simbot: Mutex::new(Some(crate::simbot::SimbotHost::load_default())),
+        pending_dismiss_mates: Default::default(),
     });
     #[cfg(unix)]
     crate::admin::spawn(Arc::clone(&world));
@@ -1405,11 +1462,28 @@ fn disconnect_session(world: &World, account: Option<&str>, session_id: u64) {
     }
     crate::trade::close_for_player(world, acct_name, "disconnected");
     crate::team::leave_party(world, acct_name);
-    world
+    let left_missions = world
         .missions
         .lock()
         .expect("missions")
         .remove_player_everywhere(acct_name);
+    if !left_missions.is_empty() {
+        let now = world.frames.load(Ordering::Relaxed);
+        let pid = crate::team::fnv1a(acct_name);
+        for (wid, script) in left_missions {
+            commands::run_mission_player_hook(
+                world,
+                wid,
+                &script,
+                "OnLeave",
+                acct_name,
+                pid,
+                &[pid as i64],
+                now,
+                0,
+            );
+        }
+    }
     let (data, is_simbot, online) = {
         let mut accounts = world.accounts.lock().expect("accounts");
         let Some(acc) = accounts.get_mut(acct_name) else {

@@ -73,7 +73,7 @@ fn scenario_pve_tianren_outer_skills_500() {
     sc.with_role_mut("tr", |r| {
         r.stats.fight_state = 1;
         r.stats.mana = 5_000;
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     let hp_before = sc.dummy_hp(dummy_id);
     let out_ring = sc.exec("tr", "cast 141");
@@ -171,7 +171,7 @@ fn scenario_pve_tianren_238_full() {
         sc.with_role_mut("tr238", |r| {
             r.stats.mana = 10_000;
             r.stats.fight_state = 1;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let hp_before = sc.dummy_hp(did);
         let cmd = if sid == 141 {
@@ -189,7 +189,7 @@ fn scenario_pve_tianren_238_full() {
             sc.with_role_mut("tr238", |r| {
                 r.stats.mana = 10_000;
                 r.stats.fight_state = 1;
-                r.last_attack_at = None;
+                r.reset_action_timers();
             });
             out = sc.exec("tr238", &cmd);
             if sid == 141 {
@@ -244,7 +244,7 @@ fn scenario_pve_tianren_238_full() {
             });
             sc.with_role_mut("tr238", |r| {
                 r.stats.mana = 10_000;
-                r.last_attack_at = None;
+                r.reset_action_timers();
             });
             let cmd = if sid == 141 {
                 format!("cast {sid}")

@@ -218,7 +218,7 @@ fn scenario_wudang_pve_pvp_291() {
         }
         sc.with_role_mut("wd291", |r| {
             r.stats.fight_state = 0;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let rejected = sc.exec("wd291", &format!("attack {dummy} {sid}"));
         report.record(
@@ -233,7 +233,7 @@ fn scenario_wudang_pve_pvp_291() {
         sc.with_role_mut("wd291", |r| {
             r.stats.fight_state = 1;
             r.stats.mana = 0;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let rejected = sc.exec("wd291", &format!("attack {dummy} {sid}"));
         report.record(
@@ -245,7 +245,7 @@ fn scenario_wudang_pve_pvp_291() {
         );
         sc.with_role_mut("wd291", |r| {
             r.stats.mana = 5000;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let out = sc.exec("wd291", &format!("attack {dummy} {sid}"));
         let mana_after_cast = sc.role_snapshot("wd291").1;
@@ -281,7 +281,7 @@ fn scenario_wudang_pve_pvp_291() {
         });
         sc.with_role_mut("wd291", |r| {
             r.stats.mana = 5000;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let out = sc.exec("wd291", &format!("attack {target} {sid}"));
         sc.tick(40);

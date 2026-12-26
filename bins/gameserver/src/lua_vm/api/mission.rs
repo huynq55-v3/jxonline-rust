@@ -1,9 +1,45 @@
 use super::*;
 
+fn snapshot_add_member(world_id: i32, mission_id: u32, pid: u32, group: u8) {
+    LUA_WORLD_SNAPSHOT.with(|cell| {
+        let mut snap = cell.borrow_mut();
+        let ms = snap
+            .missions
+            .entry((world_id, mission_id))
+            .or_default();
+        if let Some(entry) = ms.members.iter_mut().find(|(_, p, _)| *p == pid) {
+            entry.2 = group;
+            return;
+        }
+        // Find smallest unused 1-based slot (matches `Mission::add_member`).
+        let mut slot = 1usize;
+        while ms.members.iter().any(|(i, _, _)| *i == slot) {
+            slot += 1;
+        }
+        ms.members.push((slot, pid, group));
+        ms.members.sort_by_key(|(i, _, _)| *i);
+    });
+}
+
+fn snapshot_del_member(world_id: i32, mission_id: u32, pid: u32) {
+    LUA_WORLD_SNAPSHOT.with(|cell| {
+        let mut snap = cell.borrow_mut();
+        if let Some(ms) = snap.missions.get_mut(&(world_id, mission_id)) {
+            ms.members.retain(|(_, p, _)| *p != pid);
+        }
+    });
+}
+
 lua_cb!(cb_open_mission, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     if mission_id > 0 {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
+        LUA_WORLD_SNAPSHOT.with(|cell| {
+            cell.borrow_mut()
+                .missions
+                .entry((world_id, mission_id))
+                .or_default();
+        });
         ctx.world_mission_ops.push(MissionOp::Open {
             world_id,
             mission_id,
@@ -15,7 +51,10 @@ lua_cb!(cb_open_mission, |ctx, lib, l| {
 lua_cb!(cb_close_mission, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     if mission_id > 0 {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
+        LUA_WORLD_SNAPSHOT.with(|cell| {
+            cell.borrow_mut().missions.remove(&(world_id, mission_id));
+        });
         ctx.world_mission_ops.push(MissionOp::Close {
             world_id,
             mission_id,
@@ -27,7 +66,7 @@ lua_cb!(cb_close_mission, |ctx, lib, l| {
 lua_cb!(cb_run_mission, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     if mission_id > 0 {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
         ctx.world_mission_ops.push(MissionOp::Run {
             world_id,
             mission_id,
@@ -41,7 +80,16 @@ lua_cb!(cb_start_mission_timer, |ctx, lib, l| {
     let timer_id = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32;
     let interval_frames = (lib.tointegerx)(l, 3, ptr::null_mut()).max(0) as u64;
     if mission_id > 0 && timer_id > 0 {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
+        LUA_WORLD_SNAPSHOT.with(|cell| {
+            let mut snap = cell.borrow_mut();
+            let ms = snap.missions.entry((world_id, mission_id)).or_default();
+            if let Some(t) = ms.timers.iter_mut().find(|(id, _)| *id == (timer_id & 0xffff)) {
+                t.1 = interval_frames;
+            } else {
+                ms.timers.push((timer_id & 0xffff, interval_frames));
+            }
+        });
         ctx.world_mission_ops.push(MissionOp::StartTimer {
             world_id,
             mission_id,
@@ -56,7 +104,12 @@ lua_cb!(cb_stop_mission_timer, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let timer_id = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32;
     if mission_id > 0 && timer_id > 0 {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
+        LUA_WORLD_SNAPSHOT.with(|cell| {
+            if let Some(ms) = cell.borrow_mut().missions.get_mut(&(world_id, mission_id)) {
+                ms.timers.retain(|(id, _)| *id != (timer_id & 0xffff));
+            }
+        });
         ctx.world_mission_ops.push(MissionOp::StopTimer {
             world_id,
             mission_id,
@@ -69,7 +122,7 @@ lua_cb!(cb_stop_mission_timer, |ctx, lib, l| {
 lua_cb!(cb_get_mission_v, |ctx, lib, l| {
     let idx = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as usize;
     let mission_id = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let val = if idx == 0 || idx >= 100 {
         0
     } else {
@@ -107,7 +160,27 @@ lua_cb!(cb_set_mission_v, |ctx, lib, l| {
     let idx = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as usize;
     let val = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
     let mission_id = (lib.tointegerx)(l, 3, ptr::null_mut()).max(0) as u32;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
+    if idx < 100 {
+        LUA_WORLD_SNAPSHOT.with(|cell| {
+            let mut snap = cell.borrow_mut();
+            let arr = snap
+                .world_mission_values
+                .entry(world_id)
+                .or_insert_with(|| vec![0; 100]);
+            if arr.len() < 100 {
+                arr.resize(100, 0);
+            }
+            arr[idx] = val;
+            if mission_id > 0 {
+                let ms = snap.missions.entry((world_id, mission_id)).or_default();
+                if ms.values.len() < 100 {
+                    ms.values.resize(100, 0);
+                }
+                ms.values[idx] = val;
+            }
+        });
+    }
     ctx.world_mission_ops.push(MissionOp::SetV {
         world_id,
         mission_id,
@@ -120,7 +193,7 @@ lua_cb!(cb_set_mission_v, |ctx, lib, l| {
 lua_cb!(cb_get_mission_s, |ctx, lib, l| {
     let idx = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     let mission_id = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let val = if !(1..=100).contains(&idx) {
         String::new()
     } else {
@@ -150,7 +223,23 @@ lua_cb!(cb_set_mission_s, |ctx, lib, l| {
     let idx = (lib.tointegerx)(l, 1, ptr::null_mut()) as i32;
     let val = arg_string(lib, l, 2);
     let mission_id = (lib.tointegerx)(l, 3, ptr::null_mut()).max(0) as u32;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
+    if (1..=100).contains(&idx) {
+        LUA_WORLD_SNAPSHOT.with(|cell| {
+            let mut snap = cell.borrow_mut();
+            snap.world_mission_strings
+                .entry(world_id)
+                .or_default()
+                .insert(idx, val.clone());
+            if mission_id > 0 {
+                snap.missions
+                    .entry((world_id, mission_id))
+                    .or_default()
+                    .strings
+                    .insert(idx, val.clone());
+            }
+        });
+    }
     ctx.world_mission_ops.push(MissionOp::SetS {
         world_id,
         mission_id,
@@ -163,7 +252,7 @@ lua_cb!(cb_set_mission_s, |ctx, lib, l| {
 lua_cb!(cb_get_ms_rest_time, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let timer_id = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32 & 0xff;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let rest = LUA_WORLD_SNAPSHOT.with(|cell| {
         let snap = cell.borrow();
         snap.missions
@@ -175,38 +264,95 @@ lua_cb!(cb_get_ms_rest_time, |ctx, lib, l| {
     1
 });
 
+// `AddMSPlayer(mission_id, group)` or `AddMSPlayer(mission_id, player_id, group)` (`0x08147bd0`).
 lua_cb!(cb_add_ms_player, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
-    let group = (lib.tointegerx)(l, 2, ptr::null_mut()).clamp(0, 255) as u8;
-    if mission_id > 0 {
-        let world_id = ctx.cur_world(l);
+    let (player_id, group) = if top >= 3 {
+        let pid = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32;
+        let g = (lib.tointegerx)(l, 3, ptr::null_mut()).clamp(0, 255) as u8;
+        (pid, g)
+    } else {
+        let pid = ctx.current_player_id(l).unwrap_or(ctx.caller_pid);
+        let g = (lib.tointegerx)(l, 2, ptr::null_mut()).clamp(0, 255) as u8;
+        (pid, g)
+    };
+    if mission_id > 0 && player_id > 0 {
+        let world_id = ctx.cur_mission_world(l);
+        snapshot_add_member(world_id, mission_id, player_id, group);
         ctx.world_mission_ops.push(MissionOp::AddPlayer {
             world_id,
             mission_id,
+            player_id,
             group,
         });
     }
     0
 });
 
+// `DelMSPlayer(mission_id, group)` or `DelMSPlayer(mission_id, player_id, group)` (`0x08147790`).
 lua_cb!(cb_del_ms_player, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
-    let group = (lib.tointegerx)(l, 2, ptr::null_mut()).clamp(0, 255) as u8;
-    if mission_id > 0 {
-        let world_id = ctx.cur_world(l);
+    let (player_id, group) = if top >= 3 {
+        let pid = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as u32;
+        let g = (lib.tointegerx)(l, 3, ptr::null_mut()).clamp(0, 255) as u8;
+        (pid, g)
+    } else {
+        let pid = ctx.current_player_id(l).unwrap_or(ctx.caller_pid);
+        let g = (lib.tointegerx)(l, 2, ptr::null_mut()).clamp(0, 255) as u8;
+        (pid, g)
+    };
+    if mission_id > 0 && player_id > 0 {
+        let world_id = ctx.cur_mission_world(l);
+        snapshot_del_member(world_id, mission_id, player_id);
         ctx.world_mission_ops.push(MissionOp::DelPlayer {
             world_id,
             mission_id,
+            player_id,
             group,
         });
     }
     0
+});
+
+// `JoinMission(mission_id, group)` (`0x08146190`).
+lua_cb!(cb_join_mission, |ctx, lib, l| {
+    let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
+    let group = (lib.tointegerx)(l, 2, ptr::null_mut()).clamp(0, 255) as u8;
+    let player_id = ctx.current_player_id(l).unwrap_or(ctx.caller_pid);
+    if mission_id > 0 && player_id > 0 {
+        let world_id = ctx.cur_mission_world(l);
+        ctx.world_mission_ops.push(MissionOp::Join {
+            world_id,
+            mission_id,
+            player_id,
+            group,
+        });
+    }
+    0
+});
+
+// `GetMSIdxGroup(mission_id, msd_idx)` (`0x08145f10`).
+lua_cb!(cb_get_ms_idx_group, |ctx, lib, l| {
+    let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
+    let msd_idx = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as usize;
+    let world_id = ctx.cur_mission_world(l);
+    let group = LUA_WORLD_SNAPSHOT.with(|cell| {
+        cell.borrow()
+            .missions
+            .get(&(world_id, mission_id))
+            .and_then(|m| m.members.iter().find(|(i, _, _)| *i == msd_idx).map(|(_, _, g)| *g))
+            .unwrap_or(0)
+    });
+    (lib.pushinteger)(l, group as i64);
+    1
 });
 
 lua_cb!(cb_get_ms_player_count, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let group = (lib.tointegerx)(l, 2, ptr::null_mut()).clamp(0, 255) as u8;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let cnt = LUA_WORLD_SNAPSHOT.with(|cell| {
         cell.borrow()
             .missions
@@ -222,7 +368,7 @@ lua_cb!(cb_get_next_player, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let prev_idx = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as usize;
     let group = (lib.tointegerx)(l, 3, ptr::null_mut()).clamp(0, 255) as u8;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let (next_idx, pid) = LUA_WORLD_SNAPSHOT.with(|cell| {
         let snap = cell.borrow();
         let Some(m) = snap.missions.get(&(world_id, mission_id)) else {
@@ -243,7 +389,7 @@ lua_cb!(cb_get_next_player, |ctx, lib, l| {
 lua_cb!(cb_pidx2msdidx, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let pid = (lib.tointegerx)(l, 2, ptr::null_mut()) as u32;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let active_pid = ctx.current_player_id(l);
     let idx = LUA_WORLD_SNAPSHOT.with(|cell| {
         let snap = cell.borrow();
@@ -264,7 +410,7 @@ lua_cb!(cb_pidx2msdidx, |ctx, lib, l| {
 lua_cb!(cb_msdidx2pidx, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let msd_idx = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as usize;
-    let world_id = ctx.cur_world(l);
+    let world_id = ctx.cur_mission_world(l);
     let pid = LUA_WORLD_SNAPSHOT.with(|cell| {
         cell.borrow()
             .missions
@@ -280,7 +426,7 @@ lua_cb!(cb_msg2ms_all, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let msg = arg_string(lib, l, 2);
     if mission_id > 0 && !msg.is_empty() {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
         ctx.world_mission_ops.push(MissionOp::MsgAll {
             world_id,
             mission_id,
@@ -295,7 +441,7 @@ lua_cb!(cb_msg2ms_group, |ctx, lib, l| {
     let msg = arg_string(lib, l, 2);
     let group = (lib.tointegerx)(l, 3, ptr::null_mut()).clamp(0, 255) as u8;
     if mission_id > 0 && !msg.is_empty() {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
         ctx.world_mission_ops.push(MissionOp::MsgGroup {
             world_id,
             mission_id,
@@ -306,42 +452,33 @@ lua_cb!(cb_msg2ms_group, |ctx, lib, l| {
     0
 });
 
+// `Msg2MSPlayer(mission_id, msg[, player_id])` (`0x08146ac0`).
 lua_cb!(cb_msg2ms_player, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let msg = arg_string(lib, l, 2);
+    let player_id = if top >= 3 {
+        (lib.tointegerx)(l, 3, ptr::null_mut()).max(0) as u32
+    } else {
+        ctx.current_player_id(l).unwrap_or(ctx.caller_pid)
+    };
     if mission_id > 0 && !msg.is_empty() {
-        let world_id = ctx.cur_world(l);
+        let world_id = ctx.cur_mission_world(l);
         ctx.world_mission_ops.push(MissionOp::MsgPlayer {
             world_id,
             mission_id,
+            player_id,
             msg,
         });
     }
     0
 });
-
-// `GetMSIdxGroup(mission_id, msd_idx)` (`0x08145f10`).
-lua_cb!(cb_get_ms_idx_group, |ctx, lib, l| {
-    let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
-    let msd_idx = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as usize;
-    let world_id = ctx.cur_player(l).map(|p| p.world).unwrap_or(0);
-    let group = LUA_WORLD_SNAPSHOT.with(|cell| {
-        cell.borrow()
-            .missions
-            .get(&(world_id, mission_id))
-            .and_then(|m| m.members.iter().find(|(i, _, _)| *i == msd_idx).map(|(_, _, g)| *g))
-            .unwrap_or(0)
-    });
-    (lib.pushinteger)(l, group as i64);
-    1
-});
-
 // `GetPMParam(mission_id, msd_idx, param_idx)` (`0x08148380`).
 lua_cb!(cb_get_pm_param, |ctx, lib, l| {
     let mission_id = (lib.tointegerx)(l, 1, ptr::null_mut()).max(0) as u32;
     let msd_idx = (lib.tointegerx)(l, 2, ptr::null_mut()).max(0) as usize;
     let param_idx = (lib.tointegerx)(l, 3, ptr::null_mut()) as i32;
-    let world_id = ctx.cur_player(l).map(|p| p.world).unwrap_or(0);
+    let world_id = ctx.cur_mission_world(l);
     let val = LUA_WORLD_SNAPSHOT.with(|cell| {
         cell.borrow()
             .missions
@@ -365,16 +502,14 @@ lua_cb!(cb_set_pm_param, |ctx, lib, l| {
     let param_idx = (lib.tointegerx)(l, 3, ptr::null_mut()) as i32;
     let val = (lib.tointegerx)(l, 4, ptr::null_mut()) as i32;
     if mission_id > 0 && msd_idx > 0 && (param_idx == 1 || param_idx == 2) {
-        if let Some(world_id) = ctx.cur_player(l).map(|p| p.world) {
-            ctx.world_mission_ops.push(MissionOp::SetParam {
-                world_id,
-                mission_id,
-                msd_idx,
-                param_idx,
-                val,
-            });
-        }
+        let world_id = ctx.cur_mission_world(l);
+        ctx.world_mission_ops.push(MissionOp::SetParam {
+            world_id,
+            mission_id,
+            msd_idx,
+            param_idx,
+            val,
+        });
     }
     0
 });
-

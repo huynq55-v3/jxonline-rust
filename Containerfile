@@ -7,7 +7,7 @@ RUN cargo build --locked --release -p goddess -p bishop -p gameserver
 
 FROM docker.io/library/debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends liblua5.4-0 tini \
+    && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /build/target/release/goddess /build/target/release/bishop /build/target/release/gameserver /usr/local/bin/

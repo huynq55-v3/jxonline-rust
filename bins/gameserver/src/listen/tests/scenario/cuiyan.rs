@@ -138,7 +138,7 @@ fn scenario_pve_pvp_cuiyan_skills_131() {
         let _ = drain(&rx);
         sc.with_role_mut("cy", |r| {
             r.stats.mana = 10_000;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let hp_before = sc.dummy_hp(dummy_id);
         let out = sc.exec("cy", &format!("cast {sid} 1120 1000"));
@@ -201,7 +201,7 @@ fn scenario_pve_pvp_cuiyan_skills_131() {
     sc.with_role_mut("cy", |r| {
         r.stats.life = 2_000;
         r.stats.mana = 10_000;
-        r.last_attack_at = None;
+        r.reset_action_timers();
     });
     let out_269 = sc.exec("cy", "cast 269 1000 1000");
     {
@@ -226,7 +226,7 @@ fn scenario_pve_pvp_cuiyan_skills_131() {
         sc.with_role_mut("cy", |r| {
             r.stats.skill_states.clear();
             r.stats.mana = 10_000;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let out = sc.exec("cy", &format!("cast {sid}"));
         let states = sc.role_snapshot("cy").4;
@@ -245,7 +245,7 @@ fn scenario_pve_pvp_cuiyan_skills_131() {
         let _ = drain(&rx);
         sc.with_role_mut("cy", |r| {
             r.stats.mana = 10_000;
-            r.last_attack_at = None;
+            r.reset_action_timers();
         });
         let hp_before = sc.role_snapshot("foe").0;
         let out = sc.exec("cy", &format!("attack {foe_hash} {sid}"));

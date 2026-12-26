@@ -86,6 +86,12 @@ fn handle_command(line: &str, account: &mut Option<String>, state: &BishopState,
             }
             match state.goddess.auth_account(&acct_key, password) {
                 Ok((created, roles)) => {
+                    if state.is_account_online(&acct_key) {
+                        state.record_login(ip, true);
+                        println!("bishop: reject duplicate login {acct_key} (already online)");
+                        let _ = std::io::stdout().flush();
+                        return "fail account_online\n".to_string();
+                    }
                     state.record_login(ip, true);
                     println!("bishop: login {acct_key} (created={created}, roles={})", roles.len());
                     let _ = std::io::stdout().flush();

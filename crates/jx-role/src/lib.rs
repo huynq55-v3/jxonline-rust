@@ -12,7 +12,8 @@ pub use protocol::{LadderEntry, Request, Response, LADDER_COUNT};
 pub use schema::{
     crc32, faction_id_from_str, normalize_series_sex, role_crc32, series_starter_stats, starter_quick_potions,
     starter_role_data, AccountRecord, ItemData, MagicLineData, QuickPotionRef, QuickPotions, RoleData,
-    RoleSummary, SkillData, SkillStateData, EQUIP_SLOTS, MAX_ROLES_PER_ACCOUNT, QUICK_SLOTS, SCHEMA_VERSION,
+    RoleSummary, SkillData, SkillStateData, TongData, TongFigure, TongMember, TongSummary,
+    EQUIP_SLOTS, MAX_ROLES_PER_ACCOUNT, QUICK_SLOTS, SCHEMA_VERSION,
 };
 
 #[cfg(test)]
@@ -166,6 +167,10 @@ mod tests {
             timer_task_id: 0,
             timer_rest_frames: 0,
             world_stat: 0,
+            mate_name: String::new(),
+            tong_name: String::new(),
+            tong_figure: None,
+            tong_joined_at_unix: 0,
             saved_at_unix: 1700000000,
         }
     }
@@ -371,5 +376,98 @@ mod tests {
         };
         let permit_json = serde_json::to_string(&permit).unwrap();
         assert_eq!(serde_json::from_str::<BishopToGs>(&permit_json).unwrap(), permit);
+    }
+
+    #[test]
+    fn mate_name_round_trips_and_defaults_for_legacy_json() {
+        let mut role = sample_role();
+        role.mate_name = "TiểuMuội".into();
+        let back: RoleData = serde_json::from_str(&serde_json::to_string(&role).unwrap()).unwrap();
+        assert_eq!(back.mate_name, "TiểuMuội");
+
+        let mut legacy_val: serde_json::Value = serde_json::to_value(&role).unwrap();
+        legacy_val.as_object_mut().unwrap().remove("mate_name");
+        let legacy: RoleData = serde_json::from_value(legacy_val).unwrap();
+        assert_eq!(legacy.mate_name, "");
+    }
+
+    #[test]
+    fn tong_schema_rpc_and_legacy_role_round_trip() {
+        assert_eq!(TongFigure::from_u8(TongFigure::Member.as_u8()), Some(TongFigure::Member));
+        assert_eq!(TongFigure::from_u8(TongFigure::Manager.as_u8()), Some(TongFigure::Manager));
+        assert_eq!(TongFigure::from_u8(TongFigure::Director.as_u8()), Some(TongFigure::Director));
+        assert_eq!(TongFigure::from_u8(TongFigure::Master.as_u8()), Some(TongFigure::Master));
+        assert_eq!(TongFigure::from_u8(99), None);
+
+        let tong = TongData {
+            version: SCHEMA_VERSION,
+            name: "HoaSon".into(),
+            master: "Huy".into(),
+            camp: 1,
+            money: 10_000,
+            recruiting: true,
+            members: vec![
+                TongMember {
+                    name: "Huy".into(),
+                    figure: TongFigure::Master,
+                    title: "Bang chủ".into(),
+                    joined_at_unix: 1700000000,
+                    is_bot: false,
+                },
+                TongMember {
+                    name: "Bot1".into(),
+                    figure: TongFigure::Director,
+                    title: "Trưởng lão".into(),
+                    joined_at_unix: 1700000010,
+                    is_bot: true,
+                },
+            ],
+            created_at_unix: 1700000000,
+            saved_at_unix: 1700000010,
+        };
+        let resp = Response::Tong { tong: Box::new(tong.clone()) };
+        let resp_back: Response = serde_json::from_str(&serde_json::to_string(&resp).unwrap()).unwrap();
+        let Response::Tong { tong: got } = resp_back else { panic!("expected tong response") };
+        assert_eq!(*got, tong);
+
+        let list = Response::TongList { tongs: vec![tong.summary()] };
+        let list_back: Response = serde_json::from_str(&serde_json::to_string(&list).unwrap()).unwrap();
+        let Response::TongList { tongs } = list_back else { panic!("expected tong list") };
+        assert_eq!(tongs, vec![tong.summary()]);
+
+        let requests = [
+            Request::CreateTong { name: "HoaSon".into(), master: "Huy".into(), camp: 1 },
+            Request::GetTong { name: "HoaSon".into() },
+            Request::ListTongs,
+            Request::AddTongMember {
+                tong_name: "HoaSon".into(),
+                member: tong.members[1].clone(),
+            },
+            Request::RemoveTongMember { tong_name: "HoaSon".into(), member_name: "Bot1".into() },
+            Request::SetTongMemberFigure {
+                tong_name: "HoaSon".into(),
+                member_name: "Bot1".into(),
+                figure: TongFigure::Manager,
+                title: Some("Đội trưởng".into()),
+            },
+            Request::ChangeTongMaster { tong_name: "HoaSon".into(), new_master: "Bot1".into() },
+            Request::SetTongRecruiting { tong_name: "HoaSon".into(), recruiting: false },
+            Request::DisbandTong { name: "HoaSon".into() },
+        ];
+        for req in requests {
+            let encoded = serde_json::to_string(&req).unwrap();
+            let _: Request = serde_json::from_str(&encoded).unwrap();
+        }
+
+        // Legacy RoleData JSON without guild fields loads cleanly with defaults.
+        let mut legacy_val: serde_json::Value = serde_json::to_value(sample_role()).unwrap();
+        let obj = legacy_val.as_object_mut().unwrap();
+        obj.remove("tong_name");
+        obj.remove("tong_figure");
+        obj.remove("tong_joined_at_unix");
+        let legacy: RoleData = serde_json::from_value(legacy_val).unwrap();
+        assert_eq!(legacy.tong_name, "");
+        assert_eq!(legacy.tong_figure, None);
+        assert_eq!(legacy.tong_joined_at_unix, 0);
     }
 }

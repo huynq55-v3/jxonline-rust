@@ -16,4 +16,9 @@ fn main() {
             println!("cargo:rustc-cfg={flag}");
         }
     }
+
+    // Statically compile and link vendored Lua 5.4 so gameserver needs no runtime liblua5.4-0.
+    lua_src::Build::new()
+        .build(lua_src::Lua54)
+        .print_cargo_metadata();
 }

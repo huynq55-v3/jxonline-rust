@@ -1,4 +1,4 @@
-//! Embedded Lua 5.4 runtime (loaded at runtime from `liblua5.4.so.0` via `libloading`)
+//! Embedded Lua 5.4 runtime (statically linked via `lua-src`, no runtime `liblua5.4` needed)
 //! for executing `data/server/script/` NPC level formulas and NPC dialog/faction scripts.
 
 use std::cell::RefCell;
@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use jx_data::DataRoot;
-use libloading::{Library, Symbol};
 
 use crate::player::{CharacterStats, PlayerTables, StatKind};
 
@@ -164,7 +163,6 @@ GetNpcId = function() return 0 end
 GetNpcName = function() return "" end
 CheckStoreBoxState = function() return 0 end
 CalcEquiproomItemCount = function() return 0 end
-GetMateName = function() return "" end
 daiyitoushi_main = function()
     Say("Đái nghệ đầu sư: Hiện tại tính năng chuyển môn phái chưa mở, mong hiệp sĩ chuyên tâm tu luyện võ công bản môn.", 0)
 end
@@ -298,8 +296,59 @@ unsafe extern "C" fn lua_guard_hook(l: *mut c_void, _ar: *mut c_void) {
     }
 }
 
+extern "C" {
+    fn luaL_newstate() -> *mut c_void;
+    fn lua_close(l: *mut c_void);
+    fn luaL_openlibs(l: *mut c_void);
+    fn luaL_loadbufferx(
+        l: *mut c_void,
+        buff: *const c_char,
+        sz: usize,
+        name: *const c_char,
+        mode: *const c_char,
+    ) -> c_int;
+    fn lua_pcallk(
+        l: *mut c_void,
+        nargs: c_int,
+        nresults: c_int,
+        errfunc: c_int,
+        ctx: isize,
+        k: *const c_void,
+    ) -> c_int;
+    fn lua_getglobal(l: *mut c_void, name: *const c_char) -> c_int;
+    fn lua_setglobal(l: *mut c_void, name: *const c_char);
+    fn lua_pushcclosure(l: *mut c_void, f: unsafe extern "C" fn(*mut c_void) -> c_int, n: c_int);
+    fn lua_pushlstring(l: *mut c_void, s: *const c_char, len: usize) -> *const c_char;
+    fn lua_pushinteger(l: *mut c_void, n: i64);
+    fn lua_pushnumber(l: *mut c_void, n: f64);
+    fn lua_pushnil(l: *mut c_void);
+    fn lua_pushlightuserdata(l: *mut c_void, p: *mut c_void);
+    fn lua_touserdata(l: *mut c_void, idx: c_int) -> *mut c_void;
+    fn lua_tolstring(l: *mut c_void, idx: c_int, len: *mut usize) -> *const c_char;
+    fn lua_tointegerx(l: *mut c_void, idx: c_int, isnum: *mut c_int) -> i64;
+    fn lua_tonumberx(l: *mut c_void, idx: c_int, isnum: *mut c_int) -> f64;
+    fn lua_type(l: *mut c_void, idx: c_int) -> c_int;
+    fn lua_gettop(l: *mut c_void) -> c_int;
+    fn lua_settop(l: *mut c_void, idx: c_int);
+    fn lua_geti(l: *mut c_void, idx: c_int, n: i64) -> c_int;
+    fn lua_createtable(l: *mut c_void, narr: c_int, nrec: c_int);
+    fn lua_seti(l: *mut c_void, idx: c_int, n: i64);
+    fn lua_rawlen(l: *mut c_void, idx: c_int) -> usize;
+    fn lua_sethook(
+        l: *mut c_void,
+        func: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+        mask: c_int,
+        count: c_int,
+    );
+    fn lua_error(l: *mut c_void) -> c_int;
+    fn lua_gc(l: *mut c_void, what: c_int, ...) -> c_int;
+}
+
+unsafe extern "C" fn lua_gc_wrapper(l: *mut c_void, what: c_int, data: c_int) -> c_int {
+    lua_gc(l, what, data)
+}
+
 struct LuaLib {
-    _lib: &'static Library,
     newstate: FnNewState,
     close: FnClose,
     openlibs: FnOpenLibs,
@@ -332,92 +381,38 @@ struct LuaLib {
 unsafe impl Send for LuaLib {}
 unsafe impl Sync for LuaLib {}
 
-static LUA_LIB: OnceLock<Result<LuaLib, String>> = OnceLock::new();
+static LUA_LIB: OnceLock<LuaLib> = OnceLock::new();
 
 fn lua_lib() -> Result<&'static LuaLib, String> {
-    LUA_LIB
-        .get_or_init(|| unsafe {
-            let mut candidates: Vec<String> = Vec::new();
-            if let Ok(custom) = std::env::var("JX_LUA_LIB") {
-                if !custom.is_empty() {
-                    candidates.push(custom);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            candidates.extend(
-                [
-                    "liblua.5.4.dylib",
-                    "liblua5.4.dylib",
-                    "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib",
-                    "/opt/homebrew/lib/liblua.5.4.dylib",
-                    "/usr/local/opt/lua@5.4/lib/liblua.5.4.dylib",
-                    "/usr/local/lib/liblua.5.4.dylib",
-                ]
-                .into_iter()
-                .map(String::from),
-            );
-            #[cfg(windows)]
-            candidates.extend(["lua54.dll", "lua5.4.dll"].into_iter().map(String::from));
-            #[cfg(not(any(target_os = "macos", windows)))]
-            candidates.extend(
-                ["liblua5.4.so.0", "liblua5.4.so", "liblua.so.5.4"]
-                    .into_iter()
-                    .map(String::from),
-            );
-            let mut opened = None;
-            let mut last_err = String::new();
-            for name in &candidates {
-                match Library::new(name) {
-                    Ok(lib) => {
-                        opened = Some(lib);
-                        break;
-                    }
-                    Err(e) => last_err = format!("{name}: {e}"),
-                }
-            }
-            let lib = opened.ok_or_else(|| format!("cannot load Lua 5.4 shared library ({last_err})"))?;
-            let lib_ref: &'static Library = Box::leak(Box::new(lib));
-            macro_rules! sym {
-                ($name:literal) => {{
-                    let s: Symbol<_> = lib_ref
-                        .get($name)
-                        .map_err(|e| format!("missing symbol {}: {e}", std::str::from_utf8($name).unwrap_or("?")))?;
-                    *s
-                }};
-            }
-            Ok(LuaLib {
-                _lib: lib_ref,
-                newstate: sym!(b"luaL_newstate\0"),
-                close: sym!(b"lua_close\0"),
-                openlibs: sym!(b"luaL_openlibs\0"),
-                loadbufferx: sym!(b"luaL_loadbufferx\0"),
-                pcallk: sym!(b"lua_pcallk\0"),
-                getglobal: sym!(b"lua_getglobal\0"),
-                setglobal: sym!(b"lua_setglobal\0"),
-                pushcclosure: sym!(b"lua_pushcclosure\0"),
-                pushlstring: sym!(b"lua_pushlstring\0"),
-                pushinteger: sym!(b"lua_pushinteger\0"),
-                pushnumber: sym!(b"lua_pushnumber\0"),
-                pushnil: sym!(b"lua_pushnil\0"),
-                pushlightuserdata: sym!(b"lua_pushlightuserdata\0"),
-                touserdata: sym!(b"lua_touserdata\0"),
-                tolstring: sym!(b"lua_tolstring\0"),
-                tointegerx: sym!(b"lua_tointegerx\0"),
-                tonumberx: sym!(b"lua_tonumberx\0"),
-                lua_type: sym!(b"lua_type\0"),
-                gettop: sym!(b"lua_gettop\0"),
-                settop: sym!(b"lua_settop\0"),
-                geti: sym!(b"lua_geti\0"),
-                createtable: sym!(b"lua_createtable\0"),
-                seti: sym!(b"lua_seti\0"),
-                rawlen: sym!(b"lua_rawlen\0"),
-                sethook: sym!(b"lua_sethook\0"),
-                error: sym!(b"lua_error\0"),
-                gc: sym!(b"lua_gc\0"),
-            })
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    Ok(LUA_LIB.get_or_init(|| LuaLib {
+        newstate: luaL_newstate,
+        close: lua_close,
+        openlibs: luaL_openlibs,
+        loadbufferx: luaL_loadbufferx,
+        pcallk: lua_pcallk,
+        getglobal: lua_getglobal,
+        setglobal: lua_setglobal,
+        pushcclosure: lua_pushcclosure,
+        pushlstring: lua_pushlstring,
+        pushinteger: lua_pushinteger,
+        pushnumber: lua_pushnumber,
+        pushnil: lua_pushnil,
+        pushlightuserdata: lua_pushlightuserdata,
+        touserdata: lua_touserdata,
+        tolstring: lua_tolstring,
+        tointegerx: lua_tointegerx,
+        tonumberx: lua_tonumberx,
+        lua_type,
+        gettop: lua_gettop,
+        settop: lua_settop,
+        geti: lua_geti,
+        createtable: lua_createtable,
+        seti: lua_seti,
+        rawlen: lua_rawlen,
+        sethook: lua_sethook,
+        error: lua_error,
+        gc: lua_gc_wrapper,
+    }))
 }
 
 /// Lua 4 iterates tables with `for k, v in t`. Lua 5.4 treats `t` as an iterator
@@ -913,6 +908,10 @@ pub struct LuaAddItem {
 pub struct ScriptOutcome {
     /// `LeaveTeam()` was called; the caller removes the player from the party.
     pub leave_team: bool,
+    /// `(divorcer_name, offline_mate_name)` pairs emitted by unilateral `UnMarry()` when the spouse is offline.
+    pub dismissed_offline_mates: Vec<(String, String)>,
+    /// `(captain_name, member_name)` pairs emitted by `DoMarry(team_id)` to clear stale pending dismissals.
+    pub married_pairs: Vec<(String, String)>,
     pub dialog: Option<LuaDialog>,
     pub messages: Vec<String>,
     pub ladder_boards: Vec<usize>,
@@ -999,11 +998,12 @@ pub enum MissionOp {
     StopTimer { world_id: i32, mission_id: u32, timer_id: u32 },
     SetV { world_id: i32, mission_id: u32, idx: usize, val: i32 },
     SetS { world_id: i32, mission_id: u32, idx: i32, val: String },
-    AddPlayer { world_id: i32, mission_id: u32, group: u8 },
-    DelPlayer { world_id: i32, mission_id: u32, group: u8 },
+    AddPlayer { world_id: i32, mission_id: u32, player_id: u32, group: u8 },
+    DelPlayer { world_id: i32, mission_id: u32, player_id: u32, group: u8 },
+    Join { world_id: i32, mission_id: u32, player_id: u32, group: u8 },
     MsgAll { world_id: i32, mission_id: u32, msg: String },
     MsgGroup { world_id: i32, mission_id: u32, group: u8, msg: String },
-    MsgPlayer { world_id: i32, mission_id: u32, msg: String },
+    MsgPlayer { world_id: i32, mission_id: u32, player_id: u32, msg: String },
     SetParam { world_id: i32, mission_id: u32, msd_idx: usize, param_idx: i32, val: i32 },
 }
 
@@ -1242,6 +1242,21 @@ impl<'a> ScriptCtx<'a> {
     pub(super) unsafe fn cur_world(&self, l: *mut c_void) -> i32 {
         self.cur_player(l).unwrap_or_else(|| self.caller_view()).world
     }
+
+    /// `GetSubWorldIndex` (`0x0811d050`): reads Lua global `SubWorld` if set to a
+    /// positive integer; otherwise falls back to the active player's world.
+    pub(super) unsafe fn cur_mission_world(&self, l: *mut c_void) -> i32 {
+        let lib = self.lib;
+        let ty = (lib.getglobal)(l, c"SubWorld".as_ptr());
+        let mut isnum = 0;
+        let val = (lib.tointegerx)(l, -1, &mut isnum) as i32;
+        (lib.settop)(l, -2);
+        if ty != 0 && isnum != 0 && val > 0 {
+            val
+        } else {
+            self.cur_world(l)
+        }
+    }
 }
 
 unsafe fn get_ctx<'a>(l: *mut c_void) -> Option<&'a mut ScriptCtx<'a>> {
@@ -1307,6 +1322,11 @@ fn register_jx_api(st: &LuaState) {
         ("SyncTaskValue", cb_noop_zero),
         ("GetTaskTemp", cb_get_task_temp),
         ("SetTaskTemp", cb_set_task_temp),
+        ("GetMateName", cb_get_mate_name),
+        ("SearchPlayer", cb_search_player),
+        ("DoMarry", cb_do_marry),
+        ("UnMarry", cb_un_marry),
+        ("GetCurServerTime", cb_get_cur_server_time),
         ("GetCash", cb_get_cash),
         ("Pay", cb_pay),
         ("Earn", cb_earn),
@@ -1427,6 +1447,7 @@ fn register_jx_api(st: &LuaState) {
         ("GetPMParam", cb_get_pm_param),
         ("SetPMParam", cb_set_pm_param),
         ("GetNextPlayer", cb_get_next_player),
+        ("JoinMission", cb_join_mission),
         ("PIdx2MSDIdx", cb_pidx2msdidx),
         ("MSDIdx2PIdx", cb_msdidx2pidx),
         ("Msg2MSAll", cb_msg2ms_all),
@@ -1556,7 +1577,11 @@ pub fn script_may_switch_player_index(root: &DataRoot, script_vpath: &str) -> bo
         let Ok(code) = root.read_text(&vpath) else {
             continue;
         };
-        if code.contains("PlayerIndex") {
+        if code.contains("PlayerIndex")
+            || code.contains("SearchPlayer")
+            || code.contains("DoMarry")
+            || code.contains("UnMarry")
+        {
             return true;
         }
         for line in code.lines() {
@@ -1663,6 +1688,7 @@ pub fn run_script_multi(
             caller,
             other_players,
             reload_script,
+            None,
         )
     })
 }
@@ -1696,8 +1722,69 @@ fn run_loaded_script(
         player,
         HashMap::new(),
         reload_script,
+        None,
     )
     .map(|m| m.caller)
+}
+
+/// Runs a mission callback (`OnLeave`, `JoinMission`, etc.) with Lua global
+/// `SubWorld = mission_world` (matching `KMission::ExecuteScript` at `0x08204240`
+/// / `0x082042f0`), without overwriting `player.world`.
+/// Passing `args` invokes `func_name(args[0], args[1], ...)` so `JoinMission`
+/// receives both `(RoleIndex, camp)` (`0x08146190`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_script_in_subworld(
+    root: &DataRoot,
+    tables: &PlayerTables,
+    loaded_worlds: &HashMap<i32, (i32, i32)>,
+    script_vpath: &str,
+    func_name: &str,
+    mission_world: i32,
+    args: &[i64],
+    player_id: u32,
+    player: &mut ScriptPlayerView,
+) -> Result<ScriptOutcome, String> {
+    let call_expr = if args.is_empty() {
+        func_name.to_string()
+    } else {
+        let joined = args
+            .iter()
+            .map(|a| a.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{func_name}({joined})")
+    };
+    let code = root
+        .read_text(script_vpath)
+        .map_err(|e| format!("read {script_vpath}: {e}"))?;
+    let key = script_cache_key(script_vpath);
+    SCRIPT_VMS.with(|vms| {
+        let mut map = vms.borrow_mut();
+        let existed = map.contains_key(&key);
+        if !existed {
+            let st = LuaState::new()?;
+            register_jx_api(&st);
+            map.insert(key.clone(), st);
+        }
+        let st = map.get(&key).expect("script vm");
+        let reload_script = !existed;
+        run_loaded_script_multi(
+            st,
+            root,
+            tables,
+            loaded_worlds,
+            script_vpath,
+            &code,
+            &call_expr,
+            0,
+            player_id,
+            player,
+            HashMap::new(),
+            reload_script,
+            Some(mission_world),
+        )
+        .map(|m| m.caller)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1714,10 +1801,13 @@ fn run_loaded_script_multi(
     caller: &mut ScriptPlayerView,
     other_players: HashMap<u32, ScriptPlayerView>,
     reload_script: bool,
+    subworld_override: Option<i32>,
 ) -> Result<MultiScriptOutcome, String> {
     let caller_pid = if caller_pid > 0 { caller_pid } else { 1 };
     let player_world = caller.world;
-    let subworld_id = if loaded_worlds.contains_key(&player_world) {
+    let subworld_id = if let Some(sw) = subworld_override {
+        sw
+    } else if loaded_worlds.contains_key(&player_world) {
         player_world
     } else {
         0

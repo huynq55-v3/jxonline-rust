@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::schema::{RoleData, RoleSummary};
+use crate::schema::{RoleData, RoleSummary, TongData, TongFigure, TongMember, TongSummary};
 
 /// Number of ranking boards. Their IDs are `1..=LADDER_COUNT` (`KLadder.h`).
 pub const LADDER_COUNT: usize = 25;
@@ -54,6 +54,40 @@ pub enum Request {
         lock_owner: String,
     },
     GetLadder,
+    CreateTong {
+        name: String,
+        master: String,
+        camp: i32,
+    },
+    GetTong {
+        name: String,
+    },
+    ListTongs,
+    AddTongMember {
+        tong_name: String,
+        member: TongMember,
+    },
+    RemoveTongMember {
+        tong_name: String,
+        member_name: String,
+    },
+    SetTongMemberFigure {
+        tong_name: String,
+        member_name: String,
+        figure: TongFigure,
+        title: Option<String>,
+    },
+    ChangeTongMaster {
+        tong_name: String,
+        new_master: String,
+    },
+    SetTongRecruiting {
+        tong_name: String,
+        recruiting: bool,
+    },
+    DisbandTong {
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -78,6 +112,12 @@ pub enum Response {
     /// The board with ID `n` is `boards[n - 1]`.
     Ladder {
         boards: Vec<Vec<LadderEntry>>,
+    },
+    Tong {
+        tong: Box<TongData>,
+    },
+    TongList {
+        tongs: Vec<TongSummary>,
     },
     Error {
         code: String,
