@@ -5064,6 +5064,157 @@ fn test_skill_40_ground_cast_dashes_without_target() {
 }
 
 #[test]
+fn compute_run_attack_ground_aim_handles_short_stop_obstacle_and_self_click_686() {
+    // 1. Clicking on current position keeps facing direction (`cdir = 2` -> West, `cdir = 6` -> East).
+    assert_eq!(
+        commands::compute_run_attack_ground_aim(100, 200, 100, 200, 100, 200, 2, 14),
+        (36, 200)
+    );
+    assert_eq!(
+        commands::compute_run_attack_ground_aim(100, 200, 100, 200, 100, 200, 6, 14),
+        (164, 200)
+    );
+    // 2. Stopping early due to obstacle / out-of-range keeps `(tx, ty)` directly.
+    assert_eq!(
+        commands::compute_run_attack_ground_aim(100, 200, 220, 200, 600, 200, 2, 14),
+        (600, 200)
+    );
+    // 3. Stopping 7px short of clicked point (`168 / 175`) projects far ahead along dash vector.
+    let (ax, ay) = commands::compute_run_attack_ground_aim(100, 200, 268, 200, 275, 200, 2, 14);
+    assert_eq!((ax, ay), (268 + 1024, 200));
+    // 4. Stopping 1px short on diagonal `(77, -151)` preserves the exact original heading.
+    let (dx_aim, dy_aim) =
+        commands::compute_run_attack_ground_aim(0, 0, 76, -150, 77, -151, 1, 14);
+    let orig_angle = (-151.0_f64).atan2(77.0);
+    let proj_angle = ((dy_aim - (-150)) as f64).atan2((dx_aim - 76) as f64);
+    let deg_err = (proj_angle - orig_angle).abs().to_degrees();
+    assert!(deg_err < 0.2, "deg_err={deg_err}");
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn test_skill_40_ground_cast_keeps_heading_after_short_dash_and_walk_686() {
+    let Some(world) = world_for_missiles() else { return };
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.world = 53;
+        role.stats.faction = "天王帮".into();
+        role.stats.level = 50;
+        role.stats.fight_state = 1;
+        role.stats.life_max = 5000;
+        role.stats.life = 5000;
+        role.stats.mana_max = 500;
+        role.stats.mana = 500;
+        role.stats.skills.push(crate::player::PlayerSkill { id: 40, level: 1, exp: 0 });
+    }
+
+    // Issue #686: click 175 px east/west -> dash lands at 168 px -> player walks 40 px further
+    // in the same direction before child skill 224 fires; 224 must still fly in the dash direction.
+    for (idx, &(label, sign)) in [("east", 1i32), ("west", -1i32)].iter().enumerate() {
+        let tick = 200 + (idx as u64) * 100;
+        world.frames.store(tick, Ordering::Relaxed);
+        world.missiles.lock().unwrap().clear();
+        world.pending_melee.lock().unwrap().clear();
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+            role.x = FLY_ORIGIN.0;
+            role.y = FLY_ORIGIN.1;
+            role.reset_action_timers();
+        }
+        let resp = run_cmd(&world, &format!("cast 40 {} {}", FLY_ORIGIN.0 + sign * 175, FLY_ORIGIN.1));
+        assert!(resp.contains("ok cast 40"), "{label}: resp={resp}");
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+            assert_eq!(role.x, FLY_ORIGIN.0 + sign * 168, "{label}: expected 168px landing");
+            // Walk 40 px further in the same direction before `tick_pending_melee` fires.
+            role.x += sign * 40;
+        }
+        let fire_tick = {
+            let pending = world.pending_melee.lock().unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].child_skill_id, 224);
+            pending[0].fire_tick
+        };
+        combat_tick::tick_pending_melee(&world, fire_tick);
+        let missiles = world.missiles.lock().unwrap();
+        assert_eq!(missiles.len(), 1, "{label}: child 224 spawned");
+        let m = &missiles[0];
+        assert_eq!(m.skill_id, 224);
+        assert!(
+            m.vx * (sign as f64) > 20.0 && m.vy.abs() < 0.5,
+            "{label}: expected velocity ({}, 0), got ({:.2}, {:.2})",
+            sign * 22,
+            m.vx,
+            m.vy
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn test_skill_40_ground_cast_diagonal_headings_within_five_degrees_686() {
+    let Some(world) = world_for_missiles() else { return };
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.world = 53;
+        role.stats.faction = "天王帮".into();
+        role.stats.level = 50;
+        role.stats.fight_state = 1;
+        role.stats.life_max = 5000;
+        role.stats.life = 5000;
+        role.stats.mana_max = 500;
+        role.stats.mana = 500;
+        role.stats.skills.push(crate::player::PlayerSkill { id: 40, level: 1, exp: 0 });
+    }
+
+    let diagonals = [(77, -151), (-130, 90), (110, 145), (-85, -135)];
+    for (idx, &(dx, dy)) in diagonals.iter().enumerate() {
+        let tick = 500 + (idx as u64) * 100;
+        world.frames.store(tick, Ordering::Relaxed);
+        world.missiles.lock().unwrap().clear();
+        world.pending_melee.lock().unwrap().clear();
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+            role.x = FLY_ORIGIN.0;
+            role.y = FLY_ORIGIN.1;
+            role.reset_action_timers();
+        }
+        let resp = run_cmd(&world, &format!("cast 40 {} {}", FLY_ORIGIN.0 + dx, FLY_ORIGIN.1 + dy));
+        assert!(resp.contains("ok cast 40"), "({dx}, {dy}): resp={resp}");
+        let fire_tick = {
+            let pending = world.pending_melee.lock().unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].child_skill_id, 224);
+            pending[0].fire_tick
+        };
+        combat_tick::tick_pending_melee(&world, fire_tick);
+        let missiles = world.missiles.lock().unwrap();
+        assert_eq!(missiles.len(), 1, "({dx}, {dy}): child 224 spawned");
+        let m = &missiles[0];
+        assert_eq!(m.skill_id, 224);
+        let expected_angle = (dy as f64).atan2(dx as f64);
+        let actual_angle = m.vy.atan2(m.vx);
+        let mut diff = (actual_angle - expected_angle).abs();
+        if diff > std::f64::consts::PI {
+            diff = 2.0 * std::f64::consts::PI - diff;
+        }
+        let deg = diff.to_degrees();
+        assert!(
+            deg <= 5.0,
+            "({dx}, {dy}): missile velocity ({:.2}, {:.2}) deviated by {:.2} deg (> 5 deg)",
+            m.vx,
+            m.vy,
+            deg
+        );
+    }
+}
+
+#[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn test_pvp_skill_323_many_attack_schedules_five_child_strikes() {
     let Some(world) = world_for_missiles() else { return };
