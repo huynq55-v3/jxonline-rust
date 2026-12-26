@@ -34,6 +34,8 @@ pub struct SimbotHost {
     pub spawned_accounts: HashSet<String>,
     pub runtimes: HashMap<u32, BotRuntime>,
     pub last_lod: LodCounts,
+    /// `(last_x, last_y, stuck_steps)` for obstacle sliding / unstuck fallback.
+    stuck_state: HashMap<u32, (i32, i32, u8)>,
     last_save_tick: u64,
     dirty: bool,
 }
@@ -125,6 +127,7 @@ impl SimbotHost {
             spawned_accounts: HashSet::new(),
             runtimes: HashMap::new(),
             last_lod: LodCounts::default(),
+            stuck_state: HashMap::new(),
             last_save_tick: 0,
             dirty: false,
         }
@@ -413,13 +416,14 @@ impl SimbotHost {
             }
         }
 
-        // Active bots act strictly through the REAL player command pipeline (`move` / `attack`)
-        // so damage, AR, defense, resists, MP cost, cooldowns, drops, EXP%, and VFX match real
-        // players 100% with zero custom combat formulas.
+        // Active bots act strictly through the REAL player command pipeline (`move` / `attack` /
+        // `pickup` / `equip` / `addskill`) so damage, AR, defense, resists, MP cost, cooldowns,
+        // drops, EXP%, and VFX match real players 100% with zero custom combat formulas.
         let mut bot_cmds: Vec<(usize, String, String)> = Vec::new();
         {
             let mut accounts = world.accounts.lock().expect("accounts");
             let npcs = world.npcs.lock().expect("npcs");
+            let ground_items = world.ground_items.lock().expect("ground_items");
             for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
                 if rank >= desired_online || !real_worlds.contains(&bot.world) {
                     continue;
@@ -446,9 +450,88 @@ impl SimbotHost {
                 if matches!(bot.state, ActivityKind::Stall) {
                     continue;
                 }
+
+                // 1. Spend skill points on configured archetype skills (SHXT <= 9x) or learned skills.
+                if role.stats.skill_points > 0 && (now + bot.bot_id as u64) % 18 == 0 {
+                    let arch = archetypes.iter().find(|a| a.id == bot.archetype);
+                    let skill_to_up = arch
+                        .and_then(|a| {
+                            a.skill_priority.iter().copied().find(|&sid| {
+                                role.stats
+                                    .skills
+                                    .iter()
+                                    .find(|s| s.id == sid)
+                                    .is_none_or(|s| s.level < 20)
+                            })
+                        })
+                        .or_else(|| {
+                            role.stats
+                                .skills
+                                .iter()
+                                .find(|s| s.level < 20)
+                                .map(|s| s.id)
+                        });
+                    if let Some(sid) = skill_to_up {
+                        bot_cmds.push((rank, key.clone(), format!("addskill {sid}")));
+                        continue;
+                    }
+                }
+
+                // 2. Equip better gear from bag (never touches bound Phù or Bot Card).
+                if (now + bot.bot_id as u64) % 18 == 0 {
+                    let equip_uid = role.stats.bag.iter().find_map(|item| {
+                        if item.genre != 0 || bot_card::is_bot_bound_instance(item) {
+                            return None;
+                        }
+                        if item.req_level > role.stats.level {
+                            return None;
+                        }
+                        Some(item.uid)
+                    });
+                    if let Some(uid) = equip_uid {
+                        bot_cmds.push((rank, key.clone(), format!("equip {uid}")));
+                        continue;
+                    }
+                }
+
                 let rw = role.world;
                 let rx = role.x;
                 let ry = role.y;
+
+                // 3. Pick up nearby money/items owned by this bot or unowned (within 260 px).
+                let nearest_drop = ground_items
+                    .iter()
+                    .filter(|g| {
+                        g.world == rw
+                            && (g.owner.is_none()
+                                || g.owner.as_deref() == Some(key.as_str())
+                                || now >= g.belong_until)
+                    })
+                    .filter_map(|g| {
+                        let dx = (g.x - rx) as i64;
+                        let dy = (g.y - ry) as i64;
+                        let d2 = dx * dx + dy * dy;
+                        (d2 <= 260_i64 * 260_i64).then_some((g.id, g.x, g.y, d2))
+                    })
+                    .min_by_key(|&(_, _, _, d2)| d2);
+
+                if let Some((drop_id, gx, gy, _)) = nearest_drop {
+                    let dx = (gx - rx) as f64;
+                    let dy = (gy - ry) as f64;
+                    let dist = dx.hypot(dy);
+                    if dist <= 140.0 {
+                        bot_cmds.push((rank, key, format!("pickup {drop_id}")));
+                    } else {
+                        let rs = role.stats.run_speed.max(10);
+                        let step = ((rs * 2) as f64).min(dist).max(1.0);
+                        let nx = rx + (dx / dist * step).round() as i32;
+                        let ny = ry + (dy / dist * step).round() as i32;
+                        bot_cmds.push((rank, key, format!("move {nx} {ny} run")));
+                    }
+                    continue;
+                }
+
+                // 4. Hunt nearest living combat monster on the same map (no 3200 px freeze cliff).
                 let nearest = npcs
                     .iter()
                     .filter(|n| {
@@ -457,28 +540,57 @@ impl SimbotHost {
                             && n.hp > 0
                             && !matches!(n.state, crate::combat::NpcState::Dead { .. })
                     })
-                    .filter_map(|n| {
+                    .min_by_key(|n| {
                         let dx = (n.x - rx) as i64;
                         let dy = (n.y - ry) as i64;
-                        let d2 = dx * dx + dy * dy;
-                        (d2 <= 3200_i64 * 3200_i64).then_some((n.id, n.x, n.y, d2))
+                        dx * dx + dy * dy
                     })
-                    .min_by_key(|&(_, _, _, d2)| d2);
+                    .map(|n| (n.id, n.x, n.y));
 
-                if let Some((npc_id, tx, ty, _)) = nearest {
+                if let Some((npc_id, tx, ty)) = nearest {
                     let dx = (tx - rx) as f64;
                     let dy = (ty - ry) as f64;
                     let dist = dx.hypot(dy);
+                    let hp_low = role.stats.life_max > 0
+                        && (role.stats.life as i64) * 100 < (role.stats.life_max as i64) * 35;
+                    let mp_low = role.stats.mana_max > 0
+                        && (role.stats.mana as i64) * 100 < (role.stats.mana_max as i64) * 15;
+                    if hp_low || mp_low {
+                        if dist < 360.0 && dist > 1.0 {
+                            // Flee straight away from the monster using real `move ... run`.
+                            let rs = role.stats.run_speed.max(10);
+                            let step = (rs * 2) as f64;
+                            let fx = rx - (dx / dist * step).round() as i32;
+                            let fy = ry - (dy / dist * step).round() as i32;
+                            bot_cmds.push((rank, key, format!("move {fx} {fy} run")));
+                        } else if role.stats.move_state != MoveState::Sit {
+                            bot_cmds.push((rank, key, format!("move {rx} {ry} sit")));
+                        }
+                        continue;
+                    }
                     if dist > 105.0 {
                         // Exact match to client `hud_ui::scene_step` at 9 Hz (2 ticks per update).
                         let rs = role.stats.run_speed.max(10);
                         let step = ((rs * 2) as f64).min(dist - 80.0).max(1.0);
-                        let nx = rx + (dx / dist * step).round() as i32;
-                        let ny = ry + (dy / dist * step).round() as i32;
+                        let (_, _, stuck_n) =
+                            self.stuck_state.get(&bot.bot_id).copied().unwrap_or((rx, ry, 0));
+                        let base_angle = dy.atan2(dx);
+                        // If previous move was blocked, steer smoothly left/right around obstacles.
+                        let steer_offset = match stuck_n {
+                            0 => 0.0,
+                            1 => std::f64::consts::FRAC_PI_4,
+                            2 => -std::f64::consts::FRAC_PI_4,
+                            3 => std::f64::consts::FRAC_PI_2,
+                            4 => -std::f64::consts::FRAC_PI_2,
+                            5 => 3.0 * std::f64::consts::FRAC_PI_4,
+                            _ => -3.0 * std::f64::consts::FRAC_PI_4,
+                        };
+                        let angle = base_angle + steer_offset;
+                        let nx = rx + (angle.cos() * step).round() as i32;
+                        let ny = ry + (angle.sin() * step).round() as i32;
                         bot_cmds.push((rank, key, format!("move {nx} {ny} run")));
                     } else if now.saturating_sub(role.last_combat_tick) >= 18 {
                         role.last_combat_tick = now;
-                        // Skill 53 = basic melee attack (or bot's configured priority skill).
                         let skill_id = bot.skills.first().map(|s| s.id).unwrap_or(53);
                         bot_cmds.push((rank, key, format!("attack {npc_id} {skill_id}")));
                     }
@@ -508,16 +620,43 @@ impl SimbotHost {
         }
         // Execute real player commands with zero world locks held.
         for (rank, key, cmd) in bot_cmds {
+            let is_move = cmd.starts_with("move ");
+            let prev_xy = if is_move {
+                self.snapshot.bots.get(rank).map(|b| (b.bot_id, b.x, b.y))
+            } else {
+                None
+            };
             let _ = adapter::exec_as_bot(world, &key, &cmd);
             if let Some(profile) = self.snapshot.bots.get_mut(rank) {
                 let accounts = world.accounts.lock().expect("accounts");
                 if let Some(role) = accounts.get(&key).and_then(|a| a.role.as_ref()) {
+                    if let Some((bid, px, py)) = prev_xy {
+                        if role.x == px && role.y == py {
+                            let entry = self.stuck_state.entry(bid).or_insert((px, py, 0));
+                            entry.2 = entry.2.saturating_add(1);
+                            if entry.2 > 8 {
+                                entry.2 = 0;
+                            }
+                        } else {
+                            self.stuck_state.insert(bid, (role.x, role.y, 0));
+                        }
+                    }
                     profile.world = role.world;
                     profile.x = role.x;
                     profile.y = role.y;
                     profile.level = role.stats.level.max(1) as u16;
                     profile.exp = role.stats.exp.max(0) as u64;
                     profile.cash = role.stats.cash;
+                    profile.skills = role
+                        .stats
+                        .skills
+                        .iter()
+                        .map(|s| jx_role::SkillData {
+                            id: s.id,
+                            level: s.level,
+                            exp: s.exp,
+                        })
+                        .collect();
                 }
             }
         }
@@ -1145,6 +1284,179 @@ mod tests {
         assert_eq!(lod.active, 50);
         assert_eq!(lod.background, 250);
         assert!(avg_ms < 5.0, "expected avg tick < 5ms, got {avg_ms:.3}ms");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn active_bot_learns_skill_equips_pickups_and_moves_like_player() {
+        let dir = temp_dir("realplayer");
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        fs::write(
+            &cfg_path,
+            format!(
+                r#"{{
+                    "enabled": true,
+                    "data_dir": "{}",
+                    "online_min": 1,
+                    "online_max": 10,
+                    "target_online": 2,
+                    "circadian_waves": false,
+                    "save_interval_ticks": 999999,
+                    "archetypes": [
+                        {{"id": "nga_mi_buff", "faction": "emei", "skill_priority": [80], "role": "support"}}
+                    ]
+                }}"#,
+                dir.display()
+            ),
+        )
+        .unwrap();
+
+        let host = SimbotHost::from_config_path(cfg_path);
+        let world = test_world(host);
+
+        // Real player on map 53 makes bots Active.
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let mut real_role = SimbotHost::build_role(
+                &world,
+                &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()),
+            );
+            real_role.is_simbot = false;
+            real_role.world = 53;
+            accounts.insert(
+                "real_acc".into(),
+                Account {
+                    password: "x".into(),
+                    role: Some(real_role),
+                    active_session: Some(1),
+                },
+            );
+        }
+
+        // Initial spawn (rank 0 sits as stall vendor; rank 1 = simbot:2 is a hunter).
+        tick(&world, 1);
+
+        // 1. Give simbot:2 level 20, a skill point + learned skill 80 -> upgrades via real `addskill`.
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let bot = accounts.get_mut("simbot:2").unwrap().role.as_mut().unwrap();
+            bot.stats.level = 20;
+            bot.stats.skill_points = 1;
+            bot.stats.skills.push(crate::player::PlayerSkill {
+                id: 80,
+                level: 1,
+                exp: 0,
+            });
+            bot.world = 53;
+            bot.x = 50400;
+            bot.y = 100800;
+        }
+        tick(&world, 16); // (16 + 2) % 18 == 0
+        {
+            let accounts = world.accounts.lock().unwrap();
+            let bot = accounts["simbot:2"].role.as_ref().unwrap();
+            assert_eq!(bot.stats.skill_points, 0, "bot should spend skill point via addskill");
+            assert_eq!(bot.stats.skills.iter().find(|s| s.id == 80).unwrap().level, 2);
+        }
+
+        // 2. Drop money right near simbot:2 -> bot picks it up via real `pickup`.
+        let before_cash = world.accounts.lock().unwrap()["simbot:2"]
+            .role
+            .as_ref()
+            .unwrap()
+            .stats
+            .cash;
+        world.ground_items.lock().unwrap().push(crate::item::GroundItem {
+            id: 777,
+            world: 53,
+            x: 50420,
+            y: 100810,
+            spawned_tick: 1,
+            owner: None,
+            belong_until: 0,
+            life_ticks: 10_000,
+            kind: crate::item::GroundKind::Money(1234),
+        });
+        tick(&world, 20);
+        let after_cash = world.accounts.lock().unwrap()["simbot:2"]
+            .role
+            .as_ref()
+            .unwrap()
+            .stats
+            .cash;
+        assert_eq!(after_cash, before_cash + 1234, "bot should pick up nearby money");
+        assert!(world.ground_items.lock().unwrap().is_empty());
+
+        // 3. Give simbot:2 an equippable ring in bag -> bot equips it (keeps bound Phù!).
+        let ring = crate::item::ItemInstance {
+            uid: 888,
+            name: "Nhan Test".into(),
+            genre: 0,
+            count: 1,
+            detail: 3, // ring
+            particular: 0,
+            series: 0,
+            level: 1,
+            req_level: 1,
+            req_sex: None,
+            req_str: 0,
+            req_dex: 0,
+            req_vit: 0,
+            req_eng: 0,
+            req_series: None,
+            req_faction: None,
+            quality: 0,
+            price: 100,
+            icon: String::new(),
+            obj_idx: 0,
+            min_dmg: 0,
+            max_dmg: 0,
+            defense: 0,
+            attack_rating_pct: 0,
+            durability: -1,
+            max_durability: 0,
+            width: 1,
+            height: 1,
+            grid_x: u8::MAX,
+            grid_y: u8::MAX,
+            grid_tab: 0,
+            gold_id: 0,
+            gold_set_id: 0,
+            gold_set_total: 0,
+            ma_levels: [0; 6],
+            magic_level_sum: 0,
+            magic_times: Vec::new(),
+            base_price: 100,
+            magic: Vec::new(),
+        };
+        world
+            .accounts
+            .lock()
+            .unwrap()
+            .get_mut("simbot:2")
+            .unwrap()
+            .role
+            .as_mut()
+            .unwrap()
+            .stats
+            .bag
+            .push(ring);
+        tick(&world, 34); // (34 + 2) % 18 == 0
+        {
+            let accounts = world.accounts.lock().unwrap();
+            let bot = accounts["simbot:2"].role.as_ref().unwrap();
+            assert!(
+                bot.stats.equipped.iter().flatten().any(|i| i.uid == 888),
+                "bot should equip ring from bag"
+            );
+            assert!(
+                bot.stats.bag.iter().any(bot_card::is_bot_bound_instance),
+                "bot must keep its bound Phù"
+            );
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
