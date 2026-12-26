@@ -140,6 +140,24 @@ pub fn depth(screen_y: f32) -> f32 {
     screen_y / 10_000.0
 }
 
+/// Global Z for a `BuildinObj` slice.
+///
+/// Upper slices flagged `nNumBiosAbove` (`is_above`) often share the exact same
+/// base (`op1`/`op2`) as their lower `NORM` slices in the adjacent southern region
+/// (for example `house072\4.spr` in Tương Dương 193/209). Sorting them at
+/// `depth(bio.foot)` keeps upper and lower slices on the same depth plane instead
+/// of forcing them to jump to `z = 110.0` over every tree, NPC, and player.
+/// Only truly unpositioned overhead slices (`foot <= 0.0`) remain at `z >= 110.0`.
+fn bio_global_z(bio: &Bio) -> f32 {
+    if bio.is_above && bio.foot <= 0.0 {
+        110.0 + (bio.order as f32) * 0.1
+    } else if bio.is_above {
+        depth(bio.foot) + (bio.order as f32) * 1e-5
+    } else {
+        depth(bio.foot)
+    }
+}
+
 /// Global Z in `[-90, -10]` ordered by `(bOrder, nLayer, nPositionY)`.
 fn cover_z(order: u8, layer: i16, pos_y: i32) -> f32 {
     -90.0
@@ -714,11 +732,7 @@ fn spawn_prepared(
             let (cx, cy) = spr.ref_spot();
             (bio.x - cx + f.offset_x as i32, bio.y - cy + f.offset_y as i32)
         };
-        let global_z = if bio.is_above {
-            110.0 + (bio.order as f32) * 0.1 + depth(bio.foot) * 0.001
-        } else {
-            depth(bio.foot)
-        };
+        let global_z = bio_global_z(&bio);
         let pos = Vec3::new(
             (draw_x - k.0 * REGION_W) as f32,
             -((draw_y - k.1 * REGION_H) as f32),
@@ -1072,6 +1086,50 @@ mod animation_tests {
                 assert!(is_loop_anim(&s), "loop animation must animate: {rel}");
             }
         }
+    }
+
+    #[test]
+    fn above_buildin_slice_sorts_by_foot_depth_with_its_base() {
+        let base_slice = Bio {
+            name: "house072/4.spr".into(),
+            frame: 6,
+            x: 49106,
+            y: 53824,
+            foot: 54178.5,
+            op1: (49106, 108267),
+            op2: (49280, 108447),
+            is_line: true,
+            order: 0,
+            is_above: false,
+            frame_draw: true,
+        };
+        let upper_slice = Bio {
+            frame: 0,
+            y: 53489,
+            is_above: true,
+            ..Bio {
+                name: base_slice.name.clone(),
+                ..base_slice
+            }
+        };
+        let tree_behind = 53776.5;
+        let front_player = 54300.0;
+
+        assert!((bio_global_z(&upper_slice) - bio_global_z(&base_slice)).abs() < 1e-4);
+        assert!(bio_global_z(&upper_slice) > depth(tree_behind));
+        assert!(
+            bio_global_z(&upper_slice) < depth(front_player),
+            "player standing south of the building must not be occluded by its is_above slice"
+        );
+
+        let unpositioned_above = Bio {
+            foot: 0.0,
+            is_above: true,
+            order: 1,
+            name: "overlay.spr".into(),
+            ..upper_slice
+        };
+        assert!(bio_global_z(&unpositioned_above) >= 110.0);
     }
 
     #[test]
