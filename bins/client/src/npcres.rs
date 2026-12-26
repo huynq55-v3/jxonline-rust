@@ -786,7 +786,7 @@ impl PlayerRes {
         }
     }
 
-    fn action_name(&self, sex: i32, weapon: usize, action: PlayerAction, mounted: bool) -> &str {
+    pub fn action_name(&self, sex: i32, weapon: usize, action: PlayerAction, mounted: bool) -> &str {
         let g = self.gender(sex);
         if mounted {
             if let Some(name) = g

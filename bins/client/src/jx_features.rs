@@ -2923,6 +2923,7 @@ fn spawn_skill_visuals(
     states: &StateGraphicCatalog,
     audio: &Audio,
     sex: i32,
+    attack_speed: i32,
     skill_id: u16,
     skill_level: i32,
     from_scene: Vec2,
@@ -2936,7 +2937,7 @@ fn spawn_skill_visuals(
     let Some(meta) = skills.0.get(&skill_id) else {
         return;
     };
-    if depth == 0 && base_delay <= 0.0 {
+    if depth == 0 && (base_delay <= 0.0 || meta.is_melee_run_attack()) {
         spawn_cast_effect(commands, files, audio, sex, skill_id, meta, from_scene, to_scene);
     }
     let (start_skill_id, start_level) = meta.effective_start_skill(skill_level);
@@ -2951,6 +2952,7 @@ fn spawn_skill_visuals(
             states,
             audio,
             sex,
+            attack_speed,
             start_skill_id,
             start_level,
             start_from,
@@ -2962,19 +2964,38 @@ fn spawn_skill_visuals(
 
     // Melee (SkillStyle == 1) and buff/debuff (SkillStyle == 2) skills delegate to their
     // sub-skill's MisslesForm & ChildSkillNum (e.g. 318->317, 322->326, 323->327, 324->407, 325->408).
-    // For `Melee_ManyAttack` (`MisslesForm == 12, ChildSkillNum > 1`, e.g. Truy Tinh 5 hits, Truy Phong 3 hits,
-    // Đạt Ma 2 hits, Dương Quan 3 hits, Huyết Chiến 4 hits), emit staggered multi-hit waves!
+    // - `DoRunAttack` (`MisslesForm == 11`, e.g. `40` Đoạn Hồn Thích): delay child impact until dash lands at `to_scene`.
+    // - `Melee_ManyAttack` (`MisslesForm == 12, ChildSkillNum > 1`, e.g. Truy Tinh 5 hits): stagger by attack-speed-scaled step!
     if matches!(meta.skill_style, 1 | 2)
         && meta.child_skill_id > 0
         && meta.child_skill_id != skill_id
         && skills.0.contains_key(&meta.child_skill_id)
     {
+        if meta.is_melee_run_attack() {
+            spawn_skill_visuals(
+                commands,
+                files,
+                skills,
+                missles,
+                states,
+                audio,
+                sex,
+                attack_speed,
+                meta.child_skill_id,
+                skill_level,
+                to_scene,
+                to_scene,
+                base_delay,
+                depth + 1,
+            );
+            return;
+        }
         let waves = if meta.is_melee_many_attack() {
             meta.child_skill_num.clamp(1, 6) as usize
         } else {
             1
         };
-        let step_s = meta.melee_combo_interval_secs();
+        let step_s = meta.melee_combo_step_secs(attack_speed);
         for w in 0..waves {
             spawn_skill_visuals(
                 commands,
@@ -2984,6 +3005,7 @@ fn spawn_skill_visuals(
                 states,
                 audio,
                 sex,
+                attack_speed,
                 meta.child_skill_id,
                 skill_level,
                 from_scene,
@@ -3143,6 +3165,7 @@ fn spawn_skill_visuals(
                 states,
                 audio,
                 sex,
+                attack_speed,
                 end_skill_id,
                 skill_level,
                 to_scene,
@@ -3309,8 +3332,17 @@ fn spawn_skill_visuals(
                     }
                 } else {
                     // `KSkill::CastSpread` (`0x08105f00`): integer `count / 2` center, `Param1` steps of 1/64 turn.
+                    // Short-lived melee shockwaves (e.g. `325 -> 408` Truy Phong Quyết, `Missle 141`,
+                    // `Speed=24, LifeTime=3`) must stay at authentic melee range (`speed * life_time`),
+                    // rather than overshooting 220px like ranged fan skills.
                     let step_rad = meta.param1 as f32 * std::f32::consts::TAU / 64.0;
-                    let fly_len = aim_dist.max(220.0);
+                    let fly_len = if def.life_time > 0 && def.life_time <= 8 && def.speed > 0 {
+                        (def.speed as f32 * def.life_time as f32)
+                            .max(aim_dist.min(96.0))
+                            .clamp(56.0, 120.0)
+                    } else {
+                        aim_dist.max(220.0)
+                    };
                     for i in 0..count {
                         let angle = (i as i32 - (count as i32 / 2)) as f32 * step_rad;
                         let ray = rotate_iso(aim_unit * fly_len, angle);
@@ -3505,13 +3537,21 @@ fn spawn_skill_visuals(
         } else {
             let speed_per_sec = (def.speed.max(12) as f32) * GAME_FPS;
             let seg_dist = s_pos.distance(t_pos).max(1.0);
-            let min_dur = if def.move_kind == 7 { 0.34 } else { 0.14 };
+            let min_dur = if depth > 0 && def.life_time > 0 && def.life_time <= 6 {
+                0.07
+            } else if def.move_kind == 7 {
+                0.34
+            } else {
+                0.14
+            };
             (seg_dist / speed_per_sec).clamp(min_dur, 0.85)
         };
         // Only the primary missile emits chained fly/end sub-skills so multi-missile skills don't explode quadratically.
         let emit_fly = if idx == 0 { fly_skill_id } else { 0 };
         let emit_end = if idx == 0 { end_skill_id } else { 0 };
-        let wait_delay = if meta.wait_time > 0 {
+        // Child skills already staggered by a melee parent (`depth > 0`) should fire on their
+        // parent's wave cadence rather than adding another `WaitTime` lag on every strike.
+        let wait_delay = if depth == 0 && meta.wait_time > 0 {
             meta.wait_time as f32 / GAME_FPS
         } else {
             0.0
@@ -3576,7 +3616,7 @@ pub fn tick_skill_missiles(
         Without<SkillMissile>,
     >,
 ) {
-    for (skill_id, explicit_lv, from_scene, to_scene) in actions.pending_missiles.drain(..) {
+    for (skill_id, explicit_lv, from_scene, to_scene, initial_delay) in actions.pending_missiles.drain(..) {
         let lv = explicit_lv.unwrap_or_else(|| stats.skill_level(skill_id));
         spawn_skill_visuals(
             &mut commands,
@@ -3586,11 +3626,12 @@ pub fn tick_skill_missiles(
             &states,
             &audio,
             stats.sex,
+            stats.attack_speed,
             skill_id,
             lv,
             from_scene,
             to_scene,
-            0.0,
+            initial_delay,
             0,
         );
     }
@@ -3724,6 +3765,7 @@ pub fn tick_skill_missiles(
             &states,
             &audio,
             stats.sex,
+            stats.attack_speed,
             sid,
             slv,
             from_s,
@@ -4418,8 +4460,30 @@ mod tests {
             assert!(files.spr(spr).is_some(), "missing SPR for VLOFFLINE sub-skill {sub}: {spr}");
         }
 
-        // SHXT 2006 Melee_ManyAttack multi-hit combos & TimePerCast cooldowns & level scaling
+        // SHXT 2006 Melee_ManyAttack multi-hit combos & DoRunAttack & TimePerCast cooldowns & level scaling
+        assert!(skills.0[&40].is_melee_run_attack(), "Đoạn Hồn Thích (40) is DoRunAttack (MisslesForm=11)");
+        assert!(!skills.0[&323].is_melee_run_attack());
         assert!(skills.0[&323].is_melee_many_attack() && skills.0[&323].child_skill_num == 5);
+        // `KNpc::DoManyAttack` (`0x0809bb10`): total cycle matches `sum(max(GetMissleGenerateTime(step), 1)) / 18.0`,
+        // bypassing `m_AttackFrame` (18) so `325` Chùy 90 (4 ticks), `322` Đao 90 (5 ticks), `324` Thừa Long (5 ticks),
+        // and `323` Thương 90 (5*3=15 ticks) strike continuously without an artificial 1s lockout.
+        let step_323 = skills.0[&323].melee_combo_step_secs(0);
+        assert!((step_323 - 3.0 / 18.0).abs() < 0.005, "step_323={step_323}");
+        assert!((skills.0[&323].melee_many_attack_total_secs() - 15.0 / 18.0).abs() < 0.005);
+        assert!(skills.0[&325].is_melee_do_many_attack() && !skills.0[&325].is_melee_many_attack());
+        assert!((skills.0[&325].melee_many_attack_total_secs() - 4.0 / 18.0).abs() < 0.005);
+        assert!(skills.0[&322].is_melee_do_many_attack());
+        assert!((skills.0[&322].melee_many_attack_total_secs() - 5.0 / 18.0).abs() < 0.005);
+        assert!((skills.0[&324].melee_many_attack_total_secs() - 5.0 / 18.0).abs() < 0.005);
+        assert!((skills.0[&41].melee_many_attack_total_secs() - 16.0 / 18.0).abs() < 0.005);
+        // Explicit CharAnimId=9 (323 Truy Tinh, 142 Thâu Thiên Hoán Nhật) / CharAnimId=10 (35 Dương Quan)
+        // must not randomly flip pose. Mounted spear thrust skills with `HorseLimit != 1` (e.g. `142`)
+        // use Attack2 (`RidePuncture` / `HA02`), whereas `323` (`HorseLimit = 1`) stays `Attack`.
+        for seq in 0..6u32 {
+            assert_eq!(skills.0[&323].cast_action(false, seq), crate::npcres::PlayerAction::Attack);
+            assert_eq!(skills.0[&142].cast_action_mounted(false, true, seq), crate::npcres::PlayerAction::Attack2);
+            assert_eq!(skills.0[&35].cast_action(false, seq), crate::npcres::PlayerAction::Attack2);
+        }
         assert_eq!(skills.0[&325].child_skill_num, 1);
         assert!(skills.0[&318].is_melee_many_attack() && skills.0[&318].child_skill_num == 2);
         assert!(skills.0[&35].is_melee_many_attack() && skills.0[&35].child_skill_num == 3);

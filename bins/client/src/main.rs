@@ -179,11 +179,43 @@ pub(crate) struct Player {
     melee_combo_left: u8,
     melee_combo_timer: f32,
     melee_combo_interval: f32,
+    melee_combo_action: PlayerAction,
+    /// Active golden motion-blur trail timer (`KNpcBlur`) for all `SkillStyle == 1` melee skills
+    /// (Đoạn Hồn Thích, Truy Tinh, Phá Thiên, Truy Phong, Thừa Long, Huyết Chiến, Vô Tâm, etc.).
+    melee_blur_t: f32,
+    melee_blur_cd: f32,
     hurt_flash_t: f32,
     stealth_t: f32,
     pending_oneshot_sfx: Option<PlayerAction>,
     hovered_npc: Option<u32>,
 }
+
+/// Live single-frame character ghost snapshot (`KNpcBlur::AddObj`) stamped during melee skills
+/// (`SkillStyle == 1`), fading out in authentic VLTK 1 golden-yellow motion blur.
+#[derive(Clone, Debug)]
+struct AfterimageSnap {
+    pos: Vec2,
+    jump_h: f32,
+    dir: usize,
+    frac: f32,
+    action: PlayerAction,
+    appearance: npcres::PlayerAppearance,
+}
+
+#[derive(Resource, Default)]
+struct AfterimageQueue {
+    snaps: Vec<AfterimageSnap>,
+}
+
+#[derive(Component)]
+struct PlayerAfterimage {
+    t: f32,
+    duration: f32,
+    base_alpha: f32,
+}
+
+#[derive(Component)]
+struct PlayerAfterimagePart;
 
 #[derive(Component)]
 struct PlayerShadow;
@@ -436,6 +468,9 @@ struct RemotePlayerMark {
     move_grace: f32,
     jump: Option<JumpMotion>,
     action_anim: Option<(PlayerAction, f32, f32)>,
+    melee_combo: Option<(u8, f32, f32, PlayerAction)>,
+    melee_blur_t: f32,
+    melee_blur_cd: f32,
     swing_seq: u8,
 }
 
@@ -702,6 +737,7 @@ fn main() {
         .insert_resource(PreGameEntities::default())
         .insert_resource(quest_ui::QuestJournalState::default())
         .init_resource::<rank_ui::RankState>()
+        .init_resource::<AfterimageQueue>()
         .insert_resource(jx_features::WorldMapState::default())
         .insert_resource(jx_features::ShopState::default())
         .insert_resource(initial_chat)
@@ -839,6 +875,7 @@ fn main() {
                 )
                     .chain(),
                 animate_player,
+                tick_player_afterimages,
                 sync_player_hp_bar,
                 toggle_player_overhead_keys,
                 hud_ui::update_datetime_strip,
@@ -2127,6 +2164,9 @@ fn enter_game(
                 melee_combo_left: 0,
                 melee_combo_timer: 0.0,
                 melee_combo_interval: 0.2,
+                melee_combo_action: PlayerAction::Attack,
+                melee_blur_t: 0.0,
+                melee_blur_cd: 0.0,
                 hurt_flash_t: 0.0,
                 stealth_t: 0.0,
                 pending_oneshot_sfx: None,
@@ -2718,31 +2758,39 @@ fn walk(
     }
 
     if let Some(Snap { pos: s, obstacle }) = sync.snap.take() {
-        let rejected = p.pos;
-        p.pos = s;
-        p.jump = None;
-        p.attack_target = None;
-        p.talk_target = None;
-        p.pickup_target = None;
-        p.obj_target = None;
-        p.last_click_cell = None;
-        if let Some(goal) = p.path_goal {
-            let rc = pathfind::scene_to_cell(rejected);
-            if p.path_retries < 2 {
-                p.path_retries += 1;
-                if obstacle && rc != pathfind::scene_to_cell(s) && (rejected - s).length() < 400.0 {
-                    nav.path_grid.map.blocked_overrides.insert(rc);
+        // If a stale pre-dash `move` packet was rejected with `fail speed_hack <dash_end>`,
+        // do not cancel the active `DoRunAttack` dash animation and its golden afterimage trail.
+        let matches_active_dash = p
+            .jump
+            .as_ref()
+            .is_some_and(|jm| jm.peak_height <= 1.0 && (jm.end - s).length() <= 24.0);
+        if !matches_active_dash {
+            let rejected = p.pos;
+            p.pos = s;
+            p.jump = None;
+            p.attack_target = None;
+            p.talk_target = None;
+            p.pickup_target = None;
+            p.obj_target = None;
+            p.last_click_cell = None;
+            if let Some(goal) = p.path_goal {
+                let rc = pathfind::scene_to_cell(rejected);
+                if p.path_retries < 2 {
+                    p.path_retries += 1;
+                    if obstacle && rc != pathfind::scene_to_cell(s) && (rejected - s).length() < 400.0 {
+                        nav.path_grid.map.blocked_overrides.insert(rc);
+                    }
+                    plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.chat, false);
+                } else {
+                    p.target = None;
+                    p.path.clear();
+                    p.path_goal = None;
                 }
-                plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.chat, false);
             } else {
                 p.target = None;
                 p.path.clear();
                 p.path_goal = None;
             }
-        } else {
-            p.target = None;
-            p.path.clear();
-            p.path_goal = None;
         }
     }
 
@@ -3005,12 +3053,13 @@ fn walk(
                                 peak_height,
                             });
                             if is_blink {
-                                actions.pending_missiles.push((710, None, start, end));
+                                actions.pending_missiles.push((710, None, start, end, 0.0));
                                 let _ = net.tx.send(format!(
                                     "jump {} {} 710",
                                     target_scene.x as i32, target_scene.y as i32
                                 ));
                             } else {
+                                p.pending_oneshot_sfx = Some(PlayerAction::Jump);
                                 let _ = net.tx.send(format!(
                                     "jump {} {}",
                                     target_scene.x as i32, target_scene.y as i32
@@ -3145,13 +3194,18 @@ fn walk(
                                 .or_else(|| nearest_monster().map(SkillTarget::Npc))
                         }
                     });
+                let is_one_shot_dash = nav
+                    .catalog
+                    .0
+                    .get(&sid)
+                    .is_some_and(|m| m.is_melee_run_attack());
                 match chosen {
                     Some(SkillTarget::Npc(nid)) => {
                         p.sitting = false;
                         p.attack_target = Some(nid);
                         p.pvp_target = None;
                         p.attack_skill = sid;
-                        p.attack_once = quick_cast.is_some();
+                        p.attack_once = quick_cast.is_some() || is_one_shot_dash;
                         p.talk_target = None;
                         p.pickup_target = None;
                         p.obj_target = None;
@@ -3167,7 +3221,7 @@ fn walk(
                         p.pvp_target = Some((rid, goal));
                         p.attack_target = None;
                         p.attack_skill = sid;
-                        p.attack_once = quick_cast.is_some();
+                        p.attack_once = quick_cast.is_some() || is_one_shot_dash;
                         p.talk_target = None;
                         p.pickup_target = None;
                         p.obj_target = None;
@@ -3183,7 +3237,9 @@ fn walk(
                         if (quick_cast.is_some() || from_right_click) && can_ground_cast {
                             if let Some(meta) = nav.catalog.0.get(&sid) {
                                 let rem_cd = p.skill_cds.get(&sid).copied().unwrap_or(0.0);
-                                if rem_cd > 0.05 {
+                                if stats.fight_state == 0 && meta.is_melee_run_attack() {
+                                    nav.chat.push_sys("Khu vực an toàn trong thành không thể chiến đấu!");
+                                } else if rem_cd > 0.05 {
                                     nav.chat.push_sys(format!("Kỹ năng đang hồi chiêu ({rem_cd:.1}s)."));
                                 } else if p.attack_cd > 0.0 {
                                     // Match server's `last_attack_at` cadence to avoid `fail too_fast`.
@@ -3210,6 +3266,24 @@ fn walk(
                                     }
                                     p.attack_cd = stats.attack_cycle_secs(meta.is_physical);
                                     p.sitting = false;
+                                    if meta.is_melee_run_attack() {
+                                        // Đoạn Hồn Thích (40) ground dash: cancel any previous target/walk
+                                        // so the character dashes to the spot and stands there without auto-attacking,
+                                        // and suppress `report` from sending a stale pre-dash `move` right behind `cast`.
+                                        p.attack_target = None;
+                                        p.pvp_target = None;
+                                        p.attack_once = false;
+                                        p.target = None;
+                                        p.moving = false;
+                                        p.path.clear();
+                                        p.path_goal = None;
+                                        p.last_click_cell = None;
+                                        sync.since_move = -0.35;
+                                        sync.last_sent_moving = false;
+                                        sync.last_sent_running = p.running;
+                                        sync.last_sent_sitting = p.sitting;
+                                        sync.last_sent_dir = p.dir;
+                                    }
                                     let _ = net.tx.send(format!("cast {sid} {tx} {ty}"));
                                 }
                             }
@@ -3431,11 +3505,10 @@ fn walk(
         if p.melee_combo_timer <= 0.0 {
             p.melee_combo_left -= 1;
             p.melee_combo_timer = p.melee_combo_interval;
-            let next_act = match p.attack_anim_action {
-                Some(PlayerAction::Attack) => PlayerAction::Attack2,
-                _ => PlayerAction::Attack,
-            };
-            let swing_dur = (p.melee_combo_interval * 1.15).clamp(0.20, 0.42);
+            let next_act = p.melee_combo_action;
+            // Compress the full attack SPR into each rapid combo step (mirrors `KNpc::DoManyAttack`
+            // rapid multi-hit thrusting, e.g. Truy Tinh Trục Nguyệt 5 hits).
+            let swing_dur = p.melee_combo_interval.clamp(0.055, 0.45);
             p.attack_anim_action = Some(next_act);
             p.attack_anim_t = swing_dur;
             p.attack_anim_dur = swing_dur;
@@ -3684,6 +3757,7 @@ fn walk(
                                 if skill_cd > 0.0 {
                                     p.skill_cds.insert(use_skill, skill_cd);
                                 }
+                                let is_do_many = meta_opt.is_some_and(|m| m.is_melee_do_many_attack());
                                 let is_many = meta_opt.is_some_and(|m| m.is_melee_many_attack());
                                 let combo_hits = if is_many {
                                     meta_opt.map(|m| m.child_skill_num.clamp(2, 6) as u8).unwrap_or(1)
@@ -3692,18 +3766,20 @@ fn walk(
                                 };
                                 let is_phys = meta_opt.map(|m| m.is_physical).unwrap_or(true);
                                 let cycle_secs = stats.attack_cycle_secs(is_phys);
-                                let base_combo_step = meta_opt
-                                    .map(|m| m.melee_combo_interval_secs())
-                                    .unwrap_or(0.20);
-                                let combo_step = (base_combo_step * 100.0
-                                    / (100 + stats.attack_speed).max(10) as f32)
-                                    .clamp(0.10, 0.45);
-                                // Authentic JX1 cadence: nTotalFrame = base * 100 / (100 + speed) at 18 FPS;
-                                // multi-hit melee finishes its combo before next cast.
-                                p.attack_cd = if combo_hits > 1 {
-                                    (combo_hits as f32 * combo_step + 0.16)
-                                        .max(cycle_secs)
-                                        .clamp(0.50, 1.80)
+                                let combo_step = meta_opt
+                                    .map(|m| m.melee_combo_step_secs(stats.attack_speed))
+                                    .unwrap_or(0.16);
+                                // Authentic JX1 cadence:
+                                // - `KNpc::DoManyAttack` (`0x0809bb10`, `SkillStyle == 1 && MisslesForm == 12`):
+                                //   total frames = sum(max(GetMissleGenerateTime(step), 1)) (e.g. 325 = 4 ticks = 0.222s,
+                                //   322/324/32 = 5 ticks = 0.278s, 323 = 5*3 = 15 ticks = 0.833s), bypassing AttackFrame.
+                                //   Add +0.015s margin (< 1/3 server tick) to prevent `fail too_fast` jitter.
+                                // - Ordinary skills: nTotalFrame = base * 100 / (100 + speed) at 18 FPS.
+                                p.attack_cd = if is_do_many {
+                                    let total = meta_opt
+                                        .map(|m| m.melee_many_attack_total_secs())
+                                        .unwrap_or(cycle_secs);
+                                    (total + 0.015).clamp(0.12, 2.0)
                                 } else {
                                     cycle_secs
                                 };
@@ -3712,11 +3788,23 @@ fn walk(
                                     p.melee_combo_left = combo_hits - 1;
                                     p.melee_combo_interval = combo_step;
                                     p.melee_combo_timer = combo_step;
+                                    p.melee_combo_action = meta_opt
+                                        .map(|m| m.cast_action_mounted(stats.ranged_weapon, stats.horse, p.attack_swing_seq))
+                                        .unwrap_or(PlayerAction::Attack);
                                 } else {
                                     p.melee_combo_left = 0;
                                 }
                                 let _ = net.tx.send(format!("attack {aid} {use_skill}"));
-                                if p.attack_once {
+                                if meta_opt.is_some_and(|m| m.is_melee_run_attack()) {
+                                    p.attack_once = false;
+                                    p.attack_target = None;
+                                    p.moving = false;
+                                    sync.since_move = -0.35;
+                                    sync.last_sent_moving = false;
+                                    sync.last_sent_running = p.running;
+                                    sync.last_sent_sitting = p.sitting;
+                                    sync.last_sent_dir = p.dir;
+                                } else if p.attack_once {
                                     p.attack_once = false;
                                     p.attack_target = None;
                                 }
@@ -3868,10 +3956,23 @@ fn walk(
                         let is_phys = meta_opt.map(|m| m.is_physical).unwrap_or(true);
                         let cycle_secs = stats.attack_cycle_secs(is_phys);
                         p.last_attack_skill = use_skill;
-                        p.attack_cd = cycle_secs;
+                        p.attack_cd = if let Some(m) = meta_opt.filter(|m| m.is_melee_do_many_attack()) {
+                            (m.melee_many_attack_total_secs() + 0.015).clamp(0.12, 2.0)
+                        } else {
+                            cycle_secs
+                        };
                         p.pvp_target = Some((pid, goal));
                         let _ = net.tx.send(format!("attack {pid} {use_skill}"));
-                        if p.attack_once {
+                        if meta_opt.is_some_and(|m| m.is_melee_run_attack()) {
+                            p.attack_once = false;
+                            p.pvp_target = None;
+                            p.moving = false;
+                            sync.since_move = -0.35;
+                            sync.last_sent_moving = false;
+                            sync.last_sent_running = p.running;
+                            sync.last_sent_sitting = p.sitting;
+                            sync.last_sent_dir = p.dir;
+                        } else if p.attack_once {
                             p.attack_once = false;
                             p.pvp_target = None;
                         }
@@ -4008,6 +4109,7 @@ fn animate_player(
     dialog: Res<dialog_ui::DialogState>,
     audio: Res<audio::Audio>,
     remote: Res<RemotePlayers>,
+    mut afterimages: ResMut<AfterimageQueue>,
     mut cache: ResMut<AnimCache>,
     mut images: ResMut<Assets<Image>>,
     mut player: Query<&mut Player>,
@@ -4020,9 +4122,6 @@ fn animate_player(
     let Ok(mut p) = player.single_mut() else { return };
     p.hurt_flash_t = (p.hurt_flash_t - time.delta_secs()).max(0.0);
     p.stealth_t = (p.stealth_t - time.delta_secs()).max(0.0);
-    if let Some(sfx) = p.pending_oneshot_sfx.take() {
-        audio.play_player_oneshot_for(sfx, stats.sex, stats.horse);
-    }
     let my_sflags = remote.status_flags.get(&fnv1a_acct(&f.account)).copied().unwrap_or(0);
     let my_stunned = (my_sflags & 4) != 0 && !dialog.dead && stats.hp > 0;
     if my_stunned {
@@ -4091,6 +4190,10 @@ fn animate_player(
         horse_idx,
         stats.sex,
     );
+    if let Some(sfx) = p.pending_oneshot_sfx.take() {
+        let act_name = player_res.action_name(stats.sex, appearance.weapon, sfx, stats.horse);
+        audio.play_player_action_name(act_name, stats.sex, sfx, stats.horse);
+    }
     if p.attack_anim_init && p.attack_anim_t > 0.0 {
         p.attack_anim_init = false;
         let spr_dur = player_res.action_cycle_secs(action, appearance, &files);
@@ -4117,7 +4220,8 @@ fn animate_player(
     } else if let Some(ref jm) = p.jump {
         (jm.elapsed / jm.duration.max(0.01)).clamp(0.0, 0.999)
     } else if p.attack_anim_t > 0.0 {
-        (1.0 - p.attack_anim_t / p.attack_anim_dur.max(0.1)).clamp(0.0, 0.999)
+        let raw = (1.0 - p.attack_anim_t / p.attack_anim_dur.max(0.04)).clamp(0.0, 0.999);
+        quantize_melee_anim_frac(raw, p.attack_anim_dur, p.melee_blur_t > 0.0)
     } else if action == PlayerAction::Sit {
         // KNpc::OnSit holds the final frame once seated
         (p.anim_t / cycle).clamp(0.0, 0.999)
@@ -4168,6 +4272,25 @@ fn animate_player(
             &mut vis,
         );
     }
+    let dt = time.delta_secs();
+    let active_blur = p.melee_blur_t > 0.0;
+    if active_blur {
+        p.melee_blur_t = (p.melee_blur_t - dt).max(0.0);
+        p.melee_blur_cd -= dt;
+        if p.melee_blur_cd <= 0.0 && !dialog.dead && stats.hp > 0 {
+            let is_flat_dash = p.jump.as_ref().is_some_and(|jm| jm.peak_height <= 1.0);
+            p.melee_blur_cd = if is_flat_dash { 0.028 } else { 1.0 / hud_ui::GAME_FPS };
+            afterimages.snaps.push(AfterimageSnap {
+                pos: p.pos,
+                jump_h,
+                dir,
+                frac,
+                action,
+                appearance,
+            });
+        }
+    }
+
     for (part, mut sp, mut tf, mut vis) in &mut part_q {
         sp.color = hurt_tint;
         let rank = player_res.layer_rank_for(stats.sex, dir, part.0);
@@ -4182,6 +4305,114 @@ fn animate_player(
             &mut tf,
             &mut vis,
         );
+    }
+}
+
+/// Quantizes rapid `SkillStyle == 1` (`DoManyAttack`) swing animation progress onto JX1's
+/// authentic 18 FPS tick grid (`nCurFrame = (tick * fpd) / nTotalFrame`), skipping intermediate
+/// SPR frames (`3` ticks for Thương 90, `4` for Chùy 90, `5` for Đao 90) so strikes feel crisp
+/// and explosive just like original VLTK 1 instead of linearly interpolating at 60 FPS.
+fn quantize_melee_anim_frac(raw_frac: f32, dur: f32, active_blur: bool) -> f32 {
+    let raw = raw_frac.clamp(0.0, 0.999);
+    if active_blur && dur <= 0.48 {
+        let total_ticks = (dur * hud_ui::GAME_FPS).round().max(2.0);
+        let cur_tick = (raw * total_ticks).floor().min(total_ticks - 1.0);
+        cur_tick / total_ticks
+    } else {
+        raw
+    }
+}
+
+/// Spawns and fades authentic VLTK 1 golden-yellow `KNpcBlur` character motion-blur afterimages
+/// during `SkillStyle == 1` melee skills (Đoạn Hồn Thích, Truy Tinh, Phá Thiên, Truy Phong, etc.).
+#[allow(clippy::too_many_arguments)]
+fn tick_player_afterimages(
+    mut commands: Commands,
+    time: Res<Time>,
+    f: Res<Form>,
+    files: Res<Files>,
+    player_res: Res<PlayerRes>,
+    mut cache: ResMut<AnimCache>,
+    mut images: ResMut<Assets<Image>>,
+    mut queue: ResMut<AfterimageQueue>,
+    mut ghosts: Query<(Entity, &mut PlayerAfterimage, &Children)>,
+    mut ghost_parts: Query<&mut Sprite, With<PlayerAfterimagePart>>,
+) {
+    if !f.in_game {
+        queue.snaps.clear();
+        for (ent, _, _) in &ghosts {
+            commands.entity(ent).despawn();
+        }
+        return;
+    }
+    const AFTERIMAGE_FADE_SECS: f32 = 0.34;
+    const AFTERIMAGE_BASE_ALPHA: f32 = 0.72;
+    // Authentic VLTK 1 `KNpcBlur` golden-yellow tint (matches Thiên Vương / melee afterimage blur).
+    const BLUR_RGB: (f32, f32, f32) = (1.0, 0.90, 0.28);
+
+    for snap in queue.snaps.drain(..) {
+        let mut rendered_parts: Vec<(Sprite, Transform)> = Vec::new();
+        for part_id in PLAYER_PARTS {
+            let Some(path) = player_res.part_path(snap.action, part_id, snap.appearance) else {
+                continue;
+            };
+            let Some(spr) = files.spr(path) else {
+                continue;
+            };
+            let dirs = (spr.directions as usize).max(1);
+            let fpd = (spr.frames.len() / dirs).max(1);
+            let frame_idx = (snap.dir % dirs) * fpd + (((snap.frac * fpd as f32) as usize) % fpd);
+            let rank = player_res.layer_rank_for(snap.appearance.sex, snap.dir, part_id);
+            let local_z = -0.00003 + rank as f32 * 0.000005;
+            let mut sp = Sprite::default();
+            let mut tf = Transform::default();
+            let mut vis = Visibility::Hidden;
+            apply_spr_frame(&spr, path, frame_idx, local_z, &mut cache, &mut images, &mut sp, &mut tf, &mut vis);
+            // `apply_spr_frame` sets `Visibility::Inherited` on success (`Visibility::Hidden` on failure).
+            if vis != Visibility::Hidden {
+                tf.translation.y += snap.jump_h;
+                sp.color = Color::srgba(BLUR_RGB.0, BLUR_RGB.1, BLUR_RGB.2, AFTERIMAGE_BASE_ALPHA);
+                rendered_parts.push((sp, tf));
+            }
+        }
+        if rendered_parts.is_empty() {
+            continue;
+        }
+        commands
+            .spawn((
+                Transform::from_xyz(
+                    snap.pos.x,
+                    -snap.pos.y / 2.0,
+                    world::depth(snap.pos.y / 2.0) - 0.0002,
+                ),
+                Visibility::Visible,
+                PlayerAfterimage {
+                    t: 0.0,
+                    duration: AFTERIMAGE_FADE_SECS,
+                    base_alpha: AFTERIMAGE_BASE_ALPHA,
+                },
+            ))
+            .with_children(|parent| {
+                for (sp, tf) in rendered_parts {
+                    parent.spawn((sp, bevy::sprite::Anchor::TOP_LEFT, tf, PlayerAfterimagePart));
+                }
+            });
+    }
+
+    let dt = time.delta_secs();
+    for (ent, mut g, children) in &mut ghosts {
+        g.t += dt;
+        if g.t >= g.duration {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        let alpha = (g.base_alpha * (1.0 - g.t / g.duration)).clamp(0.0, 1.0);
+        let color = Color::srgba(BLUR_RGB.0, BLUR_RGB.1, BLUR_RGB.2, alpha);
+        for child in children.iter() {
+            if let Ok(mut sp) = ghost_parts.get_mut(child) {
+                sp.color = color;
+            }
+        }
     }
 }
 
@@ -5271,6 +5502,7 @@ fn sync_remote_players(
     f: Res<Form>,
     stats: Res<hud_ui::PlayerStats>,
     catalog: Res<hud_ui::SkillCatalog>,
+    player_res: Res<PlayerRes>,
     audio: Res<audio::Audio>,
     mut remote: ResMut<RemotePlayers>,
     mut actions: ResMut<hud_ui::HudActions>,
@@ -5335,12 +5567,22 @@ fn sync_remote_players(
     let my_id = fnv1a_acct(&f.account);
     for (id, act_str, dir, skill_id, dur, src, dst, srv, explicit_lv) in casts {
         let meta_opt = catalog.0.get(&skill_id);
+        let is_melee_special = meta_opt.is_some_and(|m| m.skill_style == 1);
+        let is_run_attack = meta_opt.is_some_and(|m| m.is_melee_run_attack());
+        let is_do_many_attack = meta_opt.is_some_and(|m| m.is_melee_do_many_attack());
+        let is_many_attack = meta_opt.is_some_and(|m| m.is_melee_many_attack());
+        let dash_dist = src.distance(dst);
+        let dash_dur = if is_run_attack && dash_dist > 4.0 {
+            dur.clamp(0.10, 0.90)
+        } else {
+            0.0
+        };
         if id == my_id {
             if let Ok(mut p) = player_q.single_mut() {
                 let act = if act_str == "hurt" {
                     PlayerAction::Hurt
                 } else if let Some(meta) = meta_opt {
-                    let a = meta.cast_action(stats.ranged_weapon, p.attack_swing_seq);
+                    let a = meta.cast_action_mounted(stats.ranged_weapon, stats.horse, p.attack_swing_seq);
                     p.attack_swing_seq = p.attack_swing_seq.wrapping_add(1);
                     a
                 } else {
@@ -5358,16 +5600,77 @@ fn sync_remote_players(
                         _ => PlayerAction::Magic,
                     }
                 };
-                if act != PlayerAction::Hurt || p.attack_anim_t <= 0.0 {
-                    p.attack_anim_action = Some(act);
-                    p.attack_anim_t = dur.max(0.12);
-                    p.attack_anim_dur = dur.max(0.12);
-                    p.attack_anim_init = false;
+                if dash_dur > 0.0 && act != PlayerAction::Hurt {
+                    // Authentic `DoRunAttack` (e.g. skill 40 Đoạn Hồn Thích): dash smoothly from `src` to `dst`
+                    // with golden `KNpcBlur` trailing afterimages, then stop at `dst` without triggering an
+                    // extra normal-attack swing or locking onto further auto-attacks.
+                    p.pos = src;
+                    p.dir = dir;
+                    p.sitting = false;
+                    p.moving = false;
+                    p.target = None;
+                    p.attack_target = None;
+                    p.pvp_target = None;
+                    p.attack_once = false;
+                    p.path.clear();
+                    p.path_goal = None;
+                    p.melee_combo_left = 0;
+                    p.attack_anim_t = 0.0;
+                    p.anim_t = 0.0;
+                    p.melee_blur_t = dash_dur + 0.14;
+                    p.melee_blur_cd = 0.0;
+                    p.jump = Some(JumpMotion {
+                        start: src,
+                        end: dst,
+                        elapsed: 0.0,
+                        duration: dash_dur,
+                        peak_height: 0.0,
+                    });
+                } else if act != PlayerAction::Hurt || p.attack_anim_t <= 0.0 {
+                    if is_many_attack && act != PlayerAction::Hurt {
+                        let meta = meta_opt.expect("many attack meta");
+                        let combo_hits = meta.child_skill_num.clamp(2, 6) as u8;
+                        let combo_step = meta.melee_combo_step_secs(stats.attack_speed);
+                        p.attack_anim_action = Some(act);
+                        p.attack_anim_t = combo_step;
+                        p.attack_anim_dur = combo_step;
+                        p.attack_anim_init = false;
+                        p.melee_combo_left = combo_hits.saturating_sub(1);
+                        p.melee_combo_interval = combo_step;
+                        p.melee_combo_timer = combo_step;
+                        p.melee_combo_action = act;
+                        p.melee_blur_t = combo_hits as f32 * combo_step;
+                        p.melee_blur_cd = 0.0;
+                    } else if is_do_many_attack && act != PlayerAction::Hurt {
+                        // Single-hit `KNpc::DoManyAttack` (`0x0809bb10`, e.g. `325` Truy Phong Quyết 4 ticks,
+                        // `322` Phá Thiên Trảm / `324` Thừa Long / `32` Vô Tâm Trảm 5 ticks):
+                        // plays the full swing swiftly in `GetMissleGenerateTime(0)` with a tiny overlap
+                        // (+0.025s) so continuous holding chains cleanly without flashing back to Stand.
+                        let meta = meta_opt.expect("do_many_attack meta");
+                        let swing_secs = meta.melee_combo_step_secs(stats.attack_speed);
+                        let anim_dur = swing_secs + 0.025;
+                        p.attack_anim_action = Some(act);
+                        p.attack_anim_t = anim_dur;
+                        p.attack_anim_dur = anim_dur;
+                        p.attack_anim_init = false;
+                        p.melee_combo_left = 0;
+                        p.melee_blur_t = (swing_secs + 0.09).max(0.26);
+                        p.melee_blur_cd = 0.0;
+                    } else {
+                        p.attack_anim_action = Some(act);
+                        p.attack_anim_t = dur.max(0.12);
+                        p.attack_anim_dur = dur.max(0.12);
+                        p.attack_anim_init = false;
+                        if is_melee_special && act != PlayerAction::Hurt {
+                            p.melee_blur_t = dur.clamp(0.18, 0.55);
+                            p.melee_blur_cd = 0.0;
+                        }
+                    }
                     p.anim_t = 0.0;
                     if act != PlayerAction::Hurt {
                         p.dir = dir;
                         let has_cast_snd = meta_opt.is_some_and(|m| !m.cast_snd(stats.sex).is_empty());
-                        if matches!(act, PlayerAction::Attack | PlayerAction::Attack2) || !has_cast_snd {
+                        if !has_cast_snd {
                             p.pending_oneshot_sfx = Some(act);
                         }
                     } else {
@@ -5382,7 +5685,7 @@ fn sync_remote_players(
                     let act = if act_str == "hurt" {
                         PlayerAction::Hurt
                     } else if let Some(meta) = meta_opt {
-                        let a = meta.cast_action(is_ranged, m.swing_seq as u32);
+                        let a = meta.cast_action_mounted(is_ranged, m.horse, m.swing_seq as u32);
                         m.swing_seq = m.swing_seq.wrapping_add(1);
                         a
                     } else {
@@ -5400,17 +5703,66 @@ fn sync_remote_players(
                             _ => PlayerAction::Magic,
                         }
                     };
-                    if act != PlayerAction::Hurt || m.action_anim.is_none() {
-                        m.action_anim = Some((act, 0.0, dur.max(0.12)));
-                    }
-                    if act != PlayerAction::Hurt {
+                    let horse_idx = if m.horse { Some(1) } else { None };
+                    let remote_app = player_res.appearance_from_equipped_with_gold(
+                        m.helm,
+                        m.armor,
+                        m.weapon,
+                        (m.helm_gold, m.armor_gold, m.weapon_gold),
+                        horse_idx,
+                        m.sex,
+                    );
+                    if dash_dur > 0.0 && act != PlayerAction::Hurt {
+                        m.render_pos = src;
+                        m.target_pos = dst;
                         m.dir = dir;
-                        let has_cast_snd = meta_opt.is_some_and(|m_meta| !m_meta.cast_snd(m.sex).is_empty());
-                        if matches!(act, PlayerAction::Attack | PlayerAction::Attack2) || !has_cast_snd {
-                            audio.play_player_oneshot_for(act, m.sex, m.horse);
-                        }
+                        m.anim_t = 0.0;
+                        m.action_anim = None;
+                        m.melee_combo = None;
+                        m.melee_blur_t = dash_dur + 0.14;
+                        m.melee_blur_cd = 0.0;
+                        m.jump = Some(JumpMotion {
+                            start: src,
+                            end: dst,
+                            elapsed: 0.0,
+                            duration: dash_dur,
+                            peak_height: 0.0,
+                        });
                     } else {
-                        audio.play_player_oneshot_for(PlayerAction::Hurt, m.sex, m.horse);
+                        if is_many_attack && act != PlayerAction::Hurt {
+                            let meta = meta_opt.expect("many attack meta");
+                            let combo_hits = meta.child_skill_num.clamp(2, 6) as u8;
+                            let combo_step = meta.melee_combo_step_secs(0);
+                            m.action_anim = Some((act, 0.0, combo_step));
+                            m.melee_combo = Some((combo_hits.saturating_sub(1), combo_step, combo_step, act));
+                            m.melee_blur_t = combo_hits as f32 * combo_step;
+                            m.melee_blur_cd = 0.0;
+                        } else if is_do_many_attack && act != PlayerAction::Hurt {
+                            let meta = meta_opt.expect("do_many_attack meta");
+                            let swing_secs = meta.melee_combo_step_secs(0);
+                            let anim_dur = swing_secs + 0.025;
+                            m.action_anim = Some((act, 0.0, anim_dur));
+                            m.melee_combo = None;
+                            m.melee_blur_t = (swing_secs + 0.09).max(0.26);
+                            m.melee_blur_cd = 0.0;
+                        } else if act != PlayerAction::Hurt || m.action_anim.is_none() {
+                            m.action_anim = Some((act, 0.0, dur.max(0.12)));
+                            if is_melee_special && act != PlayerAction::Hurt {
+                                m.melee_blur_t = dur.clamp(0.18, 0.55);
+                                m.melee_blur_cd = 0.0;
+                            }
+                        }
+                        if act != PlayerAction::Hurt {
+                            m.dir = dir;
+                            let has_cast_snd = meta_opt.is_some_and(|m_meta| !m_meta.cast_snd(m.sex).is_empty());
+                            if !has_cast_snd {
+                                let act_name = player_res.action_name(m.sex, remote_app.weapon, act, m.horse);
+                                audio.play_player_action_name(act_name, m.sex, act, m.horse);
+                            }
+                        } else {
+                            let act_name = player_res.action_name(m.sex, remote_app.weapon, PlayerAction::Hurt, m.horse);
+                            audio.play_player_action_name(act_name, m.sex, PlayerAction::Hurt, m.horse);
+                        }
                     }
                 }
             }
@@ -5419,7 +5771,7 @@ fn sync_remote_players(
             if srv {
                 actions.pending_cast_effects.push((skill_id, src, dst));
             } else {
-                actions.pending_missiles.push((skill_id, explicit_lv, src, dst));
+                actions.pending_missiles.push((skill_id, explicit_lv, src, dst, dash_dur));
             }
         }
     }
@@ -5480,6 +5832,9 @@ fn sync_remote_players(
                     move_grace: 0.0,
                     jump: None,
                     action_anim: None,
+                    melee_combo: None,
+                    melee_blur_t: 0.0,
+                    melee_blur_cd: 0.0,
                     swing_seq: 0,
                 },
             ))
@@ -5655,6 +6010,7 @@ fn animate_remote_players(
     f: Res<Form>,
     files: Res<Files>,
     player_res: Res<PlayerRes>,
+    mut afterimages: ResMut<AfterimageQueue>,
     mut remote: ResMut<RemotePlayers>,
     mut cache: ResMut<AnimCache>,
     mut images: ResMut<Assets<Image>>,
@@ -5684,12 +6040,14 @@ fn animate_remote_players(
         let is_dead = m.mstate == "dead";
         let mut jump_h = 0.0f32;
         let mut is_jumping = false;
+        let mut is_flat_dash = false;
         if let Some(mut jm) = m.jump.take() {
             jm.elapsed += dt;
             let u = (jm.elapsed / jm.duration.max(0.01)).clamp(0.0, 1.0);
             m.render_pos = jm.start.lerp(jm.end, u);
             jump_h = jm.height();
             is_jumping = true;
+            is_flat_dash = jm.peak_height <= 1.0;
             if u >= 1.0 {
                 m.render_pos = jm.end;
                 m.target_pos = jm.end;
@@ -5725,11 +6083,26 @@ fn animate_remote_players(
             world::depth(m.render_pos.y / 2.0) + 0.0001,
         );
 
+        if let Some((mut left, mut timer, interval, combo_act)) = m.melee_combo.take() {
+            if left > 0 {
+                timer -= dt;
+                if timer <= 0.0 {
+                    left -= 1;
+                    timer = interval;
+                    m.action_anim = Some((combo_act, 0.0, interval.clamp(0.055, 0.45)));
+                }
+                if left > 0 {
+                    m.melee_combo = Some((left, timer, interval, combo_act));
+                }
+            }
+        }
         let mut active_cast: Option<(PlayerAction, f32)> = None;
         if let Some((act, mut elapsed, dur)) = m.action_anim.take() {
             elapsed += dt;
             if elapsed < dur {
-                active_cast = Some((act, (elapsed / dur.max(0.05)).clamp(0.0, 0.999)));
+                let raw = (elapsed / dur.max(0.04)).clamp(0.0, 0.999);
+                let frac = quantize_melee_anim_frac(raw, dur, m.melee_blur_t > 0.0);
+                active_cast = Some((act, frac));
                 m.action_anim = Some((act, elapsed, dur));
             }
         }
@@ -5745,7 +6118,7 @@ fn animate_remote_players(
         } else if rp_stunned {
             PlayerAction::Stand
         } else if is_jumping {
-            PlayerAction::Jump
+            if is_flat_dash { PlayerAction::Run } else { PlayerAction::Jump }
         } else if let Some((act, _)) = active_cast {
             act
         } else if moving_anim {
@@ -5778,6 +6151,21 @@ fn animate_remote_players(
             horse_idx,
             m.sex,
         );
+        if m.melee_blur_t > 0.0 {
+            m.melee_blur_t = (m.melee_blur_t - dt).max(0.0);
+            m.melee_blur_cd -= dt;
+            if m.melee_blur_cd <= 0.0 && !is_dead {
+                m.melee_blur_cd = if is_flat_dash { 0.028 } else { 1.0 / hud_ui::GAME_FPS };
+                afterimages.snaps.push(AfterimageSnap {
+                    pos: m.render_pos,
+                    jump_h,
+                    dir: m.dir,
+                    frac,
+                    action,
+                    appearance,
+                });
+            }
+        }
         state_map.insert(m.id, (action, m.dir, frac, m.horse, appearance));
     }
 
@@ -5829,8 +6217,10 @@ fn animate_remote_players(
 }
 
 /// Whether a skill may be cast freely at ground coordinates (`KSkill::CanCastSkill` `0x08101010`).
+/// Includes `SkillStyle == 0` non-target-only skills and `DoRunAttack` (`SkillStyle == 1, MisslesForm == 11`,
+/// e.g. skill 40 Đoạn Hồn Thích) which dashes freely toward cursor coordinates.
 fn skill_allows_ground_cast(meta: Option<&hud_ui::SkillMeta>) -> bool {
-    meta.is_some_and(|m| !m.target_only && !m.is_aura && m.skill_style == 0)
+    meta.is_some_and(|m| !m.target_only && !m.is_aura && (m.skill_style == 0 || m.is_melee_run_attack()))
 }
 
 /// Whether a skill trigger with no hovered target may fall back to a locked or nearest target.
@@ -6066,7 +6456,15 @@ mod tests {
             ..Default::default()
         };
 
+        let run_attack_skill = hud_ui::SkillMeta {
+            target_only: false,
+            is_aura: false,
+            skill_style: 1,
+            missles_form: 11,
+            ..Default::default()
+        };
         assert!(skill_allows_ground_cast(Some(&free_skill)));
+        assert!(skill_allows_ground_cast(Some(&run_attack_skill)));
         assert!(!skill_allows_ground_cast(Some(&target_only_skill)));
         assert!(!skill_allows_ground_cast(Some(&aura_skill)));
         assert!(!skill_allows_ground_cast(Some(&non_attack_skill)));
@@ -6114,5 +6512,19 @@ mod tests {
         assert!(contains(bounds.1 - 2.0, -30.0), "right edge");
         assert!(!contains(bounds.1 + 15.0, -30.0), "outside right edge");
         assert!(!contains(0.0, -(label_y + 25.0)), "above label");
+    }
+
+    #[test]
+    fn melee_skip_frame_quantizes_onto_18fps_ticks() {
+        // Thương 90 (3 ticks = 0.167s) skips to 0/3, 1/3, 2/3
+        let dur_323 = 3.0 / hud_ui::GAME_FPS;
+        assert!((quantize_melee_anim_frac(0.15, dur_323, true) - 0.0).abs() < 1e-4);
+        assert!((quantize_melee_anim_frac(0.50, dur_323, true) - 1.0 / 3.0).abs() < 1e-4);
+        assert!((quantize_melee_anim_frac(0.90, dur_323, true) - 2.0 / 3.0).abs() < 1e-4);
+        // Chùy 90 (4 ticks) skips to 0/4, 1/4, 2/4, 3/4
+        let dur_325 = 4.0 / hud_ui::GAME_FPS + 0.025;
+        assert!((quantize_melee_anim_frac(0.60, dur_325, true) - 0.50).abs() < 1e-4);
+        // Ordinary attack (no melee blur) stays continuous
+        assert!((quantize_melee_anim_frac(0.60, 1.0, false) - 0.60).abs() < 1e-4);
     }
 }

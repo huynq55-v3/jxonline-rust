@@ -219,10 +219,27 @@ impl SkillMeta {
     /// and `Skills.txt` `CharAnimId` (`9` = `cdo_attack` / `攻击1`, `10` = `cdo_attack1` / `攻击2`,
     /// `11` = `cdo_magic` / `魔法`).
     pub fn cast_action(&self, equipped_ranged: bool, swing_seq: u32) -> crate::npcres::PlayerAction {
+        self.cast_action_mounted(equipped_ranged, false, swing_seq)
+    }
+
+    /// Same as [`Self::cast_action`], accounting for horseback weapon tables (`男主角骑马关联表.txt`,
+    /// where spear `Attack1` is `RideCut` (`HA01`) and `Attack2` is `RidePuncture` (`HA02`)).
+    pub fn cast_action_mounted(
+        &self,
+        equipped_ranged: bool,
+        mounted: bool,
+        swing_seq: u32,
+    ) -> crate::npcres::PlayerAction {
         use crate::npcres::PlayerAction;
         if self.is_aura || matches!(self.skill_style, 2 | 3) {
             return PlayerAction::Magic;
         }
+        // Mounted spear thrust skills with `HorseLimit != 1` (e.g. `142` Thâu Thiên Hoán Nhật):
+        // `男主角骑马关联表.txt` maps `Attack2` -> `RidePuncture` (`HA02`, đâm thương trên ngựa).
+        if mounted && self.eqt_limit == 3 && self.char_anim_id == 9 && self.horse_limit != 1 {
+            return PlayerAction::Attack2;
+        }
+        let is_basic = matches!(self.id, 1 | 2 | 53);
         // Đường Môn hidden-weapon skills (Phi Tiêu / Phi Đao / Tụ Tiễn) use `攻击1`/`攻击2` -> `暗器投掷` (MG01)
         let is_ranged_throw = matches!(self.eqt_limit, 100..=102)
             || (equipped_ranged
@@ -230,27 +247,24 @@ impl SkillMeta {
                 && self.char_anim_id != 14
                 && (self.is_physical || matches!(self.id, 1 | 2 | 53 | 45 | 54 | 249 | 250)));
         if is_ranged_throw {
-            return if swing_seq % 3 == 2 {
+            return if is_basic && swing_seq % 3 == 2 {
                 PlayerAction::Attack2
             } else {
                 PlayerAction::Attack
             };
         }
         match self.char_anim_id {
+            // Explicit `CharAnimId` in `Skills.txt` (`KNpc::CastSkill`):
+            // `9` = `cdo_attack` (Attack1), `10` = `cdo_attack1` (Attack2), `11` = `cdo_magic` (Magic).
+            // Only basic attacks (`1`, `2`, `53`) vary between Attack1/Attack2 across swings.
             9 => {
-                if swing_seq % 3 == 2 {
+                if is_basic && swing_seq % 3 == 2 {
                     PlayerAction::Attack2
                 } else {
                     PlayerAction::Attack
                 }
             }
-            10 => {
-                if swing_seq % 3 == 2 {
-                    PlayerAction::Attack
-                } else {
-                    PlayerAction::Attack2
-                }
-            }
+            10 => PlayerAction::Attack2,
             _ => {
                 // Weapon-bound ngoại công martial skills (e.g. Vô Tướng Trảm, Huyền Âm Trảm,
                 // Thiên Hạ Vô Cẩu, Ngạo Tuyết Tiêu Phong, Bổng Đả Ác Cẩu, Phong Hoa Tuyết Nguyệt)
@@ -261,7 +275,7 @@ impl SkillMeta {
                         || matches!(self.eqt_limit, 1..=5 | 100..=102)
                         || matches!(self.id, 85 | 155));
                 if weapon_strike {
-                    if swing_seq % 3 == 2 {
+                    if is_basic && swing_seq % 3 == 2 {
                         PlayerAction::Attack2
                     } else {
                         PlayerAction::Attack
@@ -300,14 +314,27 @@ impl SkillMeta {
         }
     }
 
-    /// `SkillStyle == 1` (`SKILL_SS_Melee`) with `MisslesForm == 12` (`Melee_ManyAttack`) and
-    /// `ChildSkillNum > 1` (e.g. `323` Truy Tinh 5 hits, `325` Truy Phong 3 hits, `318` Đạt Ma 2 hits,
-    /// `35` Dương Quan 3 hits, `41` Huyết Chiến 4 hits).
-    pub fn is_melee_many_attack(&self) -> bool {
-        self.skill_style == 1 && self.missles_form == 12 && self.child_skill_num > 1
+    /// `SkillStyle == 1` (`SKILL_SS_Melee`) with `MisslesForm == 11` (`KNpc::DoRunAttack`,
+    /// e.g. `40` Đoạn Hồn Thích): dashes toward target leaving character afterimages.
+    pub fn is_melee_run_attack(&self) -> bool {
+        self.skill_style == 1 && self.missles_form == 11
     }
 
-    /// Time between consecutive strikes during a `Melee_ManyAttack` combo, matching
+    /// `SkillStyle == 1` (`SKILL_SS_Melee`) with `MisslesForm == 12` (`KNpc::DoManyAttack`,
+    /// `0x0809bb10`), including both multi-hit (`323`, `41`, `35`, `30`, `318`) and single-strike
+    /// fast swings (`322`, `324`, `325`, `32`) whose frame count comes from `GetMissleGenerateTime`.
+    pub fn is_melee_do_many_attack(&self) -> bool {
+        self.skill_style == 1 && self.missles_form == 12
+    }
+
+    /// `SkillStyle == 1` (`SKILL_SS_Melee`) with `MisslesForm == 12` (`Melee_ManyAttack`) and
+    /// `ChildSkillNum > 1` (e.g. `323` Truy Tinh 5 hits, `318` Đạt Ma 2 hits,
+    /// `35` Dương Quan 3 hits, `41` Huyết Chiến 4 hits).
+    pub fn is_melee_many_attack(&self) -> bool {
+        self.is_melee_do_many_attack() && self.child_skill_num > 1
+    }
+
+    /// Base time between consecutive strikes during a `Melee_ManyAttack` combo, matching
     /// `KNpc::DoManyAttack` (`0x0809bb10`) and `KSkill::GetMissleGenerateTime` (`0x08100bd0`).
     pub fn melee_combo_interval_secs(&self) -> f32 {
         let wait = self.wait_time.max(0);
@@ -318,6 +345,34 @@ impl SkillMeta {
         }
         .max(1);
         ticks as f32 / GAME_FPS
+    }
+
+    /// Total cycle duration in seconds for `KNpc::DoManyAttack` (`0x0809bb10`,
+    /// `SkillStyle == 1 && MisslesForm == 12`), matching server `SkillDef::many_attack_total_frames()`
+    /// (`sum_{step=0..child_skill_num} max(GetMissleGenerateTime(step), 1) / 18.0`).
+    pub fn melee_many_attack_total_secs(&self) -> f32 {
+        let count = self.child_skill_num.max(1);
+        let wait = self.wait_time.max(0);
+        let gen = self.msls_generate_data.max(0);
+        let total_ticks: i32 = (0..count)
+            .map(|step| {
+                match self.msls_generate {
+                    1 => wait + gen,
+                    2 => wait + step * gen,
+                    _ => wait,
+                }
+                .max(1)
+            })
+            .sum();
+        total_ticks.max(1) as f32 / GAME_FPS
+    }
+
+    /// Per-strike duration for `KNpc::DoManyAttack` (`0x0809bb10`), matching `GetMissleGenerateTime`
+    /// directly (unscaled by `attack_speed` in `jx_linux_y`, so client animation and `attack_cd`
+    /// stay locked to the server's `PendingMeleeStrike` and `action_ready_frame` with zero
+    /// `fail too_fast` hitches even under `+attack_speed` buffs like Thiên Vương Chiến Ý).
+    pub fn melee_combo_step_secs(&self, _attack_speed: i32) -> f32 {
+        self.melee_combo_interval_secs().clamp(0.055, 0.56)
     }
 
     /// VLOFFLINE Lua-exact `skill_misslenum_v` scaling by skill level.
@@ -1491,7 +1546,8 @@ pub struct HudActions {
     pub open_system_menu: bool,
     pub open_shop: bool,
     pub use_potion: Option<u8>,
-    pub pending_missiles: Vec<(u16, Option<i32>, Vec2, Vec2)>,
+    /// `(skill_id, explicit_level, from_scene, to_scene, initial_delay_secs)`
+    pub pending_missiles: Vec<(u16, Option<i32>, Vec2, Vec2, f32)>,
     /// Casts whose missiles come from the server: only the cast sound and effect are shown.
     pub pending_cast_effects: Vec<(u16, Vec2, Vec2)>,
     pub pending_hit_impacts: Vec<(u16, Vec2)>,

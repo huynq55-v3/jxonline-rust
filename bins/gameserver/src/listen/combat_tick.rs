@@ -1703,6 +1703,8 @@ pub(crate) struct PendingMeleeStrike {
     pub child_skill_id: u16,
     pub skill_lv: i32,
     pub target_npc_id: u32,
+    /// Optional PvP target account name; when set, each strike tracks that player's live position.
+    pub target_player: Option<String>,
     pub aim_x: i32,
     pub aim_y: i32,
     pub fire_tick: u64,
@@ -1738,7 +1740,7 @@ pub(super) fn tick_pending_melee(world: &World, now: u64) {
             let root = world.root.lock().expect("root");
             child_def.resolved_at_level(&root, s.skill_lv)
         };
-        let (lx, ly, player_ar, prev_temps, eval_dmg) = {
+        let (lx, ly, player_ar, prev_temps, eval_dmg, pvp_target_pos) = {
             let accounts = world.accounts.lock().expect("accounts");
             let Some(role) = accounts.get(&s.acct).and_then(|a| a.role.as_ref()) else {
                 continue;
@@ -1746,6 +1748,13 @@ pub(super) fn tick_pending_melee(world: &World, now: u64) {
             if role.stats.is_dead() || role.world != s.world_id {
                 continue;
             }
+            let pvp_target_pos = s.target_player.as_deref().and_then(|tgt_acct| {
+                accounts
+                    .get(tgt_acct)
+                    .and_then(|a| a.role.as_ref())
+                    .filter(|r| !r.stats.is_dead() && r.world == s.world_id)
+                    .map(|r| (r.x, r.y))
+            });
             let prev_temps = [
                 role.stats.task_temps.get(&28).copied().unwrap_or(0),
                 role.stats.task_temps.get(&29).copied().unwrap_or(0),
@@ -1771,9 +1780,18 @@ pub(super) fn tick_pending_melee(world: &World, now: u64) {
                 s.seed ^ 0x5A5A,
             );
             role.stats.snapshot_equip_elem_damage(&mut ev);
-            (role.x, role.y, apply_curse_ar_snapshot(role.stats.attack_rating_snapshot(), &role.status, now), prev_temps, ev)
+            (
+                role.x,
+                role.y,
+                apply_curse_ar_snapshot(role.stats.attack_rating_snapshot(), &role.status, now),
+                prev_temps,
+                ev,
+                pvp_target_pos,
+            )
         };
-        let (tx, ty, target_opt) = {
+        let (tx, ty, target_opt) = if let Some((px, py)) = pvp_target_pos {
+            (px, py, None)
+        } else if s.target_npc_id != 0 {
             let npcs = world.npcs.lock().expect("npcs");
             match npcs.iter().find(|n| {
                 n.id == s.target_npc_id && n.world == s.world_id && !n.state.is_dead()
@@ -1781,6 +1799,8 @@ pub(super) fn tick_pending_melee(world: &World, now: u64) {
                 Some(npc) => (npc.x, npc.y, Some(npc.id)),
                 None => (s.aim_x, s.aim_y, None),
             }
+        } else {
+            (s.aim_x, s.aim_y, None)
         };
         spawn_skill_missiles(
             world,

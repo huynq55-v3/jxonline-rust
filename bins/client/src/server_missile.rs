@@ -194,8 +194,11 @@ pub(crate) fn tick_server_missiles(
         *map = form.spawn.map(|s| s.0);
     }
 
-    // Many missiles can start or hit in one frame (a trap blast has 16): one sound is enough.
+    // Many missiles can start or hit in one frame (a trap blast has 16, or 3 wall missiles of
+    // Phá Thiên Trảm `326` hitting the same target): one sound and one burst per cell is enough.
     let mut sounds = std::collections::BTreeSet::new();
+    let mut impact_cells = std::collections::HashSet::<(&str, i32, i32)>::new();
+    let burst_cell = |at: Vec2| ((at.x / 32.0).round() as i32, (at.y / 32.0).round() as i32);
     for op in std::mem::take(&mut remote.missile_ops) {
         match op {
             MissileOp::New(new) => {
@@ -236,17 +239,27 @@ pub(crate) fn tick_server_missiles(
                 let effect = match reason {
                     EndReason::Gone => None,
                     EndReason::Hit => collide_effect(def).or_else(|| vanish_effect(def)),
+                    // Original JX1 (`KMissle::OnVanish`): `AnimFile4` (`collide_spr`) only plays on
+                    // actual hits (`EndReason::Hit` / `MissileOp::Pierce`), never on `Expire` when
+                    // `AnimFile3` (`vanish_spr`) is empty (prevents 326 Đao 90 spawning 3 missed
+                    // slashes or 327 Thương 90 doubling its hit burst on expire).
                     EndReason::Expire => vanish_effect(def),
                 };
                 if let Some((spr, info, snd)) = effect {
-                    spawn_impact_burst(&mut commands, &files, spr, info, at, end_height);
+                    let (cx, cy) = burst_cell(at);
+                    if impact_cells.insert((spr, cx, cy)) {
+                        spawn_impact_burst(&mut commands, &files, spr, info, at, end_height);
+                    }
                     sounds.insert(snd);
                 }
             }
             MissileOp::Pierce { skill_id, at } => {
                 let Some(def) = missles.for_skill(&skills, skill_id) else { continue };
                 if let Some((spr, info, _)) = collide_effect(def) {
-                    spawn_impact_burst(&mut commands, &files, spr, info, at, def.height);
+                    let (cx, cy) = burst_cell(at);
+                    if impact_cells.insert((spr, cx, cy)) {
+                        spawn_impact_burst(&mut commands, &files, spr, info, at, def.height);
+                    }
                 }
                 sounds.insert(&def.collide_snd);
             }
