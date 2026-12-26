@@ -61,6 +61,12 @@ const BOT_NAMES: &[&str] = &[
     "PhongVan",
 ];
 
+/// Match client `npcres::dir8_from_screen(vx, vy_screen)` exactly (where `vy_screen = dy / 2.0`).
+fn dir8_from_delta(dx: f64, dy: f64) -> u8 {
+    let angle = (-dx).atan2(dy * 0.5).rem_euclid(std::f64::consts::TAU);
+    (((angle / std::f64::consts::TAU) * 8.0).round() as u8) % 8
+}
+
 /// Compute a spread-out scene coordinate around `(cx, cy)` so bots don't stack on one pixel.
 fn spread_spawn_pos(cx: i32, cy: i32, index: usize) -> (i32, i32) {
     let golden_angle = 2.399_963_229_728_653_f64;
@@ -424,7 +430,7 @@ impl SimbotHost {
                 if rank >= desired_online || !real_worlds.contains(&bot.world) {
                     continue;
                 }
-                if (now + bot.bot_id as u64) % 6 != 0 {
+                if (now + bot.bot_id as u64) % 2 != 0 {
                     continue;
                 }
                 let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
@@ -462,13 +468,12 @@ impl SimbotHost {
                     let dx = (tx - rx) as f64;
                     let dy = (ty - ry) as f64;
                     let dist = dx.hypot(dy);
-                    let dir = ((((-dy).atan2(dx) + std::f64::consts::PI) / std::f64::consts::FRAC_PI_4)
-                        .round() as u8)
-                        % 8;
+                    let dir = dir8_from_delta(dx, dy);
                     if dist > 105.0 {
-                        // Smooth 6-tick (~0.33s) step proportional to run speed to avoid teleporting.
-                        let rs = role.stats.run_speed.max(8);
-                        let step = ((rs as f64) * 2.5).clamp(16.0, 28.0).min(dist - 80.0).max(8.0);
+                        // Exact match to client `hud_ui::scene_step` at 9 Hz (2 ticks per update):
+                        // moves `rs * 2` scene pixels so client catchup stays 1.0 (zero rubber-banding).
+                        let rs = role.stats.run_speed.max(10);
+                        let step = ((rs * 2) as f64).min(dist - 80.0).max(1.0);
                         let nx = rx + (dx / dist * step).round() as i32;
                         let ny = ry + (dy / dist * step).round() as i32;
                         role.x = nx;
