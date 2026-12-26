@@ -4927,30 +4927,140 @@ fn test_skill_40_run_attack_mana_once_range_speed_and_jump_rejected() {
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn test_skill_40_ground_cast_dashes_without_target() {
     let Some(world) = world_for_missiles() else { return };
+    let make_weapon = || crate::item::ItemInstance {
+        uid: 9040,
+        name: "Spear".into(),
+        genre: 0,
+        detail: 0,
+        particular: 3,
+        series: 0,
+        level: 1,
+        req_level: 1,
+        req_sex: None,
+        req_str: 0,
+        req_dex: 0,
+        req_vit: 0,
+        req_eng: 0,
+        req_series: None,
+        req_faction: None,
+        quality: 0,
+        price: 100,
+        count: 1,
+        min_dmg: 20,
+        max_dmg: 30,
+        defense: 0,
+        attack_rating_pct: 0,
+        durability: 100,
+        max_durability: 100,
+        width: 1,
+        height: 4,
+        grid_tab: 0,
+        gold_id: 0,
+        ma_levels: [0; 6],
+        gold_set_id: 0,
+        gold_set_total: 0,
+        magic_level_sum: 0,
+        base_price: 0,
+        grid_x: 0,
+        grid_y: 0,
+        obj_idx: 0,
+        icon: String::new(),
+        magic: Vec::new(),
+        magic_times: Vec::new(),
+    };
     {
         let mut accounts = world.accounts.lock().unwrap();
         let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
         role.world = 53;
-        role.x = FLY_ORIGIN.0;
-        role.y = FLY_ORIGIN.1;
         role.stats.faction = "天王帮".into();
         role.stats.level = 50;
         role.stats.fight_state = 1;
-        role.stats.life_max = 500;
-        role.stats.life = 500;
+        role.stats.life_max = 5000;
+        role.stats.life = 5000;
         role.stats.mana_max = 500;
         role.stats.mana = 500;
+        role.stats.equipped[2] = Some(make_weapon());
         role.stats.skills.push(crate::player::PlayerSkill { id: 40, level: 1, exp: 0 });
     }
-    let resp = run_cmd(&world, &format!("cast 40 {} {}", FLY_ORIGIN.0 + 180, FLY_ORIGIN.1));
-    assert!(resp.contains("ok cast 40"), "resp={resp}");
-    let accounts = world.accounts.lock().unwrap();
-    let role = accounts.get("acc").unwrap().role.as_ref().unwrap();
-    assert_eq!(role.stats.life, 490, "ground cast 40 deducts HP cost once");
-    assert!(role.x > FLY_ORIGIN.0 + 120, "ground cast 40 dashes toward cursor, x={}", role.x);
-    let pending = world.pending_melee.lock().unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].child_skill_id, 224);
+
+    // Check all 4 cardinal directions (East, West, South, North):
+    // both exact-landing (`180px <= 352px`) and child missile `224` heading must match the dash direction.
+    let cases: &[(&str, i32, i32, f64, f64)] = &[
+        ("east", 180, 0, 1.0, 0.0),
+        ("west", -180, 0, -1.0, 0.0),
+        ("south", 0, 180, 0.0, 1.0),
+        ("north", 0, -180, 0.0, -1.0),
+    ];
+    for (idx, &(label, dx, dy, ex, ey)) in cases.iter().enumerate() {
+        let tick = 100 + (idx as u64) * 100;
+        world.frames.store(tick, Ordering::Relaxed);
+        world.missiles.lock().unwrap().clear();
+        world.pending_melee.lock().unwrap().clear();
+        let prev_hp = {
+            let mut accounts = world.accounts.lock().unwrap();
+            let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+            role.x = FLY_ORIGIN.0;
+            role.y = FLY_ORIGIN.1;
+            role.reset_action_timers();
+            role.stats.life
+        };
+        let resp = run_cmd(&world, &format!("cast 40 {} {}", FLY_ORIGIN.0 + dx, FLY_ORIGIN.1 + dy));
+        assert!(resp.contains("ok cast 40"), "{label}: resp={resp}");
+        {
+            let accounts = world.accounts.lock().unwrap();
+            let role = accounts.get("acc").unwrap().role.as_ref().unwrap();
+            assert_eq!(role.stats.life, prev_hp - 10, "{label}: deducts HP cost once");
+            if dx != 0 {
+                assert_eq!((role.x - FLY_ORIGIN.0).signum(), dx.signum(), "{label}: dashed x={}", role.x);
+            }
+            if dy != 0 {
+                assert_eq!((role.y - FLY_ORIGIN.1).signum(), dy.signum(), "{label}: dashed y={}", role.y);
+            }
+        }
+        let fire_tick = {
+            let pending = world.pending_melee.lock().unwrap();
+            assert_eq!(pending.len(), 1, "{label}: one child strike");
+            assert_eq!(pending[0].child_skill_id, 224);
+            pending[0].fire_tick
+        };
+        combat_tick::tick_pending_melee(&world, fire_tick);
+        let missiles = world.missiles.lock().unwrap();
+        assert_eq!(missiles.len(), 1, "{label}: child 224 spawned");
+        let m = &missiles[0];
+        assert_eq!(m.skill_id, 224);
+        let speed = (m.vx * m.vx + m.vy * m.vy).sqrt();
+        assert!(speed > 10.0, "{label}: speed={speed}");
+        assert!(
+            (m.vx / speed - ex).abs() < 0.05 && (m.vy / speed - ey).abs() < 0.05,
+            "{label}: missile velocity ({:.2}, {:.2}) did not match expected dir ({ex}, {ey})",
+            m.vx,
+            m.vy
+        );
+    }
+
+    // Equipment abrasion (`KNpc::DoSkill` `0x0809c320`): repeated ground-cast 40 wears down weapon durability.
+    let start_dur = world.accounts.lock().unwrap().get("acc").unwrap().role.as_ref().unwrap().stats.equipped[2]
+        .as_ref()
+        .unwrap()
+        .durability;
+    for i in 0..80u64 {
+        world.frames.store(1000 + i * 50, Ordering::Relaxed);
+        world.pending_melee.lock().unwrap().clear();
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+            role.x = FLY_ORIGIN.0;
+            role.y = FLY_ORIGIN.1;
+            role.reset_action_timers();
+        }
+        let resp = run_cmd(&world, &format!("cast 40 {} {}", FLY_ORIGIN.0 + 180, FLY_ORIGIN.1));
+        assert!(resp.contains("ok cast 40"));
+    }
+    let end_dur = world.accounts.lock().unwrap().get("acc").unwrap().role.as_ref().unwrap().stats.equipped[2]
+        .as_ref()
+        .unwrap()
+        .durability;
+    assert!(end_dur < start_dur, "ground cast 40 must abrade weapon durability: {end_dur} vs {start_dur}");
 }
 
 #[test]

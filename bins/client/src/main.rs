@@ -134,8 +134,6 @@ pub(crate) struct JumpMotion {
     elapsed: f32,
     duration: f32,
     peak_height: f32,
-    /// Optional strike animation + facing direction triggered right when a flat dash (`DoRunAttack`) lands.
-    post_action: Option<(PlayerAction, usize)>,
 }
 
 impl JumpMotion {
@@ -1367,7 +1365,6 @@ fn network(
                     elapsed: 0.0,
                     duration: dur_ms as f32 / 1000.0,
                     peak_height: peak_h,
-                    post_action: None,
                 },
                 dir,
             ));
@@ -3052,7 +3049,6 @@ fn walk(
                                 elapsed: 0.0,
                                 duration,
                                 peak_height,
-                                post_action: None,
                             });
                             if is_blink {
                                 actions.pending_missiles.push((710, None, start, end, 0.0));
@@ -3533,14 +3529,6 @@ fn walk(
             p.jump = Some(jm);
         } else {
             p.anim_t = 0.0;
-            if let Some((post_act, post_dir)) = jm.post_action {
-                p.dir = post_dir;
-                p.attack_anim_action = Some(post_act);
-                p.attack_anim_t = 0.24;
-                p.attack_anim_dur = 0.24;
-                p.attack_anim_init = false;
-                p.pending_oneshot_sfx = Some(post_act);
-            }
             let _ = net.tx.send(format!("move {} {} stand", p.pos.x as i32, p.pos.y as i32));
         }
     } else if p.attack_anim_t > 0.0 {
@@ -5635,7 +5623,6 @@ fn sync_remote_players(
                         elapsed: 0.0,
                         duration: dash_dur,
                         peak_height: 0.0,
-                        post_action: None,
                     });
                 } else if act != PlayerAction::Hurt || p.attack_anim_t <= 0.0 {
                     if is_many_attack && act != PlayerAction::Hurt {
@@ -5738,7 +5725,6 @@ fn sync_remote_players(
                             elapsed: 0.0,
                             duration: dash_dur,
                             peak_height: 0.0,
-                            post_action: None,
                         });
                     } else {
                         if is_many_attack && act != PlayerAction::Hurt {
@@ -6063,10 +6049,6 @@ fn animate_remote_players(
             if u >= 1.0 {
                 m.render_pos = jm.end;
                 m.target_pos = jm.end;
-                if let Some((post_act, post_dir)) = jm.post_action {
-                    m.dir = post_dir;
-                    m.action_anim = Some((post_act, 0.0, 0.24));
-                }
             } else {
                 m.jump = Some(jm);
             }

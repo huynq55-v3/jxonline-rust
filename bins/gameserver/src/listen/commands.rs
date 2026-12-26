@@ -4312,6 +4312,12 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
                 role.commit_skill_timers(&world.player_tables, skill_id, now);
+                let abrade_seed = now ^ ((skill_id as u64) << 12) ^ (lx as u64) ^ 0x4142_5241;
+                let (worn, notices) = role.stats.abrade_equipped(AbradeKind::Attack, abrade_seed);
+                if worn {
+                    role.inv_dirty = true;
+                    role.pending_msgs.extend(notices);
+                }
                 role.dir = cdir;
                 role.x = lx;
                 role.y = ly;
@@ -4338,6 +4344,17 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 push_to_world_others_locked(&accounts, world, "", cworld, &cast_line);
                 drop(accounts);
                 if let Some(child) = d.melee_child_skill(&world.player_tables) {
+                    // `KNpc::OnRunAttack` (`0x0809b880`) aims the child skill at `m_DesX/m_DesY` (`tx, ty`).
+                    // When the dash lands right on `(tx, ty)`, extrapolate forward along the dash direction
+                    // (or facing direction `cdir`) so the child missile keeps the dash heading instead of
+                    // collapsing to angle 0 (east).
+                    let (aim_x, aim_y) = if tx != lx || ty != ly {
+                        (tx, ty)
+                    } else if lx != cx || ly != cy {
+                        (lx + (lx - cx), ly + (ly - cy))
+                    } else {
+                        point_ahead(lx, ly, cdir, 64.0)
+                    };
                     let base_seed = now ^ ((skill_id as u64) << 12) ^ (lx as u64);
                     let delay = dash_frames + d.missle_generate_time(0, base_seed) as u64 + 2;
                     world.pending_melee.lock().expect("pending_melee").push(PendingMeleeStrike {
@@ -4347,8 +4364,8 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         skill_lv: lv,
                         target_npc_id: 0,
                         target_player: None,
-                        aim_x: lx,
-                        aim_y: ly,
+                        aim_x,
+                        aim_y,
                         fire_tick: now + delay,
                         seed: base_seed,
                     });

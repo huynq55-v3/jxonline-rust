@@ -234,9 +234,9 @@ impl SkillMeta {
         if self.is_aura || matches!(self.skill_style, 2 | 3) {
             return PlayerAction::Magic;
         }
-        // Mounted spear thrust skills (e.g. Truy Tinh `323`, Hồi Phong `30`, Huyết Chiến `41`):
-        // `男主角骑马关联表.txt` maps `Attack2` -> `RidePuncture` (`HA02`, đâm thương).
-        if mounted && self.eqt_limit == 3 && self.char_anim_id == 9 {
+        // Mounted spear thrust skills with `HorseLimit != 1` (e.g. `142` Thâu Thiên Hoán Nhật):
+        // `男主角骑马关联表.txt` maps `Attack2` -> `RidePuncture` (`HA02`, đâm thương trên ngựa).
+        if mounted && self.eqt_limit == 3 && self.char_anim_id == 9 && self.horse_limit != 1 {
             return PlayerAction::Attack2;
         }
         let is_basic = matches!(self.id, 1 | 2 | 53);

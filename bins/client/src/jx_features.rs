@@ -4476,11 +4476,12 @@ mod tests {
         assert!((skills.0[&322].melee_many_attack_total_secs() - 5.0 / 18.0).abs() < 0.005);
         assert!((skills.0[&324].melee_many_attack_total_secs() - 5.0 / 18.0).abs() < 0.005);
         assert!((skills.0[&41].melee_many_attack_total_secs() - 16.0 / 18.0).abs() < 0.005);
-        // Explicit CharAnimId=9 (323 Truy Tinh) / CharAnimId=10 (35 Dương Quan) must not randomly flip pose.
-        // Mounted spear thrust skills (eqt_limit=3, CharAnimId=9) use Attack2 (`RidePuncture` / `HA02`).
+        // Explicit CharAnimId=9 (323 Truy Tinh, 142 Thâu Thiên Hoán Nhật) / CharAnimId=10 (35 Dương Quan)
+        // must not randomly flip pose. Mounted spear thrust skills with `HorseLimit != 1` (e.g. `142`)
+        // use Attack2 (`RidePuncture` / `HA02`), whereas `323` (`HorseLimit = 1`) stays `Attack`.
         for seq in 0..6u32 {
             assert_eq!(skills.0[&323].cast_action(false, seq), crate::npcres::PlayerAction::Attack);
-            assert_eq!(skills.0[&323].cast_action_mounted(false, true, seq), crate::npcres::PlayerAction::Attack2);
+            assert_eq!(skills.0[&142].cast_action_mounted(false, true, seq), crate::npcres::PlayerAction::Attack2);
             assert_eq!(skills.0[&35].cast_action(false, seq), crate::npcres::PlayerAction::Attack2);
         }
         assert_eq!(skills.0[&325].child_skill_num, 1);
