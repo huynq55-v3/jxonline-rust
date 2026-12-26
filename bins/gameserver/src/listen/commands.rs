@@ -3705,7 +3705,7 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     #[cfg(feature = "simbot")]
                     Some(ActiveDialog::Select { script, .. }) if script == "simbot_card" => {
                         drop(accounts);
-                        let resp = crate::simbot::bot_card::handle_bot_card_action(world, idx);
+                        let resp = crate::simbot::bot_card::handle_bot_card_action(world, &name, idx);
                         return format!("dlg_close\nmsg {resp}\nok dlg\n");
                     }
                     Some(ActiveDialog::AdminCard(dialog)) => {

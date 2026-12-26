@@ -226,6 +226,7 @@ pub fn open_dialog_reply(role: &mut crate::listen::Role) -> String {
         ("Xem sổ cái kinh tế".to_string(), "5".to_string()),
         ("Bật Simbot".to_string(), "6".to_string()),
         ("Tắt Simbot".to_string(), "7".to_string()),
+        ("Mời 1 bot lập tổ đội (PT)".to_string(), "8".to_string()),
         ("Thoát".to_string(), "close".to_string()),
     ];
     let mut out = String::from("dlg_text Thẻ Simbot - Điều khiển bot giả lập\n");
@@ -241,7 +242,7 @@ pub fn open_dialog_reply(role: &mut crate::listen::Role) -> String {
 }
 
 /// Execute a Bot Card menu option by index (reusing `simbot::handle_gm_command`).
-pub fn handle_bot_card_action(world: &World, option: usize) -> String {
+pub fn handle_bot_card_action(world: &World, caller_acct: &str, option: usize) -> String {
     match option {
         0 => crate::simbot::handle_gm_command(world, "status"),
         1 => crate::simbot::handle_gm_command(world, "gather 10"),
@@ -251,10 +252,42 @@ pub fn handle_bot_card_action(world: &World, option: usize) -> String {
         5 => crate::simbot::handle_gm_command(world, "ledger"),
         6 => crate::simbot::handle_gm_command(world, "on"),
         7 => crate::simbot::handle_gm_command(world, "off"),
-        8 => "Đã đóng Thẻ Simbot.".to_string(),
-        _ => "ok bot_card menu: 0=status 1=gather 2=scatter 3=say 4=where 5=ledger 6=on 7=off 8=close"
+        8 => invite_nearest_bot_to_party(world, caller_acct),
+        9 => "Đã đóng Thẻ Simbot.".to_string(),
+        _ => "ok bot_card menu: 0=status 1=gather 2=scatter 3=say 4=where 5=ledger 6=on 7=off 8=pt 9=close"
             .to_string(),
     }
+}
+
+/// Invite the first online bot into `caller_acct`'s party (creating one if needed).
+pub fn invite_nearest_bot_to_party(world: &World, caller_acct: &str) -> String {
+    let bot_key = {
+        let accounts = world.accounts.lock().expect("accounts");
+        accounts
+            .iter()
+            .find_map(|(k, a)| a.role.as_ref().is_some_and(|r| r.is_simbot).then(|| k.clone()))
+    };
+    let Some(bot_key) = bot_key else {
+        return "fail no_bots_online".to_string();
+    };
+    let has_team = {
+        let accounts = world.accounts.lock().expect("accounts");
+        accounts
+            .get(caller_acct)
+            .and_then(|a| a.role.as_ref())
+            .is_some_and(|r| r.team_id != 0)
+    };
+    if !has_team {
+        let mut empty = "".split_whitespace();
+        let _ = crate::team::command(world, caller_acct, "create", &mut empty);
+    }
+    let bot_hash = crate::team::fnv1a(&bot_key).to_string();
+    let mut inv_args = bot_hash.split_whitespace();
+    let inv_res = crate::team::command(world, caller_acct, "invite", &mut inv_args);
+    let caller_hash = crate::team::fnv1a(caller_acct).to_string();
+    let mut acc_args = caller_hash.split_whitespace();
+    let acc_res = crate::team::command(world, &bot_key, "accept", &mut acc_args);
+    format!("ok simbot pt bot={bot_key} invite=[{}] accept=[{}]", inv_res.trim(), acc_res.trim())
 }
 
 /// Detect call-to-action phrases in global/near chat (e.g. "lại đây solo", "lập đội", "pt")

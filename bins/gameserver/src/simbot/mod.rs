@@ -424,7 +424,7 @@ impl SimbotHost {
                 if rank >= desired_online || !real_worlds.contains(&bot.world) {
                     continue;
                 }
-                if (now + bot.bot_id as u64) % 18 != 0 {
+                if (now + bot.bot_id as u64) % 6 != 0 {
                     continue;
                 }
                 let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
@@ -462,11 +462,13 @@ impl SimbotHost {
                     let dx = (tx - rx) as f64;
                     let dy = (ty - ry) as f64;
                     let dist = dx.hypot(dy);
-                    let dir = (((dy.atan2(dx) + std::f64::consts::PI) / std::f64::consts::FRAC_PI_4)
+                    let dir = ((((-dy).atan2(dx) + std::f64::consts::PI) / std::f64::consts::FRAC_PI_4)
                         .round() as u8)
                         % 8;
-                    if dist > 110.0 {
-                        let step = 48.0_f64.min(dist);
+                    if dist > 105.0 {
+                        // Smooth 6-tick (~0.33s) step proportional to run speed to avoid teleporting.
+                        let rs = role.stats.run_speed.max(8);
+                        let step = ((rs as f64) * 2.5).clamp(16.0, 28.0).min(dist - 80.0).max(8.0);
                         let nx = rx + (dx / dist * step).round() as i32;
                         let ny = ry + (dy / dist * step).round() as i32;
                         role.x = nx;
@@ -475,21 +477,30 @@ impl SimbotHost {
                         role.stats.move_state = MoveState::Run;
                         bot.x = nx;
                         bot.y = ny;
-                        let rs = role.stats.run_speed.max(8);
                         live_pushes.push((
                             key,
                             rw,
                             format!("pmove {hash} {nx} {ny} run {rs} {dir}\n"),
                         ));
-                    } else {
+                    } else if now.saturating_sub(role.last_combat_tick) >= 18 {
+                        // Stop cleanly before swinging, with a realistic 1s attack cadence.
+                        let rs = role.stats.run_speed.max(8);
+                        if role.stats.move_state != MoveState::Stand {
+                            role.stats.move_state = MoveState::Stand;
+                            live_pushes.push((
+                                key.clone(),
+                                rw,
+                                format!("pmove {hash} {rx} {ry} stand {rs} {dir}\n"),
+                            ));
+                        }
+                        role.last_combat_tick = now;
                         let dmg = (role.stats.level * 6 + 18).max(12);
                         let skill_id = bot.skills.first().map(|s| s.id).unwrap_or(53);
                         role.dir = dir;
-                        role.stats.move_state = MoveState::Stand;
                         live_pushes.push((
                             key.clone(),
                             rw,
-                            format!("pcast {hash} attack {dir} {skill_id} 400 {rx} {ry} {tx} {ty} srv\n"),
+                            format!("pcast {hash} attack {dir} {skill_id} 550 {rx} {ry} {tx} {ty} srv\n"),
                         ));
                         let npc = &mut npcs[nidx];
                         npc.hp = (npc.hp - dmg).max(0);
