@@ -661,6 +661,16 @@ impl SimbotHost {
             }
         }
 
+        // Auto-accept any pending party invites sent to bots.
+        if now % 6 == 0 {
+            let pending = world.teams.lock().expect("teams").pending_simbot_invites();
+            for (bot_key, inviter_acct) in pending {
+                let inviter_hash = crate::team::fnv1a(&inviter_acct).to_string();
+                let mut args = inviter_hash.split_whitespace();
+                let _ = crate::team::command(world, &bot_key, "accept", &mut args);
+            }
+        }
+
         // Lively market chatter: vendor/trade spam every ~8s when a real player is online.
         if !real_worlds.is_empty() && now > 0 && now % (18 * 8) == 0 {
             let ctx = match (now / (18 * 8)) % 4 {
