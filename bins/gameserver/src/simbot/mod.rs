@@ -3,13 +3,16 @@
 //! Keeps bot roles strictly isolated from `goddess` and `bishop` via
 //! `Role.is_simbot == true` and the `simbot:` account prefix.
 
-use std::collections::HashSet;
+pub mod adapter;
+
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jx_simbot::{
-    utc_day_index, ActivityKind, BotProfile, BotSnapshot, FileSimbotStore, SimbotConfig,
-    SimbotStore,
+    circadian_target, classify_lod, plan_active_tick, plan_background_tick, should_run_active_slot,
+    should_run_background_tick, utc_day_index, ActivityKind, BotProfile, BotRuntime, BotSnapshot,
+    FileSimbotStore, LodCounts, LodTier, SimbotConfig, SimbotStore,
 };
 
 use crate::listen::{Account, Role, World};
@@ -24,6 +27,8 @@ pub struct SimbotHost {
     store: FileSimbotStore,
     pub snapshot: BotSnapshot,
     pub spawned_accounts: HashSet<String>,
+    pub runtimes: HashMap<u32, BotRuntime>,
+    pub last_lod: LodCounts,
     last_save_tick: u64,
     dirty: bool,
 }
@@ -72,6 +77,8 @@ impl SimbotHost {
             store,
             snapshot,
             spawned_accounts: HashSet::new(),
+            runtimes: HashMap::new(),
+            last_lod: LodCounts::default(),
             last_save_tick: 0,
             dirty: false,
         }
@@ -236,10 +243,13 @@ impl SimbotHost {
 
     pub fn status_line(&self) -> String {
         format!(
-            "ok simbot enabled={} online={} target={} db_bots={} daily_out={} cap={}",
+            "ok simbot enabled={} online={} target={} active={} bg={} parked={} db_bots={} daily_out={} cap={}",
             self.config.enabled,
             self.spawned_accounts.len(),
             self.config.target_online,
+            self.last_lod.active,
+            self.last_lod.background,
+            self.last_lod.parked,
             self.snapshot.bots.len(),
             self.snapshot.global_daily_silver_out,
             self.config.economy.daily_global_silver_outflow_cap
@@ -251,6 +261,7 @@ impl SimbotHost {
             if !self.spawned_accounts.is_empty() {
                 self.despawn_all(world);
             }
+            self.last_lod = LodCounts::default();
             return;
         }
         let now_unix = SystemTime::now()
@@ -263,7 +274,78 @@ impl SimbotHost {
         {
             self.dirty = true;
         }
-        self.reconcile_online(world, self.config.target_online);
+        let utc_hour = ((now_unix / 3600) % 24) as u8;
+        let desired_online = circadian_target(
+            utc_hour,
+            self.config.online_min,
+            self.config.online_max,
+            self.config.target_online,
+            self.config.circadian_waves,
+        );
+        self.reconcile_online(world, desired_online);
+
+        let real_worlds = adapter::collect_real_player_worlds(world);
+        let mut counts = LodCounts::default();
+        let bg_interval = self.config.lod_background_interval_ticks;
+        let exp_mult = self.config.exp_rate_multiplier;
+        let bands = &self.config.train_maps;
+        let archetypes = &self.config.archetypes;
+
+        // Collect pending actions without holding `accounts` across brain evaluation.
+        let mut actions = Vec::new();
+        for (rank, bot) in self.snapshot.bots.iter().enumerate() {
+            let tier = classify_lod(bot.world, rank, desired_online, &real_worlds);
+            counts.record(tier);
+            let rt = self.runtimes.entry(bot.bot_id).or_insert_with(|| BotRuntime {
+                bot_id: bot.bot_id,
+                lod: tier,
+                last_tick: 0,
+                last_background_tick: 0,
+                last_chat_tick: 0,
+            });
+            rt.lod = tier;
+            match tier {
+                LodTier::Parked => continue,
+                LodTier::Active => {
+                    if !should_run_active_slot(bot.bot_id, now, 3) {
+                        continue;
+                    }
+                    rt.last_tick = now;
+                    let arch = archetypes.iter().find(|a| a.id == bot.archetype);
+                    let action = plan_active_tick(
+                        bot.level,
+                        bot.world,
+                        bot.state,
+                        bands,
+                        arch,
+                        &bot.skills,
+                    );
+                    if action != jx_simbot::BotAction::None {
+                        actions.push((rank, action));
+                    }
+                }
+                LodTier::Background => {
+                    if !should_run_background_tick(now, rt.last_background_tick, bg_interval) {
+                        continue;
+                    }
+                    rt.last_background_tick = now;
+                    let action = plan_background_tick(bot.level, bot.world, bot.state, bands);
+                    if action != jx_simbot::BotAction::None {
+                        actions.push((rank, action));
+                    }
+                }
+            }
+        }
+        self.last_lod = counts;
+
+        for (rank, action) in actions {
+            if let Some(profile) = self.snapshot.bots.get_mut(rank) {
+                let key = format!("{BOT_ACCOUNT_PREFIX}{}", profile.bot_id);
+                adapter::apply_bot_action(world, &key, profile, action, exp_mult);
+                self.dirty = true;
+            }
+        }
+
         if self.dirty
             && now.saturating_sub(self.last_save_tick) >= self.config.save_interval_ticks
         {
@@ -435,6 +517,175 @@ mod tests {
         assert!(!accounts["real_acc"].role.as_ref().unwrap().is_simbot);
         drop(accounts);
         assert!(dir.join("bots.json").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn exp_parity_matches_real_player() {
+        let dir = temp_dir("exp-parity");
+        let host = SimbotHost::from_config_path(dir.join("config.json"));
+        let world = test_world(host);
+
+        let mut real = CharacterStats::new_wood(&world.player_tables);
+        real.level = 15;
+        real.next_exp = world.player_tables.next_exp(15);
+        real.fight_state = 1;
+
+        let mut bot = CharacterStats::new_wood(&world.player_tables);
+        bot.level = 15;
+        bot.next_exp = world.player_tables.next_exp(15);
+        bot.fight_state = 1;
+
+        let (real_gain, real_lv) =
+            real.add_combat_exp_boosted(500, 15, 1, 0, &world.player_tables);
+        let (bot_gain, bot_lv) =
+            adapter::grant_combat_exp(&mut bot, 500, 15, 0, &world.player_tables);
+
+        assert_eq!(bot_gain, real_gain);
+        assert_eq!(bot_lv, real_lv);
+        assert_eq!(bot.exp, real.exp);
+        let real_pct = (real.exp as f64 / real.next_exp.max(1) as f64) * 100.0;
+        let bot_pct = (bot.exp as f64 / bot.next_exp.max(1) as f64) * 100.0;
+        assert!((bot_pct - real_pct).abs() <= 0.01);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn auto_warps_when_crossing_train_map_band() {
+        let dir = temp_dir("autowarp");
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        fs::write(
+            &cfg_path,
+            format!(
+                r#"{{
+                    "enabled": true,
+                    "data_dir": "{}",
+                    "online_min": 1,
+                    "online_max": 10,
+                    "target_online": 1,
+                    "circadian_waves": false,
+                    "train_maps": [
+                        {{"min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200}},
+                        {{"min_level": 20, "max_level": 49, "world": 78, "x": 1580, "y": 3240}}
+                    ]
+                }}"#,
+                dir.display()
+            ),
+        )
+        .unwrap();
+
+        let host = SimbotHost::from_config_path(cfg_path);
+        let world = test_world(host);
+        tick(&world, 1);
+
+        // Promote bot to level 20 on world 53; next background tick must warp to 78.
+        {
+            let mut guard = world.simbot.lock().unwrap();
+            let h = guard.as_mut().unwrap();
+            h.snapshot.bots[0].level = 20;
+            h.snapshot.bots[0].world = 53;
+        }
+        tick(&world, 100);
+
+        let guard = world.simbot.lock().unwrap();
+        let h = guard.as_ref().unwrap();
+        assert_eq!(h.snapshot.bots[0].world, 78);
+        assert_eq!(h.snapshot.bots[0].x, 1580);
+        assert_eq!(h.snapshot.bots[0].y, 3240);
+        drop(guard);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn perf_300_bots_50_active_250_background_under_5ms() {
+        let dir = temp_dir("perf300");
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        fs::write(
+            &cfg_path,
+            format!(
+                r#"{{
+                    "enabled": true,
+                    "data_dir": "{}",
+                    "online_min": 1,
+                    "online_max": 300,
+                    "target_online": 300,
+                    "circadian_waves": false,
+                    "lod_background_interval_ticks": 90,
+                    "save_interval_ticks": 999999,
+                    "train_maps": [
+                        {{"min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200}},
+                        {{"min_level": 20, "max_level": 99, "world": 78, "x": 1580, "y": 3240}}
+                    ]
+                }}"#,
+                dir.display()
+            ),
+        )
+        .unwrap();
+
+        let host = SimbotHost::from_config_path(cfg_path);
+        let world = test_world(host);
+
+        // One real player on world 53 -> bots on 53 are Active, bots on 78 are Background.
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let mut real_role = SimbotHost::build_role(
+                &world,
+                &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()),
+            );
+            real_role.is_simbot = false;
+            real_role.world = 53;
+            accounts.insert(
+                "real_acc".into(),
+                Account {
+                    password: "x".into(),
+                    role: Some(real_role),
+                    active_session: Some(1),
+                },
+            );
+        }
+
+        // Initial spawn tick (excluded from steady-state frame timing).
+        tick(&world, 1);
+        {
+            let mut guard = world.simbot.lock().unwrap();
+            let h = guard.as_mut().unwrap();
+            for (i, bot) in h.snapshot.bots.iter_mut().enumerate() {
+                if i < 50 {
+                    bot.world = 53;
+                    bot.level = 10;
+                    bot.state = ActivityKind::Training;
+                } else {
+                    bot.world = 78;
+                    bot.level = 25;
+                    bot.state = ActivityKind::Training;
+                }
+            }
+        }
+
+        let start = std::time::Instant::now();
+        for t in 2..=91 {
+            tick(&world, t);
+        }
+        let elapsed = start.elapsed();
+        let avg_ms = elapsed.as_secs_f64() * 1000.0 / 90.0;
+        let lod = world.simbot.lock().unwrap().as_ref().unwrap().last_lod;
+        println!(
+            "simbot 300-bot perf: 90 ticks total={:.2}ms avg={:.3}ms/tick active={} bg={} parked={}",
+            elapsed.as_secs_f64() * 1000.0,
+            avg_ms,
+            lod.active,
+            lod.background,
+            lod.parked
+        );
+        assert_eq!(lod.active, 50);
+        assert_eq!(lod.background, 250);
+        assert!(avg_ms < 5.0, "expected avg tick < 5ms, got {avg_ms:.3}ms");
 
         let _ = fs::remove_dir_all(&dir);
     }
