@@ -2902,6 +2902,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jx-simbot"
+version = "0.1.0"
+dependencies = [
+ "jx-role",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jx-spr"
 version = "0.1.0"
 
