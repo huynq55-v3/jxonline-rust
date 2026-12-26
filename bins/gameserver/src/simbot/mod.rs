@@ -494,6 +494,74 @@ impl SimbotHost {
                     }
                 }
 
+                // 2b. Buy HP/MP potions with real cash when out of stock (every ~10s).
+                if (now + bot.bot_id as u64) % 180 == 0 {
+                    let has_hp_pot = role.stats.bag.iter().any(|i| {
+                        i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 0 | 2)
+                    });
+                    if !has_hp_pot && role.stats.cash >= 100 {
+                        if let Some(tpl) = world.item_catalog.potion(0, 1) {
+                            let cost = tpl.price.max(50) * 5;
+                            if let Some(next_cash) =
+                                crate::trade::checked_add_cash(role.stats.cash, -cost)
+                            {
+                                let uid = world
+                                    .next_uid
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if let Some(pot) = world.item_catalog.make_potion(uid, 0, 1, 5) {
+                                    role.stats.cash = next_cash;
+                                    role.stats.bag.push(pot);
+                                    bot.cash = next_cash;
+                                }
+                            }
+                        }
+                    }
+                    let has_mp_pot = role.stats.bag.iter().any(|i| {
+                        i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 1 | 2)
+                    });
+                    if !has_mp_pot && role.stats.cash >= 100 {
+                        if let Some(tpl) = world.item_catalog.potion(1, 1) {
+                            let cost = tpl.price.max(50) * 5;
+                            if let Some(next_cash) =
+                                crate::trade::checked_add_cash(role.stats.cash, -cost)
+                            {
+                                let uid = world
+                                    .next_uid
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if let Some(pot) = world.item_catalog.make_potion(uid, 1, 1, 5) {
+                                    role.stats.cash = next_cash;
+                                    role.stats.bag.push(pot);
+                                    bot.cash = next_cash;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2c. Drink real HP/MP potions via `useitem <uid>` before fleeing.
+                let hp_need_pot = role.stats.life_max > 0
+                    && (role.stats.life as i64) * 100 < (role.stats.life_max as i64) * 55;
+                if hp_need_pot {
+                    if let Some(pot_uid) = role.stats.bag.iter().find_map(|i| {
+                        (i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 0 | 2))
+                            .then_some(i.uid)
+                    }) {
+                        bot_cmds.push((rank, key.clone(), format!("useitem {pot_uid}")));
+                        continue;
+                    }
+                }
+                let mp_need_pot = role.stats.mana_max > 0
+                    && (role.stats.mana as i64) * 100 < (role.stats.mana_max as i64) * 25;
+                if mp_need_pot {
+                    if let Some(pot_uid) = role.stats.bag.iter().find_map(|i| {
+                        (i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 1 | 2))
+                            .then_some(i.uid)
+                    }) {
+                        bot_cmds.push((rank, key.clone(), format!("useitem {pot_uid}")));
+                        continue;
+                    }
+                }
+
                 let rw = role.world;
                 let rx = role.x;
                 let ry = role.y;
@@ -591,7 +659,8 @@ impl SimbotHost {
                         bot_cmds.push((rank, key, format!("move {nx} {ny} run")));
                     } else if now.saturating_sub(role.last_combat_tick) >= 18 {
                         role.last_combat_tick = now;
-                        let skill_id = bot.skills.first().map(|s| s.id).unwrap_or(53);
+                        let arch = archetypes.iter().find(|a| a.id == bot.archetype);
+                        let skill_id = jx_simbot::pick_skill(arch, &bot.skills).unwrap_or(53);
                         bot_cmds.push((rank, key, format!("attack {npc_id} {skill_id}")));
                     }
                 } else if (now + bot.bot_id as u64) % 54 == 0 && role.world == world.spawn_world {
