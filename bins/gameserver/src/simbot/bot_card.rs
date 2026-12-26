@@ -155,8 +155,9 @@ pub fn make_bot_card(world: &World) -> ItemInstance {
     )
 }
 
-/// Issue one non-sellable `Thẻ Simbot` into `role.stats.bag` when simbot is enabled.
-/// Returns `true` if a new card was added.
+/// Issue one non-sellable `Thẻ Simbot` plus the 2 default travel talismans
+/// (`Thổ Địa Phù` and `Thần Hành Phù`) into `role.stats.bag` when simbot is enabled.
+/// Returns `true` if any item was added.
 pub fn issue_if_enabled(role: &mut crate::listen::Role, world: &World) -> bool {
     if role.is_simbot {
         return false;
@@ -170,22 +171,51 @@ pub fn issue_if_enabled(role: &mut crate::listen::Role, world: &World) -> bool {
     if !enabled {
         return false;
     }
-    if role
+    let mut changed = false;
+    let has_card = role
         .stats
         .bag
         .iter()
         .chain(&role.stats.store_box)
-        .any(is_bot_card)
-    {
-        return false;
+        .any(is_bot_card);
+    if !has_card {
+        let card = make_bot_card(world);
+        role.stats.bag.push(card);
+        changed = true;
     }
-    let card = make_bot_card(world);
-    role.stats.bag.push(card);
-    role.inv_dirty = true;
-    true
+    let has_tdp = role
+        .stats
+        .bag
+        .iter()
+        .chain(&role.stats.store_box)
+        .any(|i| i.genre == ITEM_GENRE_TOWNPORTAL);
+    let has_thp = role
+        .stats
+        .bag
+        .iter()
+        .chain(&role.stats.store_box)
+        .any(|i| {
+            i.genre == ITEM_GENRE_MAGIC
+                && i.detail == THAN_HANH_PHU_DETAIL
+                && i.particular == THAN_HANH_PHU_PARTICULAR
+        });
+    if !has_tdp || !has_thp {
+        for item in make_bot_talismans(world) {
+            let is_tdp = item.genre == ITEM_GENRE_TOWNPORTAL;
+            if (is_tdp && !has_tdp) || (!is_tdp && !has_thp) {
+                role.stats.bag.push(item);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        role.inv_dirty = true;
+    }
+    changed
 }
 
-/// Build the `ActiveDialog::Select` menu for `Thẻ Simbot`.
+/// Build the `ActiveDialog::Select` menu for `Thẻ Simbot` using the exact
+/// `dlg_text` / `dlg_opt <idx> <label>` / `dlg_end` wire format expected by the client.
 pub fn open_dialog_reply(role: &mut crate::listen::Role) -> String {
     let options = vec![
         ("Trạng thái Simbot".to_string(), "0".to_string()),
@@ -196,16 +226,17 @@ pub fn open_dialog_reply(role: &mut crate::listen::Role) -> String {
         ("Xem sổ cái kinh tế".to_string(), "5".to_string()),
         ("Bật Simbot".to_string(), "6".to_string()),
         ("Tắt Simbot".to_string(), "7".to_string()),
+        ("Thoát".to_string(), "close".to_string()),
     ];
-    let mut out = String::from("dlg_select Thẻ Simbot - Điều khiển bot giả lập\n");
-    for (label, _) in &options {
-        out.push_str(&format!("dlg_opt {label}\n"));
+    let mut out = String::from("dlg_text Thẻ Simbot - Điều khiển bot giả lập\n");
+    for (idx, (label, _)) in options.iter().enumerate() {
+        out.push_str(&format!("dlg_opt {idx} {label}\n"));
     }
+    out.push_str("dlg_end\n");
     role.dialog = Some(crate::listen::ActiveDialog::Select {
         script: "simbot_card".to_string(),
         options,
     });
-    out.push_str("ok useitem\n");
     out
 }
 
@@ -220,7 +251,8 @@ pub fn handle_bot_card_action(world: &World, option: usize) -> String {
         5 => crate::simbot::handle_gm_command(world, "ledger"),
         6 => crate::simbot::handle_gm_command(world, "on"),
         7 => crate::simbot::handle_gm_command(world, "off"),
-        _ => "ok bot_card menu: 0=status 1=gather 2=scatter 3=say 4=where 5=ledger 6=on 7=off"
+        8 => "Đã đóng Thẻ Simbot.".to_string(),
+        _ => "ok bot_card menu: 0=status 1=gather 2=scatter 3=say 4=where 5=ledger 6=on 7=off 8=close"
             .to_string(),
     }
 }

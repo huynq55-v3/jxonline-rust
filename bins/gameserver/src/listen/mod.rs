@@ -895,6 +895,7 @@ pub(crate) fn new_simbot_test_world(host: crate::simbot::SimbotHost) -> World {
         revive_positions: HashMap::new(),
         default_revive: HashMap::new(),
         npcs: Mutex::new(Vec::new()),
+        npc_script_params: Default::default(),
         map_objs: Vec::new(),
         gold_templates: NpcGoldTemplateTable::default(),
         npc_templates: NpcTemplateTable::default(),
