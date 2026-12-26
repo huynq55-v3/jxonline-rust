@@ -437,7 +437,29 @@ impl SimbotHost {
                 let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
                     continue;
                 };
-                if !role.is_simbot || matches!(bot.state, ActivityKind::Stall | ActivityKind::Trading) {
+                if !role.is_simbot || matches!(bot.state, ActivityKind::Trading) {
+                    continue;
+                }
+                // Keep 1/3 of bots sitting neatly as Ba Lang Huyen stall vendors (non-overlapping).
+                if rank % 3 == 0 && role.world == world.spawn_world {
+                    if bot.state != ActivityKind::Stall {
+                        bot.state = ActivityKind::Stall;
+                        let (sx, sy) = spread_spawn_pos(world.spawn_x, world.spawn_y, rank);
+                        role.x = sx;
+                        role.y = sy;
+                        role.stats.move_state = MoveState::Sit;
+                        bot.x = sx;
+                        bot.y = sy;
+                        let hash = crate::team::fnv1a(&key);
+                        live_pushes.push((
+                            key,
+                            world.spawn_world,
+                            format!("pmove {hash} {sx} {sy} sit 6 0\n"),
+                        ));
+                    }
+                    continue;
+                }
+                if matches!(bot.state, ActivityKind::Stall) {
                     continue;
                 }
                 let rw = role.world;
@@ -573,9 +595,15 @@ impl SimbotHost {
             crate::listen::push_to_world_others(world, &key, w, &line);
         }
 
-        // Periodic random Vietnamese global chat when at least one real player is online.
-        if !real_worlds.is_empty() && now > 0 && now % (18 * 45) == 0 {
-            let _ = emit_random_global_chat(world, self, None, now);
+        // Lively market chatter: vendor/trade spam every ~8s when a real player is online.
+        if !real_worlds.is_empty() && now > 0 && now % (18 * 8) == 0 {
+            let ctx = match (now / (18 * 8)) % 4 {
+                0 => Some("sell"),
+                1 => Some("stall"),
+                2 => Some("buy"),
+                _ => None,
+            };
+            let _ = emit_random_global_chat(world, self, ctx, now);
         }
 
         if self.dirty
