@@ -4,6 +4,7 @@
 //! `Role.is_simbot == true` and the `simbot:` account prefix.
 
 pub mod adapter;
+pub mod social;
 pub mod stall;
 
 use std::collections::{HashMap, HashSet};
