@@ -595,6 +595,18 @@ impl SkillDef {
         self.missle_generate_time(step, seed).max(1)
     }
 
+    /// Total 18 FPS frames for `KNpc::DoManyAttack` (`0x0809bb10`, `SkillStyle == 1 && MisslesForm == 12`):
+    /// loops `step in 0..child_skill_num.max(1)`, each step waiting `melee_step_frames(step, 0)`
+    /// (`max(GetMissleGenerateTime(step), 1)`), then immediately calling `DoStand` + `SetProcessAI`
+    /// without waiting `m_AttackFrame`.
+    pub fn many_attack_total_frames(&self) -> u32 {
+        let count = self.child_skill_num.max(1) as usize;
+        (0..count)
+            .map(|step| self.melee_step_frames(step, 0))
+            .sum::<u32>()
+            .max(1)
+    }
+
     /// For `SkillStyle == 1` melee skills (`KNpc::CastMeleeSkill` `0x0809bfa0`),
     /// `ChildSkillId` is a child skill in `Skills.txt`, never a row in `Missles.txt`.
     pub fn melee_child_skill<'a>(&self, tables: &'a PlayerTables) -> Option<&'a SkillDef> {
@@ -4665,8 +4677,22 @@ impl CharacterStats {
         Some((entry.level, leveled))
     }
 
-    /// Authentic JX1 per-attack/cast cycle duration in 18 FPS frames (`KNpc::DoOrdinSkill` `0x0809c160`).
+    /// Authentic JX1 per-attack/cast cycle duration in 18 FPS frames:
+    /// - `KNpc::DoOrdinSkill` (`0x0809c160`) dispatches `SkillStyle == 1` to `CastMeleeSkill`
+    ///   (`0x0809bfa0`) without waiting `m_AttackFrame`. For `MisslesForm == 12` (`KNpc::DoManyAttack`
+    ///   `0x0809bb10` / `OnManyAttack` `0x0809c680`), each step waits `max(GetMissleGenerateTime(step), 1)`
+    ///   ticks and returns to `DoStand` + `SetProcessAI` immediately after `ChildSkillNum` steps
+    ///   (e.g. `325` Truy Phong Quyết = 4 ticks, `322` Phá Thiên Trảm = 5 ticks, `323` Truy Tinh = 5×3 = 15 ticks).
+    /// - Ordinary skills (`KNpc::DoOrdinSkill`) and `DoBlurAttack` (`0x0809bed0`):
+    ///   `(base_frame * 100) / max(speed + 100, 1)`.
     pub fn action_frames(&self, tables: &PlayerTables, skill_id: u16) -> i32 {
+        if !Self::is_basic_attack(skill_id) {
+            if let Some(d) = tables.skill_def(skill_id) {
+                if d.skill_style == 1 && d.missles_form == 12 {
+                    return d.many_attack_total_frames() as i32;
+                }
+            }
+        }
         let is_phys = Self::is_basic_attack(skill_id)
             || tables.skill_def(skill_id).map(|d| d.is_physical).unwrap_or(true);
         let eb = self.compute_equip_bonuses();
@@ -6151,6 +6177,19 @@ mod tests {
         // 18 * 100 / 130 = 13 frames -> 13 * 1000 / 18 = 722 ms
         assert_eq!(stats.attack_interval_ms(&tables, 53), 722);
         assert!(stats.stat_line(&tables).contains("af=18 cf=18 as=30 cs=20 "));
+
+        // `KNpc::DoManyAttack` (`0x0809bb10`, `SkillStyle == 1 && MisslesForm == 12`):
+        // total frames come directly from `sum(max(GetMissleGenerateTime(step), 1))`,
+        // bypassing `m_AttackFrame` (18) so Chùy 90 (`325`), Đao 90 (`322`), Thừa Long (`324`),
+        // and Vô Tâm Trảm (`32`) strike continuously without a ~0.78s idle pause.
+        assert_eq!(stats.action_frames(&tables, 325), 4);
+        assert_eq!(stats.action_frames(&tables, 322), 5);
+        assert_eq!(stats.action_frames(&tables, 324), 5);
+        assert_eq!(stats.action_frames(&tables, 32), 5);
+        assert_eq!(stats.action_frames(&tables, 323), 15);
+        assert_eq!(stats.action_frames(&tables, 41), 16);
+        assert_eq!(stats.action_frames(&tables, 35), 24);
+        assert_eq!(stats.action_frames(&tables, 318), 10);
     }
 
     #[test]

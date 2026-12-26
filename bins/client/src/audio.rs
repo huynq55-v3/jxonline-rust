@@ -71,6 +71,9 @@ pub struct AudioTables {
     pub ui_sounds: HashMap<UiSound, String>,
     pub game_sounds: HashMap<GameSound, String>,
     pub player_sounds: HashMap<PlayerAction, String>,
+    /// Per-action player sounds from `settings/npcres/主角动作声音表.txt`, keyed by
+    /// `(sex: 0 = MainMan / 1 = MainLady, canonical_action_key)`.
+    pub player_action_sounds: HashMap<(i32, String), String>,
     pub npc_sounds: HashMap<(String, NpcAction), String>,
 }
 
@@ -155,15 +158,35 @@ impl AudioTables {
                 .lines()
                 .map(|l| l.trim_end_matches('\r').split('\t').map(str::trim).collect())
                 .collect();
-            if let Some(man_col) = rows.first().and_then(|h| {
+            let hdr = rows.first();
+            let man_col = hdr.and_then(|h| {
                 h.iter()
                     .position(|c| *c == "男主角" || c.eq_ignore_ascii_case("MainMan"))
-            }) {
+            });
+            let lady_col = hdr.and_then(|h| {
+                h.iter()
+                    .position(|c| *c == "女主角" || c.eq_ignore_ascii_case("MainLady"))
+            });
+            for row in rows.iter().skip(1) {
+                let Some(act_raw) = row.first().copied().filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let key = canonical_action_sound_key(act_raw);
+                for (sex, col_opt) in [(0i32, man_col), (1i32, lady_col)] {
+                    if let Some(cell) = col_opt.and_then(|c| row.get(c)).copied() {
+                        if let Some(vpath) = normalize_sound_path(cell) {
+                            out.player_action_sounds.insert((sex, key.clone()), vpath);
+                        }
+                    }
+                }
+            }
+            if let Some(man_col) = man_col {
                 for (act_names, action) in [
                     (&["空手走路", "FreeWalk", "NormalWalk"][..], PlayerAction::Walk),
                     (&["空手跑步", "FreeRun", "NormalRun"][..], PlayerAction::Run),
                     (&["空手攻击", "FreeAttack"][..], PlayerAction::Attack),
-                    (&["暗器投掷", "DartThrow", "FreeMagic"][..], PlayerAction::Magic),
+                    (&["空手魔法", "FreeMagic", "MeleeWMagic", "RangeWMagic"][..], PlayerAction::Magic),
+                    (&["跳跃", "JumpFly"][..], PlayerAction::Jump),
                     (&["空手受伤", "FreeWound"][..], PlayerAction::Hurt),
                     (&["空手死亡", "FreeDie"][..], PlayerAction::Dead),
                 ] {
@@ -209,6 +232,51 @@ impl AudioTables {
             out.player_sounds.len()
         );
         out
+    }
+}
+
+fn canonical_action_sound_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed {
+        "空手走路" => "freewalk".into(),
+        "普通走路" | "普通行走" => "normalwalk".into(),
+        "单手走路" => "meleewwalk".into(),
+        "双手走路" => "rangewwalk".into(),
+        "双持走路" => "doublewwalk".into(),
+        "空手跑步" => "freerun".into(),
+        "普通跑步" => "normalrun".into(),
+        "单手跑步" => "meleewrun".into(),
+        "双手跑步" => "rangewrun".into(),
+        "双持跑步" => "doublewrun".into(),
+        "空手受伤" => "freewound".into(),
+        "单手受伤" => "meleewwound".into(),
+        "双手受伤" => "rangewwound".into(),
+        "双持受伤" => "doublewwound".into(),
+        "空手死亡" => "freedie".into(),
+        "单手死亡" => "meleewdie".into(),
+        "双手死亡" => "rangewdie".into(),
+        "双持死亡" => "doublewdie".into(),
+        "空手攻击" => "freeattack".into(),
+        "单手攻击刺" => "meleewpuncture".into(),
+        "单手攻击劈" => "meleewcut".into(),
+        "双手攻击刺" => "rangewpuncture".into(),
+        "双手攻击劈" => "rangewcut".into(),
+        "双持攻击拉" => "doublewpull".into(),
+        "双持攻击砸" => "doublewpound".into(),
+        "暗器投掷" => "dartthrow".into(),
+        "空手魔法" => "freemagic".into(),
+        "单手魔法" => "meleewmagic".into(),
+        "双手魔法" => "rangewmagic".into(),
+        "双持魔法" => "doublewmagic".into(),
+        "跳跃" => "jumpfly".into(),
+        "骑马走动" | "骑马走路" => "ridewalk".into(),
+        "骑马跑步" => "riderun".into(),
+        "骑马攻击劈" => "ridecut".into(),
+        "骑马攻击刺" => "ridepuncture".into(),
+        "骑马魔法" => "ridemagic".into(),
+        "骑马受伤" => "ridewound".into(),
+        "骑马死亡" => "ridedie".into(),
+        other => other.to_ascii_lowercase(),
     }
 }
 
@@ -1505,6 +1573,34 @@ impl Audio {
         self.play_player_oneshot_for(action, 0, false);
     }
 
+    /// Plays the authentic weapon/action sound from `settings/npcres/主角动作声音表.txt`
+    /// (e.g. `RangeWPuncture` -> `sound_m06.wav` for spear thrust, `RangeWCut` -> `sound_m07.wav`,
+    /// `MeleeWCut` -> `sound_m05.wav`, `RidePuncture` -> `sound_m16.wav`, and `MainLady` variants).
+    pub fn play_player_action_name(
+        &self,
+        action_name: &str,
+        sex: i32,
+        fallback_action: PlayerAction,
+        mounted: bool,
+    ) {
+        let sex_key = if sex != 0 { 1 } else { 0 };
+        let key = canonical_action_sound_key(action_name);
+        if let Some(vpath) = self
+            .tables
+            .player_action_sounds
+            .get(&(sex_key, key.clone()))
+            .or_else(|| self.tables.player_action_sounds.get(&(0, key)))
+        {
+            let _ = self.tx.send(AudioCmd::PlaySfx {
+                vpath: vpath.clone(),
+                volume: 0.85,
+                tag: None,
+            });
+            return;
+        }
+        self.play_player_oneshot_for(fallback_action, sex, mounted);
+    }
+
     pub fn play_player_oneshot_for(&self, action: PlayerAction, sex: i32, mounted: bool) {
         let override_wav = match (sex != 0, mounted, action) {
             (false, true, PlayerAction::Attack | PlayerAction::Attack2) => Some(r"\Sound\sound_m15.wav"),
@@ -1653,6 +1749,28 @@ mod tests {
         assert!(run.to_ascii_lowercase().ends_with("sound_m40.wav"));
         assert!(files.find(walk).is_some(), "missing {walk}");
         assert!(files.find(run).is_some(), "missing {run}");
+
+        // Weapon-specific action sounds from 主角动作声音表.txt (Spear thrust, Blade slash, Mounted puncture, Female)
+        let spear_thrust = tables
+            .player_action_sounds
+            .get(&(0, canonical_action_sound_key("RangeWPuncture")))
+            .expect("spear thrust sound");
+        assert!(spear_thrust.to_ascii_lowercase().ends_with("sound_m06.wav"), "{spear_thrust}");
+        let blade_cut = tables
+            .player_action_sounds
+            .get(&(0, canonical_action_sound_key("MeleeWCut")))
+            .expect("blade cut sound");
+        assert!(blade_cut.to_ascii_lowercase().ends_with("sound_m05.wav"), "{blade_cut}");
+        let ride_puncture = tables
+            .player_action_sounds
+            .get(&(0, canonical_action_sound_key("RidePuncture")))
+            .expect("mounted puncture sound");
+        assert!(ride_puncture.to_ascii_lowercase().ends_with("sound_m16.wav"), "{ride_puncture}");
+        let lady_spear = tables
+            .player_action_sounds
+            .get(&(1, canonical_action_sound_key("RangeWPuncture")))
+            .expect("female spear thrust sound");
+        assert!(lady_spear.to_ascii_lowercase().ends_with("sound_m25.wav"), "{lady_spear}");
 
         for kind in [GameSound::LevelUp, GameSound::LearnSkill] {
             let p = tables.game_sounds.get(&kind).expect("game sound entry");

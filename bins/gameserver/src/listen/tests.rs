@@ -4925,6 +4925,131 @@ fn test_skill_40_run_attack_mana_once_range_speed_and_jump_rejected() {
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn test_skill_40_ground_cast_dashes_without_target() {
+    let Some(world) = world_for_missiles() else { return };
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.world = 53;
+        role.x = FLY_ORIGIN.0;
+        role.y = FLY_ORIGIN.1;
+        role.stats.faction = "天王帮".into();
+        role.stats.level = 50;
+        role.stats.fight_state = 1;
+        role.stats.life_max = 500;
+        role.stats.life = 500;
+        role.stats.mana_max = 500;
+        role.stats.mana = 500;
+        role.stats.skills.push(crate::player::PlayerSkill { id: 40, level: 1, exp: 0 });
+    }
+    let resp = run_cmd(&world, &format!("cast 40 {} {}", FLY_ORIGIN.0 + 180, FLY_ORIGIN.1));
+    assert!(resp.contains("ok cast 40"), "resp={resp}");
+    let accounts = world.accounts.lock().unwrap();
+    let role = accounts.get("acc").unwrap().role.as_ref().unwrap();
+    assert_eq!(role.stats.life, 490, "ground cast 40 deducts HP cost once");
+    assert!(role.x > FLY_ORIGIN.0 + 120, "ground cast 40 dashes toward cursor, x={}", role.x);
+    let pending = world.pending_melee.lock().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].child_skill_id, 224);
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn test_pvp_skill_323_many_attack_schedules_five_child_strikes() {
+    let Some(world) = world_for_missiles() else { return };
+    let mut foe_acct: Option<String> = None;
+    let _ = command("login foe pw", &mut foe_acct, 99, &world);
+    let _ = command("enter Foe", &mut foe_acct, 99, &world);
+    world.frames.store(100, Ordering::Relaxed);
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let foe_role = accounts.get_mut("foe").unwrap().role.as_mut().unwrap();
+        foe_role.world = 53;
+        foe_role.x = FLY_ORIGIN.0 + 48;
+        foe_role.y = FLY_ORIGIN.1;
+        foe_role.stats.level = 90;
+        foe_role.stats.fight_state = 1;
+        foe_role.stats.camp = 1;
+        foe_role.stats.cur_camp = 1;
+        foe_role.stats.pk_mode = 1;
+        foe_role.stats.life_max = 5000;
+        foe_role.stats.life = 5000;
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.world = 53;
+        role.x = FLY_ORIGIN.0;
+        role.y = FLY_ORIGIN.1;
+        role.stats.faction = "天王帮".into();
+        role.stats.level = 90;
+        role.stats.fight_state = 1;
+        role.stats.camp = 2;
+        role.stats.cur_camp = 2;
+        role.stats.pk_mode = 1;
+        role.stats.life_max = 5000;
+        role.stats.life = 5000;
+        role.stats.mana_max = 500;
+        role.stats.mana = 500;
+        // Equip a spear (detail=0, particular=3) so `EqtLimit=3` for skill 323 passes.
+        role.stats.equipped[2] = Some(crate::item::ItemInstance {
+            uid: 9323,
+            name: "Spear".into(),
+            genre: 0,
+            detail: 0,
+            particular: 3,
+            series: 0,
+            level: 1,
+            req_level: 1,
+            req_sex: None,
+            req_str: 0,
+            req_dex: 0,
+            req_vit: 0,
+            req_eng: 0,
+            req_series: None,
+            req_faction: None,
+            quality: 0,
+            price: 100,
+            count: 1,
+            min_dmg: 20,
+            max_dmg: 30,
+            defense: 0,
+            attack_rating_pct: 0,
+            durability: 30,
+            max_durability: 30,
+            width: 1,
+            height: 4,
+            grid_tab: 0,
+            gold_id: 0,
+            ma_levels: [0; 6],
+            gold_set_id: 0,
+            gold_set_total: 0,
+            magic_level_sum: 0,
+            base_price: 0,
+            grid_x: 0,
+            grid_y: 0,
+            obj_idx: 0,
+            icon: String::new(),
+            magic: Vec::new(),
+            magic_times: Vec::new(),
+        });
+        role.stats.skills.push(crate::player::PlayerSkill { id: 323, level: 1, exp: 0 });
+    }
+    let foe_hash = crate::team::fnv1a("foe");
+    let resp = run_cmd(&world, &format!("attack {foe_hash} 323"));
+    assert!(resp.contains(&format!("ok attack {foe_hash}")), "resp={resp}");
+    {
+        let accounts = world.accounts.lock().unwrap();
+        let role = accounts.get("acc").unwrap().role.as_ref().unwrap();
+        assert_eq!(role.action_ready_frame, 115, "323 DoManyAttack takes 5*3=15 frames");
+        assert_eq!(role.stats.life, 4990, "323 lv1 deducts HP cost (10) once across 5 strikes");
+    }
+    let pending = world.pending_melee.lock().unwrap();
+    assert_eq!(pending.len(), 5, "323 PvP must schedule 5 independent child 327 strikes");
+    let ticks: Vec<u64> = pending.iter().map(|s| s.fire_tick).collect();
+    assert_eq!(ticks, vec![103, 106, 109, 112, 115]);
+    assert!(pending.iter().all(|s| s.child_skill_id == 327 && s.target_player.as_deref() == Some("foe")));
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn rev_pos_and_temp_rev_pos_behave_like_original_305() {
     let dir = std::env::temp_dir().join(format!("jx-revpos-305-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("script")).unwrap();
