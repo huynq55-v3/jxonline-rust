@@ -107,6 +107,9 @@ impl StallBridge for VirtualStallManager {
         if price < 0 {
             return Err("invalid_price");
         }
+        if crate::simbot::bot_card::is_bot_bound_data(&item) {
+            return Err("bound_item");
+        }
         if filter.is_item_blocked(&item) {
             return Err("blocked_option");
         }
