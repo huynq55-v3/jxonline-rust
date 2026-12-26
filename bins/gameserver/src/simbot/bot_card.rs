@@ -155,6 +155,60 @@ pub fn make_bot_card(world: &World) -> ItemInstance {
     )
 }
 
+/// Issue one non-sellable `Thẻ Simbot` into `role.stats.bag` when simbot is enabled.
+/// Returns `true` if a new card was added.
+pub fn issue_if_enabled(role: &mut crate::listen::Role, world: &World) -> bool {
+    if role.is_simbot {
+        return false;
+    }
+    let enabled = world
+        .simbot
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|h| h.config.enabled))
+        .unwrap_or(false);
+    if !enabled {
+        return false;
+    }
+    if role
+        .stats
+        .bag
+        .iter()
+        .chain(&role.stats.store_box)
+        .any(is_bot_card)
+    {
+        return false;
+    }
+    let card = make_bot_card(world);
+    role.stats.bag.push(card);
+    role.inv_dirty = true;
+    true
+}
+
+/// Build the `ActiveDialog::Select` menu for `Thẻ Simbot`.
+pub fn open_dialog_reply(role: &mut crate::listen::Role) -> String {
+    let options = vec![
+        ("Trạng thái Simbot".to_string(), "0".to_string()),
+        ("Gọi 10 bot lại đây".to_string(), "1".to_string()),
+        ("Tản bot về Ba Lăng Huyện".to_string(), "2".to_string()),
+        ("Bot chat ngẫu nhiên (Thế giới)".to_string(), "3".to_string()),
+        ("Xem vị trí bot".to_string(), "4".to_string()),
+        ("Xem sổ cái kinh tế".to_string(), "5".to_string()),
+        ("Bật Simbot".to_string(), "6".to_string()),
+        ("Tắt Simbot".to_string(), "7".to_string()),
+    ];
+    let mut out = String::from("dlg_select Thẻ Simbot - Điều khiển bot giả lập\n");
+    for (label, _) in &options {
+        out.push_str(&format!("dlg_opt {label}\n"));
+    }
+    role.dialog = Some(crate::listen::ActiveDialog::Select {
+        script: "simbot_card".to_string(),
+        options,
+    });
+    out.push_str("ok useitem\n");
+    out
+}
+
 /// Execute a Bot Card menu option by index (reusing `simbot::handle_gm_command`).
 pub fn handle_bot_card_action(world: &World, option: usize) -> String {
     match option {

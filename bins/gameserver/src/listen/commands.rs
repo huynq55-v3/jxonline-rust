@@ -1829,9 +1829,13 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                     existing.dialog = None;
                 }
                 let issued = crate::admin_card::issue(existing, world, acct_name);
+                #[cfg(feature = "simbot")]
+                let bot_issued = crate::simbot::bot_card::issue_if_enabled(existing, world);
+                #[cfg(not(feature = "simbot"))]
+                let bot_issued = false;
                 cached_reply = Some((
                     format!("ok {} {} {} {}\n", existing.name, existing.world, existing.x, existing.y),
-                    relocated || issued,
+                    relocated || issued || bot_issued,
                 ));
                 None
             } else {
@@ -2161,6 +2165,8 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
     };
 
     let issued = crate::admin_card::issue(&mut loaded_role, world, acct_name);
+    #[cfg(feature = "simbot")]
+    let _bot_issued = crate::simbot::bot_card::issue_if_enabled(&mut loaded_role, world);
     let (reply, role_out, online) = {
         let mut accounts = world.accounts.lock().expect("accounts");
         let record = accounts
@@ -3695,6 +3701,12 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 match role.dialog.take() {
                     None | Some(ActiveDialog::AdminCardNumber(_)) | Some(ActiveDialog::GiveItem { .. }) => {
                         return "dlg_close\nok choose\n".to_string()
+                    }
+                    #[cfg(feature = "simbot")]
+                    Some(ActiveDialog::Select { script, .. }) if script == "simbot_card" => {
+                        drop(accounts);
+                        let resp = crate::simbot::bot_card::handle_bot_card_action(world, idx);
+                        return format!("dlg_close\nmsg {resp}\nok dlg\n");
                     }
                     Some(ActiveDialog::AdminCard(dialog)) => {
                         if !active {
@@ -6268,6 +6280,13 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     other.pending_events.push(line.clone());
                 }
             }
+            if matches!(channel, "near" | "world") {
+                #[cfg(feature = "simbot")]
+                {
+                    drop(accounts);
+                    let _ = crate::simbot::bot_card::respond_to_player_chat(world, &clean);
+                }
+            }
             format!("{line}\nok say\n")
         }
         "usepotion" => {
@@ -6418,6 +6437,10 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     } else {
                         "fail admin_card_denied\n".into()
                     };
+                }
+                #[cfg(feature = "simbot")]
+                if crate::simbot::bot_card::is_bot_card(&role.stats.bag[idx]) {
+                    return crate::simbot::bot_card::open_dialog_reply(role);
                 }
                 let item_genre = role.stats.bag[idx].genre;
                 if item_genre == ITEM_GENRE_TOWNPORTAL {
