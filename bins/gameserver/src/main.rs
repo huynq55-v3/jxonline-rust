@@ -67,6 +67,10 @@ fn main() -> ExitCode {
             if let Some(val) = raw_args.next() {
                 cli_admins.extend(val.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
             }
+        } else if arg == "--simbot" {
+            env::set_var("JX_SIMBOT_ENABLED", "1");
+        } else if let Some(val) = arg.strip_prefix("--simbot=") {
+            env::set_var("JX_SIMBOT_ENABLED", val.trim());
         } else {
             positional.push(arg);
         }

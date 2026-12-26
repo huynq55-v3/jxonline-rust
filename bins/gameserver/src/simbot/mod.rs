@@ -47,7 +47,7 @@ impl SimbotHost {
     }
 
     pub fn from_config_path(config_path: PathBuf) -> Self {
-        let config = match SimbotConfig::load_or_default_disabled(&config_path) {
+        let mut config = match SimbotConfig::load_or_default_disabled(&config_path) {
             Ok(cfg) => cfg,
             Err(err) => {
                 eprintln!(
@@ -57,6 +57,13 @@ impl SimbotHost {
                 SimbotConfig::default()
             }
         };
+        if let Ok(raw) = std::env::var("JX_SIMBOT_ENABLED") {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "on" | "yes" => config.enabled = true,
+                "0" | "false" | "off" | "no" => config.enabled = false,
+                _ => {}
+            }
+        }
         let store = FileSimbotStore::new(config.data_dir.clone());
         let snapshot = if config.enabled {
             store.load_snapshot().unwrap_or_else(|err| {
