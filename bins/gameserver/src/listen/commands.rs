@@ -2843,7 +2843,7 @@ pub(super) fn missed_traps(world: &World, account: Option<&str>, shown: &mut Opt
     here.map(|w| laid_trap_lines(world, w, world.frames.load(Ordering::Relaxed))).unwrap_or_default()
 }
 
-pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &World) -> String {
+pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &World) -> String {
     let mut parts = line.split_whitespace();
     let Some(verb) = parts.next() else {
         return "fail empty\n".to_string();

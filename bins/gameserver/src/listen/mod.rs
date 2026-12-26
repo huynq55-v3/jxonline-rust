@@ -787,7 +787,7 @@ struct SaveJob {
 
 mod combat_tick;
 pub(crate) use combat_tick::{apply_curse_ar_snapshot, apply_curse_phys_dmg};
-mod commands;
+pub(crate) mod commands;
 mod world_data;
 use combat_tick::*;
 pub(crate) use combat_tick::hit_deadly_pct;

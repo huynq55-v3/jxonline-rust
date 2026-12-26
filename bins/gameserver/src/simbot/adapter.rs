@@ -89,6 +89,13 @@ pub fn apply_bot_action(
     }
 }
 
+/// Execute a real gameserver command as `bot_acct` (100% identical pipeline to a real player).
+/// Must NOT be called while holding `world.accounts`, `world.npcs`, or other world locks.
+pub fn exec_as_bot(world: &World, bot_acct: &str, cmd: &str) -> String {
+    let mut acct = Some(bot_acct.to_string());
+    crate::listen::commands::command(cmd, &mut acct, 0, world)
+}
+
 /// Shared EXP grant helper calling the exact same `KPlayer::AddSelfExp` mirror used by real players.
 pub fn grant_combat_exp(
     stats: &mut crate::player::CharacterStats,

@@ -61,12 +61,6 @@ const BOT_NAMES: &[&str] = &[
     "PhongVan",
 ];
 
-/// Match client `npcres::dir8_from_screen(vx, vy_screen)` exactly (where `vy_screen = dy / 2.0`).
-fn dir8_from_delta(dx: f64, dy: f64) -> u8 {
-    let angle = (-dx).atan2(dy * 0.5).rem_euclid(std::f64::consts::TAU);
-    (((angle / std::f64::consts::TAU) * 8.0).round() as u8) % 8
-}
-
 /// Compute a spread-out scene coordinate around `(cx, cy)` so bots don't stack on one pixel.
 fn spread_spawn_pos(cx: i32, cy: i32, index: usize) -> (i32, i32) {
     let golden_angle = 2.399_963_229_728_653_f64;
@@ -419,13 +413,13 @@ impl SimbotHost {
             }
         }
 
-        // Active bots visibly hunt nearest living monsters (move + pcast + real EXP% on kill),
-        // falling back to gentle town roaming if no monster is within range.
-        let mut live_pushes = Vec::new();
+        // Active bots act strictly through the REAL player command pipeline (`move` / `attack`)
+        // so damage, AR, defense, resists, MP cost, cooldowns, drops, EXP%, and VFX match real
+        // players 100% with zero custom combat formulas.
+        let mut bot_cmds: Vec<(usize, String, String)> = Vec::new();
         {
             let mut accounts = world.accounts.lock().expect("accounts");
-            let mut npcs = world.npcs.lock().expect("npcs");
-            let exp_pct = ((exp_mult - 1.0) * 100.0).round() as i32;
+            let npcs = world.npcs.lock().expect("npcs");
             for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
                 if rank >= desired_online || !real_worlds.contains(&bot.world) {
                     continue;
@@ -440,22 +434,12 @@ impl SimbotHost {
                 if !role.is_simbot || matches!(bot.state, ActivityKind::Trading) {
                     continue;
                 }
-                // Keep 1/3 of bots sitting neatly as Ba Lang Huyen stall vendors (non-overlapping).
+                // Keep 1/3 of bots sitting neatly as Ba Lang Huyen stall vendors.
                 if rank % 3 == 0 && role.world == world.spawn_world {
                     if bot.state != ActivityKind::Stall {
                         bot.state = ActivityKind::Stall;
                         let (sx, sy) = spread_spawn_pos(world.spawn_x, world.spawn_y, rank);
-                        role.x = sx;
-                        role.y = sy;
-                        role.stats.move_state = MoveState::Sit;
-                        bot.x = sx;
-                        bot.y = sy;
-                        let hash = crate::team::fnv1a(&key);
-                        live_pushes.push((
-                            key,
-                            world.spawn_world,
-                            format!("pmove {hash} {sx} {sy} sit 6 0\n"),
-                        ));
+                        bot_cmds.push((rank, key, format!("move {sx} {sy} sit")));
                     }
                     continue;
                 }
@@ -465,108 +449,50 @@ impl SimbotHost {
                 let rw = role.world;
                 let rx = role.x;
                 let ry = role.y;
-                let nearest_idx = npcs
+                let nearest = npcs
                     .iter()
-                    .enumerate()
-                    .filter(|(_, n)| {
+                    .filter(|n| {
                         n.world == rw
                             && n.kind == 0
                             && n.hp > 0
                             && !matches!(n.state, crate::combat::NpcState::Dead { .. })
                     })
-                    .filter_map(|(i, n)| {
+                    .filter_map(|n| {
                         let dx = (n.x - rx) as i64;
                         let dy = (n.y - ry) as i64;
                         let d2 = dx * dx + dy * dy;
-                        (d2 <= 3200_i64 * 3200_i64).then_some((i, d2))
+                        (d2 <= 3200_i64 * 3200_i64).then_some((n.id, n.x, n.y, d2))
                     })
-                    .min_by_key(|&(_, d2)| d2)
-                    .map(|(i, _)| i);
+                    .min_by_key(|&(_, _, _, d2)| d2);
 
-                let hash = crate::team::fnv1a(&key);
-                if let Some(nidx) = nearest_idx {
-                    let tx = npcs[nidx].x;
-                    let ty = npcs[nidx].y;
+                if let Some((npc_id, tx, ty, _)) = nearest {
                     let dx = (tx - rx) as f64;
                     let dy = (ty - ry) as f64;
                     let dist = dx.hypot(dy);
-                    let dir = dir8_from_delta(dx, dy);
                     if dist > 105.0 {
-                        // Exact match to client `hud_ui::scene_step` at 9 Hz (2 ticks per update):
-                        // moves `rs * 2` scene pixels so client catchup stays 1.0 (zero rubber-banding).
+                        // Exact match to client `hud_ui::scene_step` at 9 Hz (2 ticks per update).
                         let rs = role.stats.run_speed.max(10);
                         let step = ((rs * 2) as f64).min(dist - 80.0).max(1.0);
                         let nx = rx + (dx / dist * step).round() as i32;
                         let ny = ry + (dy / dist * step).round() as i32;
-                        role.x = nx;
-                        role.y = ny;
-                        role.dir = dir;
-                        role.stats.move_state = MoveState::Run;
-                        bot.x = nx;
-                        bot.y = ny;
-                        live_pushes.push((
-                            key,
-                            rw,
-                            format!("pmove {hash} {nx} {ny} run {rs} {dir}\n"),
-                        ));
+                        bot_cmds.push((rank, key, format!("move {nx} {ny} run")));
                     } else if now.saturating_sub(role.last_combat_tick) >= 18 {
-                        // Stop cleanly before swinging, with a realistic 1s attack cadence.
-                        let rs = role.stats.run_speed.max(8);
-                        if role.stats.move_state != MoveState::Stand {
-                            role.stats.move_state = MoveState::Stand;
-                            live_pushes.push((
-                                key.clone(),
-                                rw,
-                                format!("pmove {hash} {rx} {ry} stand {rs} {dir}\n"),
-                            ));
-                        }
                         role.last_combat_tick = now;
-                        let dmg = (role.stats.level * 6 + 18).max(12);
+                        // Skill 53 = basic melee attack (or bot's configured priority skill).
                         let skill_id = bot.skills.first().map(|s| s.id).unwrap_or(53);
-                        role.dir = dir;
-                        live_pushes.push((
-                            key.clone(),
-                            rw,
-                            format!("pcast {hash} attack {dir} {skill_id} 550 {rx} {ry} {tx} {ty} srv\n"),
-                        ));
-                        let npc = &mut npcs[nidx];
-                        npc.hp = (npc.hp - dmg).max(0);
-                        if npc.hp == 0 {
-                            let raw_exp = npc.exp.max(15);
-                            let nlv = npc.level.max(1) as i32;
-                            npc.state = crate::combat::NpcState::Dead {
-                                death_tick: now,
-                                revive_at: now + npc.revive_ticks.max(180),
-                            };
-                            npc.aggro = None;
-                            let prev_fight = role.stats.fight_state;
-                            role.stats.fight_state = 1;
-                            adapter::grant_combat_exp(
-                                &mut role.stats,
-                                raw_exp,
-                                nlv,
-                                exp_pct,
-                                &world.player_tables,
-                            );
-                            role.stats.fight_state = prev_fight;
-                            bot.level = role.stats.level.max(1) as u16;
-                            bot.exp = role.stats.exp.max(0) as u64;
-                        } else {
-                            npc.state = crate::combat::NpcState::Hurt { until: now + 6 };
-                            npc.aggro = Some(key);
-                        }
+                        bot_cmds.push((rank, key, format!("attack {npc_id} {skill_id}")));
                     }
                 } else if (now + bot.bot_id as u64) % 54 == 0 && role.world == world.spawn_world {
                     let phase = ((now / 54) as u64).wrapping_add(bot.bot_id as u64);
                     let dir = (phase % 8) as u8;
                     let step_x: i32 = match dir {
-                        1 | 2 | 3 => 28,
-                        5 | 6 | 7 => -28,
+                        1 | 2 | 3 => 20,
+                        5 | 6 | 7 => -20,
                         _ => 0,
                     };
                     let step_y: i32 = match dir {
-                        0 | 1 | 7 => -20,
-                        3 | 4 | 5 => 20,
+                        0 | 1 | 7 => -14,
+                        3 | 4 | 5 => 14,
                         _ => 0,
                     };
                     let (anchor_x, anchor_y) = spread_spawn_pos(
@@ -576,23 +502,24 @@ impl SimbotHost {
                     );
                     let nx = (rx + step_x).clamp(anchor_x - 96, anchor_x + 96);
                     let ny = (ry + step_y).clamp(anchor_y - 96, anchor_y + 96);
-                    role.x = nx;
-                    role.y = ny;
-                    role.dir = dir;
-                    role.stats.move_state = MoveState::Walk;
-                    bot.x = nx;
-                    bot.y = ny;
-                    let rs = role.stats.run_speed.max(6);
-                    live_pushes.push((
-                        key,
-                        rw,
-                        format!("pmove {hash} {nx} {ny} walk {rs} {dir}\n"),
-                    ));
+                    bot_cmds.push((rank, key, format!("move {nx} {ny} walk")));
                 }
             }
         }
-        for (key, w, line) in live_pushes {
-            crate::listen::push_to_world_others(world, &key, w, &line);
+        // Execute real player commands with zero world locks held.
+        for (rank, key, cmd) in bot_cmds {
+            let _ = adapter::exec_as_bot(world, &key, &cmd);
+            if let Some(profile) = self.snapshot.bots.get_mut(rank) {
+                let accounts = world.accounts.lock().expect("accounts");
+                if let Some(role) = accounts.get(&key).and_then(|a| a.role.as_ref()) {
+                    profile.world = role.world;
+                    profile.x = role.x;
+                    profile.y = role.y;
+                    profile.level = role.stats.level.max(1) as u16;
+                    profile.exp = role.stats.exp.max(0) as u64;
+                    profile.cash = role.stats.cash;
+                }
+            }
         }
 
         // Lively market chatter: vendor/trade spam every ~8s when a real player is online.
