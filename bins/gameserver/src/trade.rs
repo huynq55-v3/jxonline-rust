@@ -74,6 +74,16 @@ pub struct TradeSession {
     pub created_tick: u64,
 }
 
+#[cfg(feature = "simbot")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TradeEvent {
+    Invite { session_id: u32, requester: String, target: String },
+    OfferUpdated { session_id: u32, who: String, cash: i32 },
+    Locked { session_id: u32, who: String },
+    Confirmed { session_id: u32, who: String },
+    Cancelled { session_id: u32, reason: String },
+}
+
 #[derive(Default)]
 pub struct TradeManager {
     pub next_id: u32,
@@ -81,12 +91,19 @@ pub struct TradeManager {
     pub completed: u64,
     pub failed: u64,
     pub audit: Vec<String>,
+    #[cfg(feature = "simbot")]
+    pub simbot_events: Vec<TradeEvent>,
 }
 
 impl TradeManager {
     fn alloc_id(&mut self) -> u32 {
         self.next_id = self.next_id.wrapping_add(1).max(1);
         self.next_id
+    }
+
+    #[cfg(feature = "simbot")]
+    pub fn drain_simbot_events(&mut self) -> Vec<TradeEvent> {
+        std::mem::take(&mut self.simbot_events)
     }
 }
 
