@@ -1900,6 +1900,48 @@ pub(super) fn compute_run_attack_pos_with_margin(
     (last_valid, frames)
 }
 
+/// Computes `(aim_x, aim_y)` for `PendingMeleeStrike` after a free ground-cast
+/// `DoRunAttack` (`0x0809b9c0` / `0x0809b880`, e.g. skill 40 Đoạn Hồn Thích).
+///
+/// - Clicked right on the caster's position (`tx == cx && ty == cy`): keep facing direction
+///   `point_ahead(lx, ly, cdir, 64.0)`.
+/// - Reached `(tx, ty)` or stopped within one dash step (`rem_dist < min(run_speed, 12.0) + 0.5`,
+///   where `+0.5` absorbs integer rounding on diagonals): project `1024 px` ahead from `(lx, ly)`
+///   along `(tx - cx, ty - cy)` so short remainders neither skew diagonal angles nor reverse
+///   direction if the player keeps walking before `tick_pending_melee` fires.
+/// - Stopped early due to an obstacle or exceeding `skill_attackradius`: keep `(tx, ty)`
+///   directly (`m_DesX / m_DesY` in `KNpc::OnRunAttack`).
+pub(super) fn compute_run_attack_ground_aim(
+    cx: i32,
+    cy: i32,
+    lx: i32,
+    ly: i32,
+    tx: i32,
+    ty: i32,
+    cdir: u8,
+    run_speed: i32,
+) -> (i32, i32) {
+    let dx = (tx - cx) as f64;
+    let dy = (ty - cy) as f64;
+    let click_dist = dx.hypot(dy);
+    if click_dist < 1.0 {
+        return point_ahead(lx, ly, cdir, 64.0);
+    }
+    let step_len = (run_speed.max(1) as f64).min(12.0);
+    let rem_dist = scene_dist(lx, ly, tx, ty);
+    if rem_dist < step_len + 0.5 {
+        const PROJECT_DIST: f64 = 1024.0;
+        let ux = dx / click_dist;
+        let uy = dy / click_dist;
+        (
+            lx + (ux * PROJECT_DIST).round() as i32,
+            ly + (uy * PROJECT_DIST).round() as i32,
+        )
+    } else {
+        (tx, ty)
+    }
+}
+
 pub(super) fn is_walkable_pos(
     obstacles: &HashMap<(i32, i32, i32), jx_data::Obstacles>,
     world_id: i32,
@@ -4353,17 +4395,8 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 push_to_world_others_locked(&accounts, world, "", cworld, &cast_line);
                 drop(accounts);
                 if let Some(child) = d.melee_child_skill(&world.player_tables) {
-                    // `KNpc::OnRunAttack` (`0x0809b880`) aims the child skill at `m_DesX/m_DesY` (`tx, ty`).
-                    // When the dash lands right on `(tx, ty)`, extrapolate forward along the dash direction
-                    // (or facing direction `cdir`) so the child missile keeps the dash heading instead of
-                    // collapsing to angle 0 (east).
-                    let (aim_x, aim_y) = if tx != lx || ty != ly {
-                        (tx, ty)
-                    } else if lx != cx || ly != cy {
-                        (lx + (lx - cx), ly + (ly - cy))
-                    } else {
-                        point_ahead(lx, ly, cdir, 64.0)
-                    };
+                    let (aim_x, aim_y) =
+                        compute_run_attack_ground_aim(cx, cy, lx, ly, tx, ty, cdir, run_speed);
                     let base_seed = now ^ ((skill_id as u64) << 12) ^ (lx as u64);
                     let delay = dash_frames + d.missle_generate_time(0, base_seed) as u64 + 2;
                     world.pending_melee.lock().expect("pending_melee").push(PendingMeleeStrike {
