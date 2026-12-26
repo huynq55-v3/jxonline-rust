@@ -14,6 +14,9 @@ use crate::hud_ui::{
 use crate::ui::{load_spr_frame, load_spr_frames, Ini, Rect4};
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::Form;
+use jx_data::quest_coord::{self, Waypoint};
+use crate::jx_features::WorldMapState;
+use crate::minimap::MinimapState;
 
 const TEXT_JADE: Color = Color::srgb_u8(140, 228, 168);
 const TEXT_AMBER: Color = Color::srgb_u8(255, 206, 92);
@@ -37,6 +40,7 @@ pub struct ClientQuestEntry {
     pub title: String,
     pub location: String,
     pub desc: String,
+    pub waypoints: Vec<Waypoint>,
 }
 
 #[derive(Resource, Default)]
@@ -53,17 +57,19 @@ pub struct QuestJournalState {
 
 impl QuestJournalState {
     pub fn push_incoming_quest(&mut self, rest: &str) {
-        let mut parts = rest.splitn(4, '|');
+        let mut parts = rest.splitn(5, '|');
         let status = parts.next().unwrap_or("ready").trim().to_string();
         let title = parts.next().unwrap_or("").trim().to_string();
         let location = parts.next().unwrap_or("").trim().to_string();
         let desc = parts.next().unwrap_or("").trim().to_string();
+        let waypoints = quest_coord::parse_waypoints(parts.next().unwrap_or(""));
         if !title.is_empty() {
             self.incoming_entries.push(ClientQuestEntry {
                 status,
                 title,
                 location,
                 desc,
+                waypoints,
             });
         }
     }
@@ -208,6 +214,146 @@ pub struct QuestBodyViewport;
 #[derive(Component)]
 pub struct QuestBody;
 
+#[derive(Component)]
+pub struct QuestCoordButton {
+    coord: (i32, i32),
+    world: Option<i32>,
+    map_name: String,
+    was_hot: bool,
+    pressed_here: bool,
+}
+
+#[derive(Clone)]
+struct CoordContext {
+    world: i32,
+    names: Vec<(i32, String)>,
+    bounds: Option<(f32, f32, f32, f32)>,
+}
+
+fn inside_bounds(x: i32, y: i32, bounds: Option<(f32, f32, f32, f32)>) -> bool {
+    bounds.is_some_and(|(left, top, right, bottom)| {
+        let (x, y) = (x as f32 * 256.0 + 128.0, y as f32 * 512.0 + 256.0);
+        x >= left && x < right && y >= top && y < bottom
+    })
+}
+
+fn map_names(files: &Files) -> Vec<(i32, String)> {
+    let mut names = Vec::new();
+    if let Some(text) = files.text("settings/MapList.ini") {
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim().to_ascii_lowercase();
+            let id = key.strip_suffix("_name").unwrap_or(&key).parse::<i32>();
+            let Ok(id) = id else { continue };
+            let raw = value.trim().rsplit(['\\', '/']).next().unwrap_or("");
+            for name in [
+                raw.to_string(),
+                crate::minimap::display_map_name_str(raw),
+                crate::vi::map_name(raw),
+            ] {
+                if !name.is_empty() {
+                    names.push((id, name));
+                }
+            }
+        }
+    }
+    names
+}
+
+fn coord_targets(text: &str, waypoints: &[Waypoint], ctx: &CoordContext) -> Vec<QuestCoordButton> {
+    quest_coord::mapped_coordinates(text, &ctx.names)
+        .into_iter()
+        .map(|(point, inferred)| {
+            let mut candidates: Vec<_> = waypoints
+                .iter()
+                .filter(|p| p.x == point.x && p.y == point.y)
+                .map(|p| p.world)
+                .collect();
+            candidates.sort_unstable();
+            candidates.dedup();
+            let explicit = match candidates.as_slice() {
+                [world] => Some(*world),
+                [] => None,
+                _ => inferred.filter(|world| candidates.contains(world)),
+            };
+            let prefix = quest_coord::normalize_map(&text[..point.range.start]);
+            let named = ctx.names.iter().any(|(_, name)| {
+                let name = quest_coord::normalize_map(name);
+                !name.is_empty() && format!(" {prefix} ").contains(&format!(" {name} "))
+            });
+            let unnamed =
+                candidates.is_empty() && inferred.is_none() && !named && !prefix.contains("ban do");
+            // No named map: accept only coordinates inside the current map's bounds.
+            let world = explicit.or(inferred).or_else(|| {
+                (unnamed && inside_bounds(point.x, point.y, ctx.bounds)).then_some(ctx.world)
+            });
+            let map_name = world
+                .and_then(|id| {
+                    ctx.names
+                        .iter()
+                        .find(|(wid, _)| *wid == id)
+                        .map(|(_, n)| crate::minimap::display_map_name_str(n))
+                })
+                .unwrap_or_else(|| {
+                    world.map_or("không xác định".into(), |w| format!("Bản đồ {w}"))
+                });
+            QuestCoordButton {
+                coord: (point.x, point.y),
+                world,
+                map_name,
+                was_hot: false,
+                pressed_here: false,
+            }
+        })
+        .collect()
+}
+
+fn spawn_coord_buttons(
+    parent: &mut ChildSpawnerCommands,
+    text: &str,
+    waypoints: &[Waypoint],
+    ctx: &CoordContext,
+) {
+    let targets = coord_targets(text, waypoints, ctx);
+    if targets.is_empty() {
+        return;
+    }
+    parent
+        .spawn(Node {
+            width: Val::Percent(100.0),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(4.0),
+            row_gap: Val::Px(2.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for target in targets {
+                let same = target.world == Some(ctx.world);
+                row.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(if same {
+                        Color::srgb(0.12, 0.25, 0.20)
+                    } else {
+                        Color::srgb(0.12, 0.12, 0.12)
+                    }),
+                ))
+                .with_children(|button| {
+                    button.spawn(BitmapText::label(
+                        format!("({}, {})", target.coord.0, target.coord.1),
+                        11.5,
+                        if same { TEXT_CYAN } else { TEXT_MUTED },
+                    ));
+                })
+                .insert(target);
+            }
+        });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum QuestBtnKind {
     Close,
@@ -330,14 +476,50 @@ pub fn spawn_quest_panel(
     });
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct QuestCoordInput<'w, 's> {
+    world: Res<'w, WorldMapState>,
+    ui: Res<'w, crate::hud_ui::InGameUiState>,
+    buttons: Query<
+        'w,
+        's,
+        (
+            &'static mut QuestCoordButton,
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static mut BackgroundColor,
+        ),
+    >,
+}
+
+fn activate_coord(
+    target: &QuestCoordButton,
+    world: i32,
+    current_name: &str,
+    minimap: &mut MinimapState,
+    chat: &mut crate::chat_ui::ChatState,
+) {
+    if target.world == Some(world) {
+        minimap.pending_move_coord = Some(target.coord);
+    } else {
+        chat.push_sys(format!(
+            "Không thể đi tới {}: bạn đang ở {}. Tọa độ ({}, {}).",
+            target.map_name,
+            crate::minimap::display_map_name_str(current_name),
+            target.coord.0,
+            target.coord.1
+        ));
+    }
+}
+
 pub fn update_quest_input(
     hotkeys: crate::hotkeys::Hotkeys,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
     f: Res<Form>,
     dialog: Res<DialogState>,
-    minimap: Res<crate::minimap::MinimapState>,
-    chat: Res<crate::chat_ui::ChatState>,
+    mut minimap: ResMut<MinimapState>,
+    mut chat: ResMut<crate::chat_ui::ChatState>,
     mut actions: ResMut<HudActions>,
     mut state: ResMut<QuestJournalState>,
     mut ui_pointer: ResMut<UiPointerState>,
@@ -345,11 +527,13 @@ pub fn update_quest_input(
     mut btn_q: Query<(&mut QuestBtn, &ComputedNode, &UiGlobalTransform, &mut ImageNode, &mut Node)>,
     vp_q: Query<(&ComputedNode, &UiGlobalTransform), With<QuestBodyViewport>>,
     body_q: Query<&ComputedNode, With<QuestBody>>,
+    mut coords: QuestCoordInput,
 ) {
-    if !f.in_game {
-        return;
-    }
-    if dialog.open || dialog.dead {
+    if !f.in_game || dialog.open || dialog.dead {
+        for (mut target, ..) in &mut coords.buttons {
+            target.pressed_here = false;
+            target.was_hot = false;
+        }
         return;
     }
 
@@ -363,6 +547,10 @@ pub fn update_quest_input(
     }
 
     if !state.open {
+        for (mut target, ..) in &mut coords.buttons {
+            target.pressed_here = false;
+            target.was_hot = false;
+        }
         return;
     }
 
@@ -393,6 +581,50 @@ pub fn update_quest_input(
 
     let pressed = mouse.pressed(MouseButton::Left) && ui_pointer.allows_left(UiSurfaceKind::QuestPanel);
     let released = mouse.just_released(MouseButton::Left) && ui_pointer.allows_left(UiSurfaceKind::QuestPanel);
+
+    let start_press = mouse.just_pressed(MouseButton::Left);
+    let allow_press = start_press && ui_pointer.allows_left(UiSurfaceKind::QuestPanel);
+    let release_anywhere = mouse.just_released(MouseButton::Left);
+    let over_viewport =
+        phys_cursor.is_some_and(|pt| vp_q.iter().any(|(cn, tf)| cn.contains_point(*tf, pt)));
+    for (mut target, cn, tf, mut bg) in &mut coords.buttons {
+        let hot = over_viewport
+            && cn.size.x > 0.0
+            && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
+        let same = target.world == Some(coords.world.current_world);
+        if hot && !target.was_hot {
+            audio.play_ui(UiSound::OverOutgameBtn);
+        }
+        target.was_hot = hot;
+        bg.0 = if hot {
+            Color::srgb(0.25, 0.31, 0.28)
+        } else if same {
+            Color::srgb(0.12, 0.25, 0.20)
+        } else {
+            Color::srgb(0.12, 0.12, 0.12)
+        };
+        if start_press {
+            target.pressed_here = hot && allow_press;
+        }
+        if hot && allow_press {
+            ui_pointer.consume_left();
+        }
+        let clicked = hot && released && target.pressed_here;
+        if release_anywhere || (!mouse.pressed(MouseButton::Left) && !start_press) {
+            target.pressed_here = false;
+        }
+        if clicked {
+            ui_pointer.consume_left();
+            activate_coord(
+                &target,
+                coords.world.current_world,
+                &coords.ui.map_name,
+                &mut minimap,
+                &mut chat,
+            );
+            break;
+        }
+    }
 
     for (mut btn, cn, tf, mut img, mut node) in &mut btn_q {
         let visible = match btn.kind {
@@ -475,11 +707,22 @@ pub fn sync_quest_ui(
     mut commands: Commands,
     f: Res<Form>,
     mut state: ResMut<QuestJournalState>,
+    files: Res<Files>,
+    minimap: Res<MinimapState>,
+    world: Res<WorldMapState>,
+    ui: Res<crate::hud_ui::InGameUiState>,
+    mut cached_names: Local<Option<Vec<(i32, String)>>>,
+    mut last_map: Local<Option<(i32, String, Option<(f32, f32, f32, f32)>)>>,
     mut panel_q: Query<&mut Node, With<QuestPanel>>,
     mut body_q: Query<(Entity, Option<&Children>, &mut Node), (With<QuestBody>, Without<QuestPanel>)>,
 ) {
     if !f.in_game {
         return;
+    }
+    let key = (world.current_world, ui.map_name.clone(), minimap.world_bounds);
+    if last_map.as_ref() != Some(&key) {
+        state.dirty = true;
+        *last_map = Some(key);
     }
     let want_disp = if state.open {
         Display::Flex
@@ -513,6 +756,18 @@ pub fn sync_quest_ui(
             commands.entity(child).despawn();
         }
     }
+
+    let mut names = cached_names
+        .get_or_insert_with(|| map_names(&files))
+        .clone();
+    let current_label = crate::minimap::display_map_name_str(&ui.map_name);
+    names.push((world.current_world, current_label));
+    names.push((world.current_world, ui.map_name.clone()));
+    let ctx = CoordContext {
+        world: world.current_world,
+        names,
+        bounds: minimap.world_bounds,
+    };
 
     let wrap_w = 370.0;
     let list_green = Color::srgb_u8(218, 255, 165);
@@ -552,11 +807,13 @@ pub fn sync_quest_ui(
                                     .wrapped(wrap_w),
                             ));
                         }
+                        spawn_coord_buttons(card, &q.location, &q.waypoints, &ctx);
                         if !q.desc.is_empty() {
                             card.spawn((
                                 BitmapText::label(q.desc.clone(), 11.5, list_green)
                                     .wrapped(wrap_w),
                             ));
+                            spawn_coord_buttons(card, &q.desc, &[], &ctx);
                         }
                     });
                 }
@@ -574,6 +831,7 @@ pub fn sync_quest_ui(
                         BitmapText::label(note.clone(), 12.0, list_green)
                             .wrapped(wrap_w),
                     ));
+                    spawn_coord_buttons(body, note, &[], &ctx);
                 }
             }
         }
@@ -605,6 +863,321 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn context() -> CoordContext {
+        CoordContext {
+            world: 81,
+            names: vec![
+                (81, "Võ Đang Phái".into()),
+                (84, "Tử Tiêu Đại Điện".into()),
+                (90, "Phục Ngưu Sơn Đông".into()),
+            ],
+            bounds: Some((180.0 * 256.0, 170.0 * 512.0, 250.0 * 256.0, 230.0 * 512.0)),
+        }
+    }
+
+    #[test]
+    fn quest_protocol_accepts_legacy_and_optional_waypoints() {
+        let mut state = QuestJournalState::default();
+        state.push_incoming_quest("active|A|Võ Đang Phái (210,195)|Đi tới cổng");
+        state.push_incoming_quest(
+            "active|A|Cửa vào Tử Tiêu Đại Điện (210,195)|Đi tới cổng|81:210,195;bad;90:227,216",
+        );
+        state.commit_incoming();
+        assert!(state.entries[0].waypoints.is_empty());
+        assert_eq!(state.entries[0].desc, "Đi tới cổng");
+        assert_eq!(
+            state.entries[1].waypoints,
+            vec![
+                Waypoint {
+                    world: 81,
+                    x: 210,
+                    y: 195
+                },
+                Waypoint {
+                    world: 90,
+                    x: 227,
+                    y: 216
+                }
+            ]
+        );
+        let buttons = coord_targets(
+            &state.entries[1].location,
+            &state.entries[1].waypoints,
+            &context(),
+        );
+        assert_eq!(buttons[0].world, Some(81)); // metadata overrides indoor name
+    }
+
+    #[test]
+    fn identical_coordinates_on_different_maps_remain_distinct() {
+        let points=vec![Waypoint {world:81,x:210,y:195},Waypoint {world:84,x:210,y:195}];
+        let targets=coord_targets("Võ Đang Phái (210,195); Tử Tiêu Đại Điện (210,195)",&points,&context());
+        assert_eq!(targets.iter().map(|b|b.world).collect::<Vec<_>>(),[Some(81),Some(84)]);
+        assert_eq!(coord_targets("(210,195)",&points,&context())[0].world,None);
+    }
+
+    #[test]
+    fn quest_coordinate_maps_and_unnamed_bounds() {
+        let ctx = context();
+        let targets = coord_targets(
+            "Cửa vào Tử Tiêu Đại Điện: Võ Đang Phái (210,195), (212,196)",
+            &[],
+            &ctx,
+        );
+        assert_eq!(
+            targets.iter().map(|b| b.world).collect::<Vec<_>>(),
+            [Some(81), Some(81)]
+        );
+        assert_eq!(
+            coord_targets("Phục Ngưu Sơn Đông (227,216)", &[], &ctx)[0].world,
+            Some(90)
+        );
+        assert_eq!(
+            coord_targets("Ghi chú: đi tới (210,195)", &[], &ctx)[0].world,
+            Some(81)
+        );
+        assert_eq!(coord_targets("(900,900)", &[], &ctx)[0].world, None);
+        let unknown_door="Cửa vào Tử Tiêu Đại Điện: Ngoại thành chưa có tên (210,195)";
+        assert_eq!(coord_targets(unknown_door,&[],&ctx)[0].world,None);
+        assert_eq!(coord_targets(unknown_door,&[Waypoint {world:81,x:210,y:195}],&ctx)[0].world,Some(81));
+        let mut no_bounds = ctx.clone();
+        no_bounds.bounds = None;
+        assert_eq!(coord_targets("(210,195)", &[], &no_bounds)[0].world, None);
+        let mut other = ctx;
+        other.world = 84;
+        assert_ne!(targets[0].world, Some(other.world));
+        assert!(coord_targets("0/5 3/10 10/20 168-176", &[], &other).is_empty());
+    }
+
+    #[test]
+    fn quest_coordinate_click_queues_only_same_map() {
+        let mut minimap = MinimapState::default();
+        let mut chat = crate::chat_ui::ChatState::default();
+        let target = coord_targets("Võ Đang Phái (210,195)", &[], &context()).remove(0);
+        activate_coord(&target, 81, "武当派", &mut minimap, &mut chat);
+        assert_eq!(minimap.pending_move_coord.take(), Some((210, 195)));
+        activate_coord(&target, 84, "紫霄大殿", &mut minimap, &mut chat);
+        assert_eq!(minimap.pending_move_coord, None);
+    }
+    fn quest_input_world(
+        cursor: Vec2,
+        surface: UiSurfaceKind,
+        current_world: i32,
+        button_center: Vec2,
+    ) -> (World, Schedule) {
+        use bevy::math::Affine2;
+        let mut world = World::new();
+        world.insert_resource(Form {
+            in_game: true,
+            ..default()
+        });
+        world.insert_resource(Audio::silent());
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<Messages<MouseWheel>>();
+        world.init_resource::<DialogState>();
+        world.init_resource::<MinimapState>();
+        world.init_resource::<crate::chat_ui::ChatState>();
+        world.init_resource::<HudActions>();
+        world.insert_resource(QuestJournalState {
+            open: true,
+            ..default()
+        });
+        world.insert_resource(WorldMapState {
+            current_world,
+            ..default()
+        });
+        world.init_resource::<crate::hud_ui::InGameUiState>();
+        world.insert_resource(UiPointerState {
+            cursor_phys: Some(cursor),
+            top_surface: Some(surface),
+            ..default()
+        });
+        world.spawn((
+            QuestBodyViewport,
+            ComputedNode {
+                size: Vec2::splat(100.0),
+                ..default()
+            },
+            UiGlobalTransform::default(),
+        ));
+        world.spawn((QuestBody, ComputedNode::default()));
+        let button = coord_targets("Võ Đang Phái (210,195)", &[], &context()).remove(0);
+        world.spawn((
+            button,
+            ComputedNode {
+                size: Vec2::splat(20.0),
+                ..default()
+            },
+            UiGlobalTransform::from(Affine2::from_translation(button_center)),
+            BackgroundColor::default(),
+        ));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_quest_input);
+        (world, schedule)
+    }
+
+    #[test]
+    fn quest_input_consumes_visible_click_and_rejects_clipped_or_covered_targets() {
+        for (cursor, surface, current_world, expected, consumed) in [
+            (
+                Vec2::ZERO,
+                UiSurfaceKind::QuestPanel,
+                81,
+                Some((210, 195)),
+                true,
+            ),
+            (
+                Vec2::new(0.0, 70.0),
+                UiSurfaceKind::QuestPanel,
+                81,
+                None,
+                false,
+            ),
+            (Vec2::ZERO, UiSurfaceKind::QuestPanel, 84, None, true),
+            (Vec2::ZERO, UiSurfaceKind::InventoryPanel, 81, None, false),
+        ] {
+            let (mut world, mut schedule) =
+                quest_input_world(cursor, surface, current_world, cursor);
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+            schedule.run(&mut world);
+            assert_eq!(
+                world.resource::<MinimapState>().pending_move_coord,
+                expected
+            );
+            assert_eq!(world.resource::<UiPointerState>().left_consumed, consumed);
+        }
+    }
+
+    #[test]
+    fn dragging_release_onto_coordinate_does_not_activate_it() {
+        let (mut world, mut schedule) = quest_input_world(
+            Vec2::new(0.0, 70.0),
+            UiSurfaceKind::QuestPanel,
+            81,
+            Vec2::ZERO,
+        );
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        schedule.run(&mut world);
+        world.resource_mut::<UiPointerState>().cursor_phys = Some(Vec2::ZERO);
+        {
+            let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+        }
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<MinimapState>().pending_move_coord, None);
+    }
+
+    #[test]
+    fn coordinate_requires_press_and_release_on_same_button_and_cancels_for_modal() {
+        for modal in [false, true] {
+            let (mut world, mut schedule) =
+                quest_input_world(Vec2::ZERO, UiSurfaceKind::QuestPanel, 81, Vec2::ZERO);
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            schedule.run(&mut world);
+            assert_eq!(world.resource::<MinimapState>().pending_move_coord, None);
+            assert!(world.resource::<UiPointerState>().left_consumed);
+            world.resource_mut::<ButtonInput<MouseButton>>().clear();
+            if modal {
+                world.resource_mut::<DialogState>().open = true;
+                schedule.run(&mut world);
+                world.resource_mut::<DialogState>().open = false;
+            }
+            world.resource_mut::<UiPointerState>().left_consumed = false;
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+            schedule.run(&mut world);
+            assert_eq!(
+                world.resource::<MinimapState>().pending_move_coord,
+                if modal { None } else { Some((210, 195)) }
+            );
+        }
+    }
+    #[test]
+    fn changing_world_refreshes_journal_even_when_closed() {
+        let mut world = World::new();
+        world.insert_resource(Form {
+            in_game: true,
+            ..default()
+        });
+        world.insert_resource(Files::scan(std::path::Path::new(
+            "/tmp/jx593-no-client-fixture",
+        )));
+        world.init_resource::<QuestJournalState>();
+        world.init_resource::<MinimapState>();
+        world.init_resource::<WorldMapState>();
+        world.init_resource::<crate::hud_ui::InGameUiState>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_quest_ui);
+        schedule.run(&mut world);
+        world.resource_mut::<QuestJournalState>().dirty = false;
+        world.resource_mut::<WorldMapState>().current_world = 84;
+        schedule.run(&mut world);
+        assert!(world.resource::<QuestJournalState>().dirty);
+    }
+
+    #[test]
+    fn system_and_personal_tabs_spawn_each_coordinate_button() {
+        let mut world = World::new();
+        world.insert_resource(Form {
+            in_game: true,
+            ..default()
+        });
+        world.insert_resource(Files::scan(std::path::Path::new(
+            "/tmp/jx593-no-client-fixture",
+        )));
+        let mut state = QuestJournalState {
+            open: true,
+            dirty: true,
+            ..default()
+        };
+        state.push_incoming_quest("active|A|Võ Đang Phái (210,195), (212,196); Phục Ngưu Sơn Đông (227,216)|Đi tới (215,195), tiến độ 0/5|81:210,195;81:212,196;90:227,216");
+        state.push_incoming_note("Võ Đang Phái (219,192), (213,189). Bộ đếm 3/10");
+        state.commit_incoming();
+        world.insert_resource(state);
+        let mut minimap = MinimapState::default();
+        minimap.world_bounds = context().bounds;
+        world.insert_resource(minimap);
+        world.insert_resource(WorldMapState {
+            current_world: 81,
+            ..default()
+        });
+        world.insert_resource(crate::hud_ui::InGameUiState {
+            map_name: "Võ Đang Phái".into(),
+            ..default()
+        });
+        world.spawn((QuestPanel, Node::default()));
+        world.spawn((QuestBody, Node::default()));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_quest_ui);
+        schedule.run(&mut world);
+        assert_eq!(world.query::<&QuestCoordButton>().iter(&world).count(), 4);
+        assert!(world.query::<&BitmapText>().iter(&world).any(|t|t.text=="(227, 216)" && t.color==TEXT_MUTED));
+        assert!(world.query::<&BitmapText>().iter(&world).any(|t|t.text=="(210, 195)" && t.color==TEXT_CYAN));
+        {
+            let mut state = world.resource_mut::<QuestJournalState>();
+            state.tab = QuestTab::Personal;
+            state.dirty = true;
+        }
+        schedule.run(&mut world);
+        assert_eq!(world.query::<&QuestCoordButton>().iter(&world).count(), 2);
+        assert!(world
+            .query::<&QuestCoordButton>()
+            .iter(&world)
+            .all(|b| b.world == Some(81)));
+        assert_eq!(WINDOW_SIZE, Vec2::new(433.0, 300.0));
+    }
     #[test]
     fn quest_state_commit_incoming_marks_dirty() {
         let mut st = QuestJournalState::default();

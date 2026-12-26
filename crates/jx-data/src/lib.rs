@@ -4,6 +4,7 @@
 //! build keeps those files loose under `data/server` and does not open paks.
 
 mod ini;
+pub mod quest_coord;
 mod obstacle;
 mod tab;
 mod text;
