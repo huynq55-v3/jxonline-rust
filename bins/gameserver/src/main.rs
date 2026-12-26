@@ -35,6 +35,8 @@ mod quest_guide;
 #[cfg(test)]
 mod quest_walk;
 mod replenish;
+#[cfg(feature = "simbot")]
+mod simbot;
 mod team;
 mod trade;
 mod region;

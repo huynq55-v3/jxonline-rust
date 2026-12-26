@@ -212,6 +212,8 @@ impl ScenarioWorld {
             trap_scripts: Default::default(),
             safe_zones: Default::default(),
             toggle_gate_tids: Default::default(),
+            #[cfg(feature = "simbot")]
+            simbot: Default::default(),
         };
         Some(Self {
             world,
@@ -279,6 +281,7 @@ impl ScenarioWorld {
             dir: 0,
             last_pushed_sflags: 0,
             team_id: cfg.team_id,
+            is_simbot: false,
         };
         let sid = self.next_session;
         self.next_session += 1;
