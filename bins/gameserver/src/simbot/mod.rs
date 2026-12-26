@@ -614,6 +614,208 @@ pub fn handle_gm_command(world: &World, subcmd: &str) -> String {
             let ctx_arg = parts.next();
             emit_random_global_chat(world, host, ctx_arg, host.last_save_tick.wrapping_add(1))
         }
+        "gather" => {
+            let count = parts
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(10)
+                .min(host.spawned_accounts.len());
+            let target_pos = {
+                let accounts = world.accounts.lock().expect("accounts");
+                accounts.values().find_map(|a| {
+                    let r = a.role.as_ref()?;
+                    (!r.is_simbot).then_some((r.world, r.x, r.y))
+                })
+            };
+            let (tw, tx, ty) = target_pos.unwrap_or((world.spawn_world, world.spawn_x, world.spawn_y));
+            let mut moved = 0usize;
+            let mut pushes = Vec::new();
+            {
+                let mut accounts = world.accounts.lock().expect("accounts");
+                for (idx, bot) in host.snapshot.bots.iter_mut().take(count).enumerate() {
+                    let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
+                    let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
+                        continue;
+                    };
+                    let (nx, ny) = spread_spawn_pos(tx, ty, idx);
+                    role.world = tw;
+                    role.x = nx;
+                    role.y = ny;
+                    role.stats.move_state = MoveState::Stand;
+                    bot.world = tw;
+                    bot.x = nx;
+                    bot.y = ny;
+                    let hash = crate::team::fnv1a(&key);
+                    let rs = role.stats.run_speed.max(6);
+                    pushes.push((key, tw, format!("pmove {hash} {nx} {ny} stand {rs} 0\n")));
+                    moved += 1;
+                }
+            }
+            for (key, w, line) in pushes {
+                crate::listen::push_to_world_others(world, &key, w, &line);
+            }
+            host.dirty = true;
+            format!("ok simbot gather moved={moved} to=world:{tw}({tx},{ty})")
+        }
+        "scatter" => {
+            let mut moved = 0usize;
+            let mut pushes = Vec::new();
+            {
+                let mut accounts = world.accounts.lock().expect("accounts");
+                for (idx, bot) in host.snapshot.bots.iter_mut().enumerate() {
+                    let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
+                    let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
+                        continue;
+                    };
+                    let (nx, ny) = spread_spawn_pos(world.spawn_x, world.spawn_y, idx);
+                    role.world = world.spawn_world;
+                    role.x = nx;
+                    role.y = ny;
+                    bot.world = world.spawn_world;
+                    bot.x = nx;
+                    bot.y = ny;
+                    let hash = crate::team::fnv1a(&key);
+                    let rs = role.stats.run_speed.max(6);
+                    pushes.push((
+                        key,
+                        world.spawn_world,
+                        format!("pmove {hash} {nx} {ny} stand {rs} 0\n"),
+                    ));
+                    moved += 1;
+                }
+            }
+            for (key, w, line) in pushes {
+                crate::listen::push_to_world_others(world, &key, w, &line);
+            }
+            host.dirty = true;
+            format!(
+                "ok simbot scatter moved={moved} spawn=world:{}({},{})",
+                world.spawn_world, world.spawn_x, world.spawn_y
+            )
+        }
+        "where" => {
+            let accounts = world.accounts.lock().expect("accounts");
+            let mut out = String::from("ok simbot where");
+            for acc in accounts.values() {
+                if let Some(r) = acc.role.as_ref() {
+                    if !r.is_simbot {
+                        out.push_str(&format!(" real={}@{}:({},{})", r.name, r.world, r.x, r.y));
+                    }
+                }
+            }
+            for bot in host.snapshot.bots.iter().take(10) {
+                out.push_str(&format!(" {}@{}:({},{})", bot.name, bot.world, bot.x, bot.y));
+            }
+            out
+        }
+        "inspect" => {
+            let Some(target) = parts.next() else {
+                return "fail usage: simbot inspect <name>".to_string();
+            };
+            let Some(bot) = host
+                .snapshot
+                .bots
+                .iter()
+                .find(|b| b.name.eq_ignore_ascii_case(target))
+            else {
+                return format!("fail bot_not_found {target}");
+            };
+            let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
+            let lod = host
+                .runtimes
+                .get(&bot.bot_id)
+                .map(|r| format!("{:?}", r.lod))
+                .unwrap_or_else(|| "Parked".to_string());
+            let (hp, hp_max, resists) = {
+                let accounts = world.accounts.lock().expect("accounts");
+                accounts
+                    .get(&key)
+                    .and_then(|a| a.role.as_ref())
+                    .map(|r| {
+                        (
+                            r.stats.life,
+                            r.stats.life_max,
+                            r.stats.resistances(&world.player_tables),
+                        )
+                    })
+                    .unwrap_or((0, 0, (0, 0, 0, 0, 0)))
+            };
+            format!(
+                "ok simbot inspect name={} id={} lv={} lod={lod} world={}({},{}) hp={hp}/{hp_max} cash={} skills={} grudges={} daily_out={} resists={:?}",
+                bot.name,
+                bot.bot_id,
+                bot.level,
+                bot.world,
+                bot.x,
+                bot.y,
+                bot.cash,
+                bot.skills.len(),
+                bot.grudges.len(),
+                bot.daily_silver_out,
+                resists
+            )
+        }
+        "ledger" => {
+            let entries = host.store.read_ledger().unwrap_or_default();
+            let (mut ok, mut scam, mut stall, mut net) = (0usize, 0usize, 0usize, 0i64);
+            for e in &entries {
+                match e.kind {
+                    jx_simbot::LedgerKind::TradeOk => ok += 1,
+                    jx_simbot::LedgerKind::TradeScam => scam += 1,
+                    jx_simbot::LedgerKind::StallSale => stall += 1,
+                }
+                net = net.saturating_add(e.silver_delta);
+            }
+            format!(
+                "ok simbot ledger total={} trade_ok={ok} trade_scam={scam} stall_sale={stall} net_silver={net}",
+                entries.len()
+            )
+        }
+        "scam-test" => {
+            let player = parts.next().unwrap_or("TestPlayer");
+            let Some(bot) = host.snapshot.bots.first_mut() else {
+                return "fail no_bots_online".to_string();
+            };
+            let mut cfg = host.config.economy.clone();
+            cfg.scam_confirm_chance = 1.0;
+            let filter = jx_simbot::OptionFilter::new(cfg.blocked_options.clone());
+            let now_unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let outcome = trade_ai::evaluate_and_record_trade(
+                bot,
+                &mut host.snapshot.global_daily_silver_out,
+                player,
+                100_000,
+                10_000,
+                &[],
+                &cfg,
+                &filter,
+                0.0,
+                now_unix,
+                &host.store,
+            );
+            host.dirty = true;
+            format!(
+                "ok simbot scam-test bot={} decision={:?} chat={:?}",
+                bot.name, outcome.decision, outcome.chat_line
+            )
+        }
+        "reset-db" => {
+            host.despawn_all(world);
+            host.snapshot = BotSnapshot::default();
+            host.runtimes.clear();
+            host.dirty = true;
+            if host.config.enabled {
+                host.reconcile_online(world, host.config.target_online);
+            }
+            let _ = host.flush();
+            format!("ok simbot reset-db {}", host.status_line())
+        }
+        "help" => {
+            "ok simbot cmds: status reload count <N> on off say [ctx] gather [N] scatter where inspect <name> ledger scam-test <player> reset-db help".to_string()
+        }
         other => format!("fail unknown_simbot_cmd {other}"),
     }
 }
