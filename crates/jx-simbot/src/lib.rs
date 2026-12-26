@@ -4,6 +4,7 @@
 //! and bot data models isolated from `gameserver` and `goddess`.
 
 pub mod brain;
+pub mod chat;
 pub mod config;
 pub mod economy;
 pub mod lod;
@@ -12,6 +13,7 @@ pub mod schedule;
 pub mod store;
 
 pub use brain::{pick_skill, plan_active_tick, plan_background_tick, BotAction, SHXT_MAX_SKILL_TIER};
+pub use chat::{ChatContext, ChatVars, TemplateChatEngine};
 pub use config::{
     ActivitiesConfig, ArchetypeConfig, BlockedOptionRule, ConfigError, EconomyConfig,
     GoldenBossConfig, PldConfig, SimbotConfig, StallAnchor, StallCatalogItem, StallsConfig,
