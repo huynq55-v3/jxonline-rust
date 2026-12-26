@@ -413,59 +413,147 @@ impl SimbotHost {
             }
         }
 
-        // Gentle town roaming for Active bots so players visibly see bots walking around.
-        let mut pmove_pushes = Vec::new();
+        // Active bots visibly hunt nearest living monsters (move + pcast + real EXP% on kill),
+        // falling back to gentle town roaming if no monster is within range.
+        let mut live_pushes = Vec::new();
         {
             let mut accounts = world.accounts.lock().expect("accounts");
+            let mut npcs = world.npcs.lock().expect("npcs");
+            let exp_pct = ((exp_mult - 1.0) * 100.0).round() as i32;
             for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
                 if rank >= desired_online || !real_worlds.contains(&bot.world) {
                     continue;
                 }
-                if (now + bot.bot_id as u64) % 54 != 0 {
+                if (now + bot.bot_id as u64) % 18 != 0 {
                     continue;
                 }
                 let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
                 let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
                     continue;
                 };
-                if !role.is_simbot || role.world != world.spawn_world {
+                if !role.is_simbot || matches!(bot.state, ActivityKind::Stall | ActivityKind::Trading) {
                     continue;
                 }
-                let phase = ((now / 54) as u64).wrapping_add(bot.bot_id as u64);
-                let dir = (phase % 8) as u8;
-                let step_x: i32 = match dir {
-                    1 | 2 | 3 => 28,
-                    5 | 6 | 7 => -28,
-                    _ => 0,
-                };
-                let step_y: i32 = match dir {
-                    0 | 1 | 7 => -20,
-                    3 | 4 | 5 => 20,
-                    _ => 0,
-                };
-                let (anchor_x, anchor_y) = spread_spawn_pos(
-                    world.spawn_x,
-                    world.spawn_y,
-                    bot.bot_id.saturating_sub(1) as usize,
-                );
-                let nx = (role.x + step_x).clamp(anchor_x - 96, anchor_x + 96);
-                let ny = (role.y + step_y).clamp(anchor_y - 96, anchor_y + 96);
-                role.x = nx;
-                role.y = ny;
-                role.dir = dir;
-                role.stats.move_state = MoveState::Walk;
-                bot.x = nx;
-                bot.y = ny;
+                let rw = role.world;
+                let rx = role.x;
+                let ry = role.y;
+                let nearest_idx = npcs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| {
+                        n.world == rw
+                            && n.kind == 0
+                            && n.hp > 0
+                            && !matches!(n.state, crate::combat::NpcState::Dead { .. })
+                    })
+                    .filter_map(|(i, n)| {
+                        let dx = (n.x - rx) as i64;
+                        let dy = (n.y - ry) as i64;
+                        let d2 = dx * dx + dy * dy;
+                        (d2 <= 3200_i64 * 3200_i64).then_some((i, d2))
+                    })
+                    .min_by_key(|&(_, d2)| d2)
+                    .map(|(i, _)| i);
+
                 let hash = crate::team::fnv1a(&key);
-                let rs = role.stats.run_speed.max(6);
-                pmove_pushes.push((
-                    key,
-                    role.world,
-                    format!("pmove {hash} {nx} {ny} walk {rs} {dir}\n"),
-                ));
+                if let Some(nidx) = nearest_idx {
+                    let tx = npcs[nidx].x;
+                    let ty = npcs[nidx].y;
+                    let dx = (tx - rx) as f64;
+                    let dy = (ty - ry) as f64;
+                    let dist = dx.hypot(dy);
+                    let dir = (((dy.atan2(dx) + std::f64::consts::PI) / std::f64::consts::FRAC_PI_4)
+                        .round() as u8)
+                        % 8;
+                    if dist > 110.0 {
+                        let step = 48.0_f64.min(dist);
+                        let nx = rx + (dx / dist * step).round() as i32;
+                        let ny = ry + (dy / dist * step).round() as i32;
+                        role.x = nx;
+                        role.y = ny;
+                        role.dir = dir;
+                        role.stats.move_state = MoveState::Run;
+                        bot.x = nx;
+                        bot.y = ny;
+                        let rs = role.stats.run_speed.max(8);
+                        live_pushes.push((
+                            key,
+                            rw,
+                            format!("pmove {hash} {nx} {ny} run {rs} {dir}\n"),
+                        ));
+                    } else {
+                        let dmg = (role.stats.level * 6 + 18).max(12);
+                        let skill_id = bot.skills.first().map(|s| s.id).unwrap_or(53);
+                        role.dir = dir;
+                        role.stats.move_state = MoveState::Stand;
+                        live_pushes.push((
+                            key.clone(),
+                            rw,
+                            format!("pcast {hash} attack {dir} {skill_id} 400 {rx} {ry} {tx} {ty} srv\n"),
+                        ));
+                        let npc = &mut npcs[nidx];
+                        npc.hp = (npc.hp - dmg).max(0);
+                        if npc.hp == 0 {
+                            let raw_exp = npc.exp.max(15);
+                            let nlv = npc.level.max(1) as i32;
+                            npc.state = crate::combat::NpcState::Dead {
+                                death_tick: now,
+                                revive_at: now + npc.revive_ticks.max(180),
+                            };
+                            npc.aggro = None;
+                            let prev_fight = role.stats.fight_state;
+                            role.stats.fight_state = 1;
+                            adapter::grant_combat_exp(
+                                &mut role.stats,
+                                raw_exp,
+                                nlv,
+                                exp_pct,
+                                &world.player_tables,
+                            );
+                            role.stats.fight_state = prev_fight;
+                            bot.level = role.stats.level.max(1) as u16;
+                            bot.exp = role.stats.exp.max(0) as u64;
+                        } else {
+                            npc.state = crate::combat::NpcState::Hurt { until: now + 6 };
+                            npc.aggro = Some(key);
+                        }
+                    }
+                } else if (now + bot.bot_id as u64) % 54 == 0 && role.world == world.spawn_world {
+                    let phase = ((now / 54) as u64).wrapping_add(bot.bot_id as u64);
+                    let dir = (phase % 8) as u8;
+                    let step_x: i32 = match dir {
+                        1 | 2 | 3 => 28,
+                        5 | 6 | 7 => -28,
+                        _ => 0,
+                    };
+                    let step_y: i32 = match dir {
+                        0 | 1 | 7 => -20,
+                        3 | 4 | 5 => 20,
+                        _ => 0,
+                    };
+                    let (anchor_x, anchor_y) = spread_spawn_pos(
+                        world.spawn_x,
+                        world.spawn_y,
+                        bot.bot_id.saturating_sub(1) as usize,
+                    );
+                    let nx = (rx + step_x).clamp(anchor_x - 96, anchor_x + 96);
+                    let ny = (ry + step_y).clamp(anchor_y - 96, anchor_y + 96);
+                    role.x = nx;
+                    role.y = ny;
+                    role.dir = dir;
+                    role.stats.move_state = MoveState::Walk;
+                    bot.x = nx;
+                    bot.y = ny;
+                    let rs = role.stats.run_speed.max(6);
+                    live_pushes.push((
+                        key,
+                        rw,
+                        format!("pmove {hash} {nx} {ny} walk {rs} {dir}\n"),
+                    ));
+                }
             }
         }
-        for (key, w, line) in pmove_pushes {
+        for (key, w, line) in live_pushes {
             crate::listen::push_to_world_others(world, &key, w, &line);
         }
 
