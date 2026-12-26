@@ -48,6 +48,7 @@ mod kunlun_30_40;
 mod kunlun_disciple;
 mod six_sects;
 mod tianren;
+mod tianren_30_50;
 mod tianren_disciple;
 mod tianwang;
 mod tianwang_30_40;

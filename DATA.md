@@ -835,6 +835,51 @@ cargo test -p gameserver tianren_data_tests
 - **Phối hợp `#364` (map `6/43`):** map `6` có `trenemy04_1/2` trong vùng đã
   nạp, map `43` có trap `剑阁中原to锁云洞.lua` tới `6`, và `trnpc03.lua` có đường
   `NewWorld(43, ...)`.
-- **Lưu ý hậu SHXT:** `trnpc08.lua` còn `Include` `150skilltask`/`G_TASK`,
-  `trnpc09.lua` còn `120skill`/`daiyitoushi`. PR nền `#562` không sửa logic
-  nhiệm vụ hay `add_tr`.
+- **Lưu ý hậu SHXT:** sau bản vá `#571`, `trnpc08.lua` chỉ giữ lời thoại trong
+  `Skill150Dialog`, không gọi `G_TASK` hay `CheckIsCanGet150SkillTask`.
+  `trnpc09.lua` còn `120skill`/`daiyitoushi`, thuộc nhiệm vụ xuất sư `#574`.
+
+### Nhiệm vụ Thiên Nhẫn cấp 30–50 (#571)
+
+Chạy sau khi đã chuẩn bị nền `#562` và nhập môn/cấp 10–20 `#567`:
+
+```sh
+python3 scripts/sync_tianren.py --patch-only data/server
+python3 scripts/sync_tianren.py --patch-only --check data/server
+python3 -m unittest discover -s scripts -p 'test_sync_tianren*.py'
+cargo test -p gameserver tianren_30_50 -- --nocapture
+```
+
+Bản vá cục bộ trên
+`script/中原北区/天忍教/天忍教室内3/npc/trnpc08/trnpc08.lua` giữ nguyên
+thứ tự nhánh `task 1003 == 360`, nhiệm vụ cấp 50 và `task 123 == 60`, các
+callback cùng phần thưởng SHXT. Chỉ đổi thân `Skill150Dialog` sang `Talk`
+với lời thoại cũ, bỏ Include `150skilltask/g_task.lua` nếu còn hoạt động và
+lời gọi `CheckIsCanGet150SkillTask()` ở nhánh thưởng Đường Môn. Giữ BOM,
+LF/CRLF, chạy lặp không đổi thêm; dạng hook lạ gây lỗi trước khi ghi các
+file trong lượt vá cục bộ. Không đổi Rust gameplay/Lua API hay tỉ lệ rơi.
+
+Nguồn server 6.0 đã có trong `data/server/` được dùng vì client SHXT không
+có các script nhiệm vụ này (đường dẫn đầy đủ nằm trong manifest):
+
+- `script/中原北区/天忍教/天忍教室内3/npc/`: `trnpc05/trnpc05.lua`,
+  `trnpc07/trnpc07.lua`, `trnpc08/trnpc08.lua`; và
+  `script/中原北区/天忍教/天忍教室外/npc/trnpc03/trnpc03.lua`.
+- `script/西北南区/秦陵/秦始皇陵地下一层/npc/`:
+  `trenemy03_1/trenemy03_1.lua`, `trenemy03_2/trenemy03_2.lua`,
+  `trenemy03_3/trenemy03_3.lua`; cùng
+  `script/西北南区/秦陵/秦陵/npc/trnpc06/trnpc06.lua`.
+- `script/西北南区/剑阁西北/锁云洞迷宫/npc/`:
+  `trenemy04_1/trenemy04_1.lua`, `trenemy04_2/trenemy04_2.lua`.
+- `script/中原北区/汴京/铁塔迷宫1/`: `npc/trenemy05_1/trenemy05_1.lua`,
+  `obj/trobj01.lua`; tầng `铁塔迷宫2` tương ứng `trenemy05_2`/`trobj02.lua`,
+  tầng `铁塔迷宫3` tương ứng `trenemy05_3`/`trobj03.lua`.
+- Thư viện hồi quy Hoàng Kim Tà phái: `script/task/newtask/newtask_head.lua`,
+  `script/task/newtask/lib_setmembertask.lua`,
+  `script/task/newtask/master/xiepai/maintask.lua`.
+
+Kiểm thử chạy NPC/producer Lua thật, kiểm tiền dưới/đủ 500, 700, 100 lượng,
+đá `59..62`, thế thân/đích thật và mật thư `159`, chìa `160..162` (100%,
+50%, 25%), sáu thứ tự mở rương, bit `task 21`, mở/nộp lặp, kỹ năng/rank,
+nhánh Hoàng Kim Tà phái và hai nhánh thưởng Đường Môn. Kiểm thử ngưỡng rơi
+50/25 chỉ cố định RNG trong bản sao script tạm, không thay luật producer.

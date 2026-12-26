@@ -14,6 +14,51 @@ MANIFEST_PATH = Path(__file__).with_name("tianren_data_manifest.json")
 
 
 class TianrenManifestTests(unittest.TestCase):
+    def test_trnpc08_strips_150_preserves_shared_branches_and_encoding(self) -> None:
+        main = (
+            b"function main()\n"
+            b"\tif GetTask(1003) == 360 then task_level60_01(); return end\n"
+            b"\tif GetTask(123) == 60 then Uworld123_step4a() end\n"
+            b'\tSkill150Dialog("giu loi thoai")\nend\n'
+        )
+        reward = (
+            b"function Uworld123_step4a()\n\tDelItem(377)\n"
+            b"\tAddMagic(339,1)\n\tCheckIsCanGet150SkillTask()\n"
+            b"\tSetTask(123,75)\nend\n"
+        )
+        content = (
+            b'Include("\\\\script\\\\task\\\\150skilltask\\\\g_task.lua")\n'
+            + main
+            + b"function Skill150Dialog(szTitle)\n"
+            b"\tif NpcName2Replace then\n\t\tszTitle = NpcName2Replace(szTitle)\n\tend\n"
+            b'\tG_TASK:OnMessage("Thien Nhan", tbDailog, "DialogWithNpc")\nend\n'
+            + reward
+        )
+        for newline in (b"\n", b"\r\n"):
+            original = sync_tianren.BOM + content.replace(b"\n", newline)
+            patched = sync_tianren.patch_trnpc08_bytes(original)
+            self.assertTrue(patched.startswith(sync_tianren.BOM))
+            self.assertIn(main.replace(b"\n", newline), patched)
+            self.assertIn(reward.replace(b"\tCheckIsCanGet150SkillTask()\n", b"").replace(b"\n", newline), patched)
+            self.assertIn(b'Talk(1, "", szTitle)', patched)
+            self.assertNotIn(b"G_TASK", patched)
+            self.assertNotIn(b"150skilltask", patched)
+            self.assertNotIn(b"CheckIsCanGet150SkillTask", patched)
+            self.assertEqual(patched, sync_tianren.patch_trnpc08_bytes(patched))
+            if newline == b"\r\n":
+                self.assertNotIn(b"\n", patched.replace(b"\r\n", b""))
+
+    def test_trnpc08_rejects_unknown_hook_without_writing(self) -> None:
+        for content in (
+            b'function main() Skill150Dialog("x") end\n',
+            b"function main() G_TASK:OtherMessage() end\n",
+            b"function main() CheckIsCanGet150SkillTask(1) end\n",
+            b"function Skill150Dialog(szTitle)\n\tG_TASK:OtherMessage()\nend\n",
+            b"Include('\\\\script\\\\task\\\\150skilltask\\\\g_task.lua')\n",
+        ):
+            with self.assertRaises(sync.SyncError):
+                sync_tianren.patch_trnpc08_bytes(content)
+
     def _put(self, root: Path, rel: str, content: bytes) -> Path:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +251,11 @@ class TianrenManifestTests(unittest.TestCase):
                 sync_tianren.TRNPC03,
                 b"\xef\xbb\xbfelseif (GetTask(30) == 5) then\r\n",
             )
+            tr08 = self._put(root, sync_tianren.TRNPC08, b"function main() G_TASK:UnknownHook() end\n")
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            self.assertEqual(sync_tianren.main(["--patch-only", str(root)]), 1)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+            tr08.write_bytes(b"function main() end\n")
             self.assertEqual(sync_tianren.main(["--patch-only", "--check", str(root)]), 1)
             self.assertEqual(sync_tianren.main(["--patch-only", str(root)]), 0)
             self.assertEqual(recruiter.read_bytes(), b"\xef\xbb\xbfadd_tr(10)\r\n")

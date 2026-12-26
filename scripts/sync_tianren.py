@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Đồng bộ nền Thiên Nhẫn theo manifest và vá cục bộ SHXT (#562, #567, #568).
+"""Đồng bộ nền Thiên Nhẫn theo manifest và vá cục bộ SHXT (#562, #567, #568, #571).
 
 Không ghi đè trọn script/global/skills_table.lua hay các nhánh dùng chung với phái khác.
 """
@@ -66,6 +66,48 @@ def patch_skills_table_tr(content: bytes) -> bytes:
 
 TRNPC01 = "script/中原北区/天忍教/天忍教室外/npc/trnpc01/trnpc01.lua"
 TRNPC03 = "script/中原北区/天忍教/天忍教室外/npc/trnpc03/trnpc03.lua"
+TRNPC08 = "script/中原北区/天忍教/天忍教室内3/npc/trnpc08/trnpc08.lua"
+
+
+def patch_trnpc08_bytes(content: bytes) -> bytes:
+    """Giữ lời thoại và nhánh 1003/123; vô hiệu hóa phần mở nhiệm vụ 150."""
+    bom = BOM if content.startswith(BOM) else b""
+    body = content.removeprefix(bom)
+    newline = b"\r\n" if b"\r\n" in body else b"\n"
+    dialog = re.compile(rb"(?ms)^function Skill150Dialog\(szTitle\)\r?\n.*?^end[ \t]*(?=\r?\n|$)")
+    matches = list(dialog.finditer(body))
+    if len(matches) > 1 or (b"Skill150Dialog" in body and not matches):
+        raise SyncError(f"{TRNPC08}: không tìm thấy duy nhất Skill150Dialog; không ghi")
+    if matches:
+        # Giữ nguyên mọi lời gọi và thứ tự ưu tiên trong main().
+        replacement = newline.join([
+            b"function Skill150Dialog(szTitle)",
+            b"\t-- SHXT #571: chi giu loi thoai, khong mo nhiem vu 150.",
+            b'\tTalk(1, "", szTitle)',
+            b"end",
+        ])
+        legacy = matches[0][0]
+        known_hook = re.compile(
+            rb'(?m)^[ \t]*G_TASK:OnMessage\("[^"\r\n]*",[ \t]*tbDailog,[ \t]*"DialogWithNpc"\)[; \t]*\r?$'
+        )
+        if legacy != replacement and (
+            legacy.count(b"G_TASK") != 1 or len(known_hook.findall(legacy)) != 1
+            or b"CheckIsCanGet150SkillTask" in legacy
+        ):
+            raise SyncError(f"{TRNPC08}: thân Skill150Dialog chưa được kiểm tra; không ghi")
+        body = dialog.sub(lambda _: replacement, body)
+    body = re.sub(
+        rb'(?m)^[ \t]*Include\("\\\\script\\\\task\\\\150skilltask\\\\g_task.lua"\)[; \t]*(?:\r?\n|$)',
+        b"", body,
+    )
+    body = re.sub(
+        rb"(?m)^[ \t]*CheckIsCanGet150SkillTask\(\)[; \t]*(?:--[^\r\n]*)?(?:\r?\n|$)",
+        b"", body,
+    )
+    if (b"G_TASK" in body or b"CheckIsCanGet150SkillTask" in body
+            or re.search(rb"(?m)^[ \t]*Include[^\r\n]*150skilltask", body)):
+        raise SyncError(f"{TRNPC08}: còn hook 150 ở dạng chưa kiểm tra; không ghi")
+    return bom + body
 
 
 def patch_trnpc01_bytes(content: bytes) -> bytes:
@@ -110,6 +152,7 @@ def apply_local_patches(server_root: Path, check: bool = False) -> list[str]:
         (SKILLS_TABLE, patch_skills_table_tr),
         (TRNPC01, patch_trnpc01_bytes),
         (TRNPC03, patch_trnpc03_bytes),
+        (TRNPC08, patch_trnpc08_bytes),
     ]
     writes: dict[Path, bytes] = {}
     expected: dict[Path, bytes] = {}
