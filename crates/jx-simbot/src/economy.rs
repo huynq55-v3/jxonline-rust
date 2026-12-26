@@ -40,6 +40,101 @@ impl OptionFilter {
     }
 }
 
+/// Result of evaluating a player's final trade offer against bot policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeDecision {
+    Accept,
+    AcceptScammed,
+    Counter(i32),
+    RejectBlockedOption,
+    RejectCapReached,
+    RejectGrudge,
+    RejectPriceTooLow,
+}
+
+/// Pure policy enforcing bargain bounds, option blocking, daily outflow caps,
+/// grudge cooldowns, and the configurable scam confirmation chance.
+#[derive(Debug, Clone)]
+pub struct EconomyPolicy {
+    pub scam_confirm_chance: f64,
+    pub daily_global_silver_outflow_cap: i64,
+    pub daily_bot_silver_outflow_cap: i64,
+    pub bargain_min_ratio: f64,
+    pub bargain_max_rounds: u8,
+}
+
+impl From<&crate::config::EconomyConfig> for EconomyPolicy {
+    fn from(cfg: &crate::config::EconomyConfig) -> Self {
+        Self {
+            scam_confirm_chance: cfg.scam_confirm_chance,
+            daily_global_silver_outflow_cap: cfg.daily_global_silver_outflow_cap,
+            daily_bot_silver_outflow_cap: cfg.daily_bot_silver_outflow_cap,
+            bargain_min_ratio: cfg.bargain_min_ratio,
+            bargain_max_rounds: cfg.bargain_max_rounds,
+        }
+    }
+}
+
+impl EconomyPolicy {
+    /// Evaluate a bargaining round before reaching the trade window.
+    pub fn evaluate_bargain(&self, base_price: i32, offered_cash: i32, round: u8) -> TradeDecision {
+        if base_price <= 0 || offered_cash >= base_price {
+            return TradeDecision::Accept;
+        }
+        let min_price = ((base_price as f64) * self.bargain_min_ratio)
+            .round()
+            .max(1.0) as i32;
+        if offered_cash >= min_price {
+            return TradeDecision::Accept;
+        }
+        if round >= self.bargain_max_rounds {
+            return TradeDecision::RejectPriceTooLow;
+        }
+        let midpoint = ((offered_cash.max(0) as i64 + base_price as i64) / 2) as i32;
+        TradeDecision::Counter(midpoint.max(min_price))
+    }
+
+    /// Evaluate the player's final trade offer.
+    ///
+    /// Order is strict and non-negotiable:
+    /// 1. Active grudge -> `RejectGrudge`
+    /// 2. Any blocked option on bot items -> `RejectBlockedOption` (overrides scam)
+    /// 3. Full agreed price -> `Accept`
+    /// 4. Bot or global daily silver outflow cap -> `RejectCapReached`
+    /// 5. `scam_roll < scam_confirm_chance` -> `AcceptScammed`
+    /// 6. Otherwise -> `RejectPriceTooLow`
+    pub fn evaluate_trade(
+        &self,
+        agreed_price: i32,
+        offered_cash: i32,
+        offered_item_blocked: bool,
+        has_active_grudge: bool,
+        bot_daily_out: i64,
+        global_daily_out: i64,
+        scam_roll: f64,
+    ) -> TradeDecision {
+        if has_active_grudge {
+            return TradeDecision::RejectGrudge;
+        }
+        if offered_item_blocked {
+            return TradeDecision::RejectBlockedOption;
+        }
+        if offered_cash >= agreed_price {
+            return TradeDecision::Accept;
+        }
+        let loss = (agreed_price - offered_cash).max(0) as i64;
+        if bot_daily_out.saturating_add(loss) > self.daily_bot_silver_outflow_cap
+            || global_daily_out.saturating_add(loss) > self.daily_global_silver_outflow_cap
+        {
+            return TradeDecision::RejectCapReached;
+        }
+        if scam_roll < self.scam_confirm_chance {
+            return TradeDecision::AcceptScammed;
+        }
+        TradeDecision::RejectPriceTooLow
+    }
+}
+
 /// Deterministic price variance in `[base * (1 - v), base * (1 + v)]`.
 /// `unit_roll` should be in `0.0..=1.0`.
 pub fn price_with_variance(base_price: i32, variance: f64, unit_roll: f64) -> i32 {
@@ -226,5 +321,63 @@ mod tests {
         assert_eq!(price_with_variance(10_000, 0.2, 0.5), 10_000);
         assert_eq!(price_with_variance(10_000, 0.2, 1.0), 12_000);
         assert_eq!(price_with_variance(0, 0.2, 0.5), 0);
+    }
+
+    #[test]
+    fn evaluate_trade_covers_all_seven_decisions_and_blocked_overrides_scam() {
+        let policy = EconomyPolicy {
+            scam_confirm_chance: 0.05,
+            daily_global_silver_outflow_cap: 1_000_000,
+            daily_bot_silver_outflow_cap: 500_000,
+            bargain_min_ratio: 0.80,
+            bargain_max_rounds: 3,
+        };
+
+        assert_eq!(
+            policy.evaluate_trade(100_000, 100_000, false, false, 0, 0, 0.99),
+            TradeDecision::Accept
+        );
+        assert_eq!(
+            policy.evaluate_trade(100_000, 10_000, false, true, 0, 0, 0.0),
+            TradeDecision::RejectGrudge
+        );
+        // Even with scam_roll = 0.0 and scam_confirm_chance = 1.0, blocked option wins.
+        let always_scam = EconomyPolicy {
+            scam_confirm_chance: 1.0,
+            ..policy.clone()
+        };
+        assert_eq!(
+            always_scam.evaluate_trade(100_000, 1_000, true, false, 0, 0, 0.0),
+            TradeDecision::RejectBlockedOption
+        );
+        assert_eq!(
+            policy.evaluate_trade(100_000, 10_000, false, false, 450_000, 0, 0.01),
+            TradeDecision::RejectCapReached
+        );
+        assert_eq!(
+            policy.evaluate_trade(100_000, 10_000, false, false, 0, 950_000, 0.01),
+            TradeDecision::RejectCapReached
+        );
+        assert_eq!(
+            policy.evaluate_trade(100_000, 10_000, false, false, 0, 0, 0.049),
+            TradeDecision::AcceptScammed
+        );
+        assert_eq!(
+            policy.evaluate_trade(100_000, 10_000, false, false, 0, 0, 0.05),
+            TradeDecision::RejectPriceTooLow
+        );
+        // Bargaining counter offer.
+        assert_eq!(
+            policy.evaluate_bargain(100_000, 60_000, 0),
+            TradeDecision::Counter(80_000)
+        );
+        assert_eq!(
+            policy.evaluate_bargain(100_000, 80_000, 1),
+            TradeDecision::Accept
+        );
+        assert_eq!(
+            policy.evaluate_bargain(100_000, 50_000, 3),
+            TradeDecision::RejectPriceTooLow
+        );
     }
 }

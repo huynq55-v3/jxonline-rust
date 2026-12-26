@@ -6,6 +6,7 @@
 pub mod adapter;
 pub mod social;
 pub mod stall;
+pub mod trade_ai;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
