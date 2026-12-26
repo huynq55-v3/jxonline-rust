@@ -621,6 +621,7 @@ fn spawn_prepared(
             Sprite::from_image(img),
             Anchor::TOP_LEFT,
             Transform::from_xyz((k.0 * REGION_W) as f32, -((k.1 * REGION_H) as f32), GROUND_Z),
+            crate::pixel_snap::MapRegion,
         ))
         .id();
 

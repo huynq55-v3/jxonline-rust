@@ -30,6 +30,7 @@ mod options_ui;
 mod npcres;
 mod p0_ui;
 mod pathfind;
+mod pixel_snap;
 mod pregame_ui;
 mod quest_ui;
 mod rank_ui;
@@ -723,6 +724,12 @@ fn main() {
         .init_resource::<bitmap_font::WorldTextImages>()
         .add_systems(PostUpdate, bitmap_font::sync_bitmap_texts.before(bevy::ui::UiSystems::Content))
         .add_systems(PostUpdate, bitmap_font::sync_world_texts.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds))
+        .add_systems(
+            PostUpdate,
+            pixel_snap::snap_world_to_pixels
+                .after(TransformSystems::Propagate)
+                .before(bevy::camera::visibility::VisibilitySystems::UpdateFrusta),
+        )
         .add_systems(PreUpdate, esc_menu::block_keys_under_esc_menu.after(bevy::input::InputSystems))
         // First, so that no system has a command waiting for an entity that this removes.
         .add_systems(
