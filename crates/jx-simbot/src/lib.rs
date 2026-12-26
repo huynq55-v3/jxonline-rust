@@ -5,6 +5,7 @@
 
 pub mod brain;
 pub mod config;
+pub mod economy;
 pub mod lod;
 pub mod model;
 pub mod schedule;
@@ -16,6 +17,7 @@ pub use config::{
     GoldenBossConfig, PldConfig, SimbotConfig, StallAnchor, StallCatalogItem, StallsConfig,
     TongKimConfig, TrainMapBand,
 };
+pub use economy::{pick_greeting, pick_stall_position, price_with_variance, OptionFilter};
 pub use lod::{classify_lod, should_run_active_slot, should_run_background_tick, LodCounts};
 pub use model::{
     ActivityKind, BotProfile, BotRuntime, BotSnapshot, BotStallConfig, GrudgeEntry, LedgerEntry,
