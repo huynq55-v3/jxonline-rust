@@ -503,6 +503,7 @@ mod glue_tests {
             dir: 0,
             last_pushed_sflags: 0,
             team_id: 0,
+            is_simbot: false,
         }
     }
 

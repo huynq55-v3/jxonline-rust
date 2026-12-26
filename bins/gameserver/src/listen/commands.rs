@@ -1968,6 +1968,7 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
             dir: 0,
             last_pushed_sflags: 0,
             team_id: 0,
+            is_simbot: false,
         };
         let _ = sync_zone_fight_state(&world.safe_zones, &mut r);
         r.stat_dirty = false;

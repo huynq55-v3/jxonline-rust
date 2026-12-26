@@ -2400,6 +2400,7 @@ dependencies = [
  "jx-data",
  "jx-pak",
  "jx-role",
+ "jx-simbot",
  "libloading",
  "serde_json",
 ]
