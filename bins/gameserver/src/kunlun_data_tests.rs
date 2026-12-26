@@ -11,6 +11,69 @@ use crate::world::{load_worlds, WorldState};
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn kunlun_ice_cave_spawn_and_traps() {
+    let root =
+        DataRoot::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server")).unwrap();
+    let slots = load_worlds(&root);
+    let map = load_map(&root, slots.iter().find(|w| w.id == 132).unwrap()).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../scripts/kunlun_data_manifest.json")).unwrap();
+    for path in manifest["scripts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+    {
+        if path.contains("冰穴山洞/trap/冰穴迷宫_冰牢") {
+            let vpath = format!("\\{}", path.replace('/', "\\"));
+            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
+            assert!(
+                !map.traps.values().any(|v| *v == id),
+                "map 132 đã đặt bẫy {path}, cần kiểm tra lại luật chìa 213"
+            );
+        }
+    }
+    // Kiểm tra đường đi theo ô từ điểm vào tới cả sáu NPC nhiệm vụ.
+    let walkable = |gx: i32, gy: i32| {
+        let (reg, cell) = jx_data::locate(gx * 32 + 16, gy * 32 + 16);
+        map.obstacles
+            .get(&reg)
+            .is_some_and(|g| !jx_data::is_blocked_at(g, cell, 16, 16))
+    };
+    let start = (map.spawn_x.div_euclid(32), map.spawn_y.div_euclid(32));
+    assert!(walkable(start.0, start.1));
+    let mut visited = std::collections::HashSet::from([start]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some((x, y)) = queue.pop_front() {
+        for next in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+            if walkable(next.0, next.1) && visited.insert(next) {
+                queue.push_back(next);
+            }
+        }
+    }
+    for suffix in [
+        "大雪怪01.lua",
+        "大雪怪02.lua",
+        "大雪怪03.lua",
+        "大雪怪04.lua",
+        "大雪怪05.lua",
+        "冰穴怪人.lua",
+    ] {
+        let npc = map
+            .npcs
+            .iter()
+            .find(|n| n.script.ends_with(suffix))
+            .expect(suffix);
+        let pos = (npc.x.div_euclid(32), npc.y.div_euclid(32));
+        assert!(
+            visited.contains(&pos),
+            "{suffix} không tới được từ điểm vào {start:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn kunlun_manifest_maps_producers_and_two_way_traps() {
     let root =
         DataRoot::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server")).unwrap();
