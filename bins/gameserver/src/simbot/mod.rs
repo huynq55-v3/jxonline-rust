@@ -4,6 +4,7 @@
 //! `Role.is_simbot == true` and the `simbot:` account prefix.
 
 pub mod adapter;
+pub mod bot_card;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
@@ -168,6 +169,8 @@ impl SimbotHost {
         stats.faction = profile.faction.clone();
         stats.move_state = MoveState::Stand;
         stats.recalc_equip_bonuses(&world.player_tables);
+        // Equip non-sellable Tho Dia Phu & Than Hanh Phu so bots can warp to players.
+        stats.bag.extend(bot_card::make_bot_talismans(world));
 
         // Migrate legacy tile-coord default `(1600, 3200)` to scene pixels around town spawn.
         let use_spread = (profile.x == 0 && profile.y == 0)
