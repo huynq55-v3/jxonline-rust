@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use jx_simbot::{
     circadian_target, classify_lod, plan_active_tick, plan_background_tick, should_run_active_slot,
     should_run_background_tick, utc_day_index, ActivityKind, BotProfile, BotRuntime, BotSnapshot,
-    FileSimbotStore, LodCounts, LodTier, SimbotConfig, SimbotStore,
+    ChatContext, ChatVars, FileSimbotStore, LodCounts, LodTier, SimbotConfig, SimbotStore,
+    TemplateChatEngine,
 };
 
 use crate::listen::{Account, Role, World};
@@ -465,6 +466,11 @@ impl SimbotHost {
             crate::listen::push_to_world_others(world, &key, w, &line);
         }
 
+        // Periodic random Vietnamese global chat when at least one real player is online.
+        if !real_worlds.is_empty() && now > 0 && now % (18 * 45) == 0 {
+            let _ = emit_random_global_chat(world, self, None, now);
+        }
+
         if self.dirty
             && now.saturating_sub(self.last_save_tick) >= self.config.save_interval_ticks
         {
@@ -487,6 +493,64 @@ pub fn tick(world: &World, now: u64) {
 /// Check whether `acct` holds GM/admin permission (`admin_card_accounts`).
 pub fn is_gm_account(world: &World, acct: &str) -> bool {
     world.admin_card_accounts.contains(acct)
+}
+
+/// Pick an online bot and broadcast a Vietnamese template message on the global chat channel.
+pub fn emit_random_global_chat(
+    world: &World,
+    host: &SimbotHost,
+    ctx_arg: Option<&str>,
+    seed: u64,
+) -> String {
+    let Some(bot) = host
+        .snapshot
+        .bots
+        .get((seed as usize) % host.snapshot.bots.len().max(1))
+    else {
+        return "fail no_bots_online".to_string();
+    };
+    let ctx = match ctx_arg.map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("sell") => ChatContext::Sell,
+        Some("buy") => ChatContext::Buy,
+        Some("bargain") => ChatContext::Bargain,
+        Some("stall") => ChatContext::StallGreeting,
+        Some("scam") => ChatContext::Scammed,
+        Some("team") => ChatContext::TeamInvite,
+        Some("boss") => ChatContext::BossCall,
+        Some("tongkim") => ChatContext::TongKim,
+        _ => match seed % 7 {
+            0 => ChatContext::Sell,
+            1 => ChatContext::Buy,
+            2 => ChatContext::StallGreeting,
+            3 => ChatContext::TeamInvite,
+            4 => ChatContext::BossCall,
+            5 => ChatContext::TongKim,
+            _ => ChatContext::Bargain,
+        },
+    };
+    let items = ["Nhan Khang", "Ao Kim Phong", "Kiem Bach Ngoc", "Tiem Nang", "Lenh Bai"];
+    let prices = ["50000", "120000", "300000", "800000"];
+    let maps = ["Ba Lang Huyen", "Bien Kinh", "Lam An", "Thanh Do"];
+    let vars = ChatVars {
+        item: items[(seed as usize) % items.len()],
+        price: prices[(seed as usize) % prices.len()],
+        player: "DaiHiep",
+        map: maps[(seed as usize) % maps.len()],
+    };
+    let engine = TemplateChatEngine::default();
+    let text = engine.render(ctx, &vars, (seed as u32).wrapping_add(bot.bot_id));
+    let line = format!("chat world {} {text}", bot.name);
+    let mut accounts = world.accounts.lock().expect("accounts");
+    let mut delivered = 0usize;
+    for acc in accounts.values_mut() {
+        if let Some(role) = acc.role.as_mut() {
+            if !role.is_simbot {
+                role.pending_events.push(line.clone());
+                delivered += 1;
+            }
+        }
+    }
+    format!("ok simbot say delivered={delivered} line=\"{line}\"")
 }
 
 /// Handle a GM `simbot <subcmd>` command (also exposed via the Unix admin socket).
@@ -545,6 +609,10 @@ pub fn handle_gm_command(world: &World, subcmd: &str) -> String {
                 }
             }
             host.status_line()
+        }
+        "say" | "chat" => {
+            let ctx_arg = parts.next();
+            emit_random_global_chat(world, host, ctx_arg, host.last_save_tick.wrapping_add(1))
         }
         other => format!("fail unknown_simbot_cmd {other}"),
     }
@@ -627,6 +695,14 @@ mod tests {
         let cnt_resp = handle_gm_command(&world, "count 5");
         assert!(cnt_resp.contains("online=5 target=5"), "{cnt_resp}");
         assert_eq!(world.accounts.lock().unwrap().len(), 6);
+
+        let say_resp = handle_gm_command(&world, "say sell");
+        assert!(say_resp.contains("delivered=1"), "{say_resp}");
+        {
+            let accounts = world.accounts.lock().unwrap();
+            let evs = &accounts["real_acc"].role.as_ref().unwrap().pending_events;
+            assert!(evs.iter().any(|e| e.starts_with("chat world ")));
+        }
 
         let off_resp = handle_gm_command(&world, "off");
         assert!(off_resp.contains("enabled=false online=0"), "{off_resp}");
