@@ -36,6 +36,40 @@ pub struct SimbotHost {
     dirty: bool,
 }
 
+const BOT_NAMES: &[&str] = &[
+    "TieuPhong",
+    "DocCoCauBai",
+    "NgaMiKiem",
+    "LaHan9x",
+    "VoDanh",
+    "KiemThanh",
+    "BangTam",
+    "ThietChuy",
+    "DuongMon9x",
+    "CaiBangSay",
+    "VoDangKiem",
+    "ThienNhanDao",
+    "ConLonTu",
+    "NguDocSau",
+    "ThuyYenHoa",
+    "ThienVuong",
+    "ThieuLamQuyen",
+    "MinhGiao",
+    "HanBang",
+    "PhongVan",
+];
+
+/// Compute a spread-out scene coordinate around `(cx, cy)` so bots don't stack on one pixel.
+fn spread_spawn_pos(cx: i32, cy: i32, index: usize) -> (i32, i32) {
+    let golden_angle = 2.399_963_229_728_653_f64;
+    let r = 80.0 + ((index % 24) as f64 / 24.0).sqrt() * 200.0;
+    let theta = (index as f64) * golden_angle;
+    (
+        cx + (r * theta.cos()).round() as i32,
+        cy + (r * theta.sin()).round() as i32,
+    )
+}
+
 impl SimbotHost {
     /// Load from `JX_SIMBOT_CONFIG` or `data/simbot/config.json`.
     /// When the config file is absent or `enabled: false`, zero files are created.
@@ -95,34 +129,53 @@ impl SimbotHost {
     }
 
     /// Ensure `snapshot.bots` has at least `target` profiles (created deterministically).
-    fn ensure_profiles(&mut self, target: usize) {
+    fn ensure_profiles(&mut self, world: &World, target: usize) {
         while self.snapshot.bots.len() < target {
-            let bot_id = (self.snapshot.bots.len() + 1) as u32;
-            let name = format!("SimBot{bot_id:03}");
+            let idx = self.snapshot.bots.len();
+            let bot_id = (idx + 1) as u32;
+            let name = if idx < BOT_NAMES.len() {
+                BOT_NAMES[idx].to_string()
+            } else {
+                format!("{}{bot_id}", BOT_NAMES[idx % BOT_NAMES.len()])
+            };
             let (archetype, faction) = if let Some(a) = self
                 .config
                 .archetypes
-                .get(self.snapshot.bots.len() % self.config.archetypes.len().max(1))
+                .get(idx % self.config.archetypes.len().max(1))
             {
                 (a.id.clone(), a.faction.clone())
             } else {
                 ("default".to_string(), "wudang".to_string())
             };
-            self.snapshot
-                .bots
-                .push(BotProfile::new(bot_id, name, archetype, faction));
+            let mut profile = BotProfile::new(bot_id, name, archetype, faction);
+            let (sx, sy) = spread_spawn_pos(world.spawn_x, world.spawn_y, idx);
+            profile.world = world.spawn_world;
+            profile.x = sx;
+            profile.y = sy;
+            self.snapshot.bots.push(profile);
             self.dirty = true;
         }
     }
 
     fn build_role(world: &World, profile: &BotProfile) -> Role {
         let mut stats = CharacterStats::new_wood(&world.player_tables);
+        stats.series = ((profile.bot_id as usize) % 5) as u8;
+        stats.sex = ((profile.bot_id as usize) % 2) as i32;
         stats.level = profile.level.max(1) as i32;
         stats.exp = profile.exp.min(i32::MAX as u64) as i32;
         stats.cash = profile.cash;
         stats.faction = profile.faction.clone();
         stats.move_state = MoveState::Stand;
         stats.recalc_equip_bonuses(&world.player_tables);
+
+        // Migrate legacy tile-coord default `(1600, 3200)` to scene pixels around town spawn.
+        let use_spread = (profile.x == 0 && profile.y == 0)
+            || (profile.world == world.spawn_world && profile.x == 1600 && profile.y == 3200);
+        let (rx, ry) = if use_spread {
+            spread_spawn_pos(world.spawn_x, world.spawn_y, profile.bot_id.saturating_sub(1) as usize)
+        } else {
+            (profile.x, profile.y)
+        };
 
         Role {
             name: profile.name.clone(),
@@ -131,16 +184,8 @@ impl SimbotHost {
             } else {
                 world.spawn_world
             },
-            x: if profile.x != 0 {
-                profile.x
-            } else {
-                world.spawn_x
-            },
-            y: if profile.y != 0 {
-                profile.y
-            } else {
-                world.spawn_y
-            },
+            x: rx,
+            y: ry,
             stats,
             stat_dirty: false,
             inv_dirty: false,
@@ -171,7 +216,7 @@ impl SimbotHost {
     /// Spawn or despawn bot roles in `world.accounts` to match `desired_online`.
     pub fn reconcile_online(&mut self, world: &World, desired_online: usize) {
         if desired_online > 0 {
-            self.ensure_profiles(desired_online);
+            self.ensure_profiles(world, desired_online);
         }
 
         let desired_keys: HashSet<String> = self
@@ -204,15 +249,18 @@ impl SimbotHost {
             return;
         }
 
+        let mut removed_broadcasts = Vec::new();
         let mut accounts = world.accounts.lock().expect("accounts");
         for key in to_remove {
             // Safety guard: never remove a non-simbot account.
-            let is_bot = accounts
+            let removed_world = accounts
                 .get(&key)
                 .and_then(|a| a.role.as_ref())
-                .is_some_and(|r| r.is_simbot);
-            if is_bot {
+                .filter(|r| r.is_simbot)
+                .map(|r| r.world);
+            if let Some(w) = removed_world {
                 accounts.remove(&key);
+                removed_broadcasts.push((key.clone(), w));
             }
             self.spawned_accounts.remove(&key);
         }
@@ -231,6 +279,11 @@ impl SimbotHost {
                 },
             );
             self.spawned_accounts.insert(key);
+        }
+        drop(accounts);
+        for (key, w) in removed_broadcasts {
+            let hash = crate::team::fnv1a(&key);
+            crate::listen::push_to_world_others(world, &key, w, &format!("pleave {hash}\n"));
         }
     }
 
@@ -354,6 +407,62 @@ impl SimbotHost {
                 adapter::apply_bot_action(world, &key, profile, action, exp_mult);
                 self.dirty = true;
             }
+        }
+
+        // Gentle town roaming for Active bots so players visibly see bots walking around.
+        let mut pmove_pushes = Vec::new();
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
+                if rank >= desired_online || !real_worlds.contains(&bot.world) {
+                    continue;
+                }
+                if (now + bot.bot_id as u64) % 54 != 0 {
+                    continue;
+                }
+                let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
+                let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
+                    continue;
+                };
+                if !role.is_simbot || role.world != world.spawn_world {
+                    continue;
+                }
+                let phase = ((now / 54) as u64).wrapping_add(bot.bot_id as u64);
+                let dir = (phase % 8) as u8;
+                let step_x: i32 = match dir {
+                    1 | 2 | 3 => 28,
+                    5 | 6 | 7 => -28,
+                    _ => 0,
+                };
+                let step_y: i32 = match dir {
+                    0 | 1 | 7 => -20,
+                    3 | 4 | 5 => 20,
+                    _ => 0,
+                };
+                let (anchor_x, anchor_y) = spread_spawn_pos(
+                    world.spawn_x,
+                    world.spawn_y,
+                    bot.bot_id.saturating_sub(1) as usize,
+                );
+                let nx = (role.x + step_x).clamp(anchor_x - 96, anchor_x + 96);
+                let ny = (role.y + step_y).clamp(anchor_y - 96, anchor_y + 96);
+                role.x = nx;
+                role.y = ny;
+                role.dir = dir;
+                role.stats.move_state = MoveState::Walk;
+                bot.x = nx;
+                bot.y = ny;
+                let hash = crate::team::fnv1a(&key);
+                let rs = role.stats.run_speed.max(6);
+                pmove_pushes.push((
+                    key,
+                    role.world,
+                    format!("pmove {hash} {nx} {ny} walk {rs} {dir}\n"),
+                ));
+            }
+        }
+        for (key, w, line) in pmove_pushes {
+            crate::listen::push_to_world_others(world, &key, w, &line);
         }
 
         if self.dirty
