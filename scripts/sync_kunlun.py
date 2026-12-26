@@ -20,6 +20,7 @@ RECRUITER = "script/global/各派接引弟子/昆仑接引弟子.lua"
 SKILLS_TABLE = "script/global/skills_table.lua"
 TONG_XIYAN = "script/西北北区/昆仑派/昆仑派/npc/路人_童夕颜.lua"
 XUANJIZI = "script/西北北区/昆仑派/正殿/npc/路人_璇玑子.lua"
+L60_CHEST = "script/西北北区/黄河源头/留仙洞六层/obj/捡拾_kll60_宝箱.lua"
 SNOW_LEOPARD = "script/西北北区/药王谷/雪豹洞一层/npc/战斗_kll30_雪豹.lua"
 BOM = b"\xef\xbb\xbf"
 
@@ -139,7 +140,31 @@ def patch_xuanjizi_bytes(content: bytes) -> bytes:
     ).replace(b"\n", eol)
     if match.group(0) != clean_main:
         body = body[:match.start()] + clean_main + body[match.end():]
+    # oldentence() có thể được gọi từ script khác. Giữ đường gọi này trong SHXT.
+    old_menu = re.compile(rb'(?ms)^\tlocal tbDes = \{"[^\r\n]*#daiyitoushi_main\(9\)[^\r\n]*\r?\n.*?^\tSay\([^\r\n]*getn\(tbDes\)[^\r\n]*\r?\n')
+    body = old_menu.sub(b"\tcommon_talk()" + eol, body)
+    # check_skill() chỉ còn một Say cũ đang hoạt động, làm hiện hai hội thoại.
+    check = re.compile(rb"(?ms)^function check_skill\(\)[^\r\n]*\r?\n.*?^end[;]?[ \t]*(?:\r?\n|$)")
+    replacement = (b"function check_skill()\n"
+                   b"\t-- SHXT #572: khong mo hoi thoai ky nang sau moc 90.\n"
+                   b"end\n").replace(b"\n", eol)
+    body, count = check.subn(lambda _: replacement, body)
+    if count != 1:
+        raise SyncError(f"{XUANJIZI}: không tìm thấy duy nhất check_skill(); không ghi")
     return bom + body
+
+
+def patch_l60_chest(content: bytes) -> bytes:
+    """Sửa lời gọi Talk thiếu hai đối số ở nhánh rương thiếu chìa."""
+    old = 'Talk("Không có 5 chiếc chìa khóa kia, bạn không thể mở được rương để lấy đá ")'.encode()
+    new = 'Talk(1,"","Không có 5 chiếc chìa khóa kia, bạn không thể mở được rương để lấy đá ")'.encode()
+    if old in content:
+        if content.count(old) != 1:
+            raise SyncError(f"{L60_CHEST}: trùng lời gọi Talk; không ghi")
+        return content.replace(old, new)
+    if new not in content:
+        raise SyncError(f"{L60_CHEST}: không tìm thấy nhánh thiếu chìa; không ghi")
+    return content
 
 
 def patch_snow_leopard_bytes(content: bytes) -> bytes:
@@ -162,6 +187,7 @@ def apply_local_patches(server_root: Path, check: bool = False) -> list[str]:
         (SKILLS_TABLE, patch_skills_table_kl),
         (TONG_XIYAN, lambda b: patch_eventsys_to_old_main(TONG_XIYAN, b)),
         (XUANJIZI, patch_xuanjizi_bytes),
+        (L60_CHEST, patch_l60_chest),
         (SNOW_LEOPARD, patch_snow_leopard_bytes),
     ]
     writes: dict[Path, bytes] = {}
