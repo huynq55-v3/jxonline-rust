@@ -2400,6 +2400,7 @@ dependencies = [
  "jx-data",
  "jx-pak",
  "jx-role",
+ "jx-simbot",
  "lua-src",
  "serde_json",
 ]
@@ -2897,6 +2898,15 @@ version = "0.1.0"
 name = "jx-role"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jx-simbot"
+version = "0.1.0"
+dependencies = [
+ "jx-role",
  "serde",
  "serde_json",
 ]

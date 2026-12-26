@@ -96,6 +96,8 @@ pub(crate) struct Role {
     pub last_pushed_sflags: u8,
     /// Party id from `World.teams` (0 = no party). Set only by `team::apply`.
     pub team_id: u32,
+    /// True for addon-managed simbot roles (never saved to `goddess` or `bishop`).
+    pub is_simbot: bool,
 }
 
 impl Role {
@@ -818,6 +820,7 @@ impl Role {
             dir: 0,
             last_pushed_sflags: 0,
             team_id: 0,
+            is_simbot: false,
         }
     }
 }
@@ -837,7 +840,7 @@ struct SaveJob {
 
 mod combat_tick;
 pub(crate) use combat_tick::{apply_curse_ar_snapshot, apply_curse_phys_dmg};
-mod commands;
+pub(crate) mod commands;
 mod world_data;
 use combat_tick::*;
 pub(crate) use combat_tick::hit_deadly_pct;
@@ -911,6 +914,67 @@ pub(crate) struct World {
     toggle_gate_tids: HashSet<u32>,
     /// Live NPC & doorway coordinate index for the F12 Quest Guide
     quest_guide: QuestGuideIndex,
+    /// Optional simbot addon host (`--features simbot`, runtime toggle via config).
+    #[cfg(feature = "simbot")]
+    pub(crate) simbot: Mutex<Option<crate::simbot::SimbotHost>>,
+}
+
+#[cfg(all(test, feature = "simbot"))]
+pub(crate) fn new_simbot_test_world(host: crate::simbot::SimbotHost) -> World {
+    let mut root = DataRoot::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server"),
+    )
+    .expect("data/server");
+    let player_tables = PlayerTables::load(&root);
+    let missions = crate::mission::MissionManager::load(&mut root);
+    let quest_guide = QuestGuideIndex::build(&root, &[], &[], &HashMap::new());
+    World {
+        accounts: Mutex::new(HashMap::new()),
+        admin_card_accounts: ["gm".to_string()].into_iter().collect(),
+        spawn_world: 53,
+        spawn_x: 1600,
+        spawn_y: 3200,
+        frames: AtomicU64::new(0),
+        next_session: AtomicU64::new(1),
+        push_txs: Mutex::new(HashMap::new()),
+        goddess: None,
+        ladder: Ladder::default(),
+        save_tx: None,
+        tickets: Arc::new(Mutex::new(HashMap::new())),
+        online_count: Arc::new(AtomicU32::new(0)),
+        bishop_tx: None,
+        root: Mutex::new(root),
+        player_tables,
+        loaded_worlds: HashMap::new(),
+        indoor_worlds: HashSet::new(),
+        revive_positions: HashMap::new(),
+        default_revive: HashMap::new(),
+        npcs: Mutex::new(Vec::new()),
+        npc_script_params: Default::default(),
+        map_objs: Vec::new(),
+        gold_templates: NpcGoldTemplateTable::default(),
+        npc_templates: NpcTemplateTable::default(),
+        item_catalog: ItemCatalog::default(),
+        repair_params: crate::item::RepairParams::default(),
+        ground_items: Mutex::new(Vec::new()),
+        next_uid: AtomicU32::new(1),
+        obstacles: HashMap::new(),
+        trades: Mutex::new(crate::trade::TradeManager::default()),
+        teams: Mutex::new(crate::team::TeamManager::default()),
+        missions: Mutex::new(missions),
+        projectiles: Mutex::new(Vec::new()),
+        missiles: Mutex::new(Vec::new()),
+        pending_melee: Mutex::new(Vec::new()),
+        pending_casts: Mutex::new(Vec::new()),
+        laid_traps: Default::default(),
+        traps: HashMap::new(),
+        trap_scripts: HashMap::new(),
+        safe_zones: HashMap::new(),
+        toggle_gate_tids: HashSet::new(),
+        quest_guide,
+        simbot: Mutex::new(Some(host)),
+        pending_dismiss_mates: Default::default(),
+    }
 }
 
 
@@ -1057,6 +1121,8 @@ pub fn serve(
         pending_melee: Mutex::new(Vec::new()),
         pending_casts: Mutex::new(Vec::new()),
         laid_traps: Default::default(),
+        #[cfg(feature = "simbot")]
+        simbot: Mutex::new(Some(crate::simbot::SimbotHost::load_default())),
         pending_dismiss_mates: Default::default(),
     });
     #[cfg(unix)]
@@ -1201,7 +1267,9 @@ pub fn serve(
             if now % (18 * 30) == 0 && world.save_tx.is_some() {
                 for (acct_name, acc) in accounts.iter() {
                     if let Some(role) = acc.role.as_ref() {
-                        autosave_batch.push(role.to_role_data(acct_name));
+                        if !role.is_simbot {
+                            autosave_batch.push(role.to_role_data(acct_name));
+                        }
                     }
                 }
             }
@@ -1293,6 +1361,8 @@ pub fn serve(
             crate::trade::tick(&world, now);
             crate::team::tick(&world, now);
             tick_player_timers_and_missions(&world, now);
+            #[cfg(feature = "simbot")]
+            crate::simbot::tick(&world, now);
             for data in autosave_batch {
                 queue_save_data(&world, data);
             }
@@ -1364,6 +1434,7 @@ fn save_account_snapshot(world: &World, acct_name: &str) {
         accounts
             .get(acct_name)
             .and_then(|a| a.role.as_ref())
+            .filter(|r| !r.is_simbot)
             .map(|r| r.to_role_data(acct_name))
     };
     if let Some(mut data) = data {
@@ -1413,7 +1484,7 @@ fn disconnect_session(world: &World, account: Option<&str>, session_id: u64) {
             );
         }
     }
-    let (data, online) = {
+    let (data, is_simbot, online) = {
         let mut accounts = world.accounts.lock().expect("accounts");
         let Some(acc) = accounts.get_mut(acct_name) else {
             return;
@@ -1422,24 +1493,32 @@ fn disconnect_session(world: &World, account: Option<&str>, session_id: u64) {
             return;
         }
         acc.active_session = None;
-        let data = acc.role.take().map(|r| r.to_role_data(acct_name));
+        let (data, is_simbot) = match acc.role.take() {
+            Some(r) => {
+                let bot = r.is_simbot;
+                (Some(r.to_role_data(acct_name)), bot)
+            }
+            None => (None, false),
+        };
         let online = accounts.values().filter(|a| a.role.is_some()).count() as u32;
-        (data, online)
+        (data, is_simbot, online)
     };
     world.online_count.store(online, Ordering::Relaxed);
     if let Some(data) = data {
         let hash = crate::team::fnv1a(acct_name);
         push_to_world_others(world, acct_name, data.world, &format!("pleave {hash}\n"));
-        if let Some(btx) = &world.bishop_tx {
-            let _ = btx.send(GsToBishop::PlayerState {
-                account: acct_name.to_string(),
-                role: data.name.clone(),
-                online: false,
-            });
-        }
-        if world.save_tx.is_some() {
-            if let Err(err) = save_role_sync(world, data, true) {
-                eprintln!("goddess save+unlock on disconnect failed: {err}");
+        if !is_simbot {
+            if let Some(btx) = &world.bishop_tx {
+                let _ = btx.send(GsToBishop::PlayerState {
+                    account: acct_name.to_string(),
+                    role: data.name.clone(),
+                    online: false,
+                });
+            }
+            if world.save_tx.is_some() {
+                if let Err(err) = save_role_sync(world, data, true) {
+                    eprintln!("goddess save+unlock on disconnect failed: {err}");
+                }
             }
         }
     }

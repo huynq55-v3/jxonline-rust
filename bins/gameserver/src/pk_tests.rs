@@ -45,6 +45,7 @@ fn person(tables: &PlayerTables, name: &str, camp: i32, pk_mode: u8) -> Role {
         dir: 0,
         last_pushed_sflags: 0,
         team_id: 0,
+        is_simbot: false,
     }
 }
 

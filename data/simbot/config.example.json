@@ -1,0 +1,56 @@
+{
+  "enabled": false,
+  "data_dir": "data/simbot",
+  "target_online": 150,
+  "online_min": 40,
+  "online_max": 300,
+  "circadian_waves": true,
+  "lod_background_interval_ticks": 90,
+  "save_interval_ticks": 5400,
+  "exp_rate_multiplier": 1.0,
+  "economy": {
+    "scam_confirm_chance": 0.05,
+    "scam_max_discount_ratio": 0.90,
+    "grudge_cooldown_secs": 3600,
+    "daily_global_silver_outflow_cap": 50000000,
+    "daily_bot_silver_outflow_cap": 2000000,
+    "bargain_min_ratio": 0.80,
+    "bargain_max_rounds": 3,
+    "blocked_options": [
+      { "magic_id": 0, "name": "all_resists", "min_value": 20 },
+      { "magic_id": 0, "name": "attack_speed", "min_value": 30 }
+    ]
+  },
+  "train_maps": [
+    { "min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200 },
+    { "min_level": 20, "max_level": 49, "world": 78, "x": 1580, "y": 3240 },
+    { "min_level": 50, "max_level": 79, "world": 37, "x": 1700, "y": 3100 },
+    { "min_level": 80, "max_level": 150, "world": 225, "x": 1520, "y": 3300 }
+  ],
+  "stalls": {
+    "enabled": true,
+    "anchors": [
+      { "world": 53, "x": 1620, "y": 3220, "radius": 180, "min_spacing": 48 }
+    ],
+    "default_greetings": [
+      "Ban do ngon gia mem, ghe xem nhe!",
+      "Thanh ly nghi game, tra gia thoai mai!"
+    ],
+    "items": [
+      { "genre": 0, "detail": 0, "particular": 1, "base_price": 50000, "price_variance": 0.15 }
+    ]
+  },
+  "activities": {
+    "tong_kim": {
+      "enabled": true,
+      "tiers": ["so", "trung", "cao"],
+      "auto_balance_vs_players": true,
+      "max_bots_per_side": 30
+    },
+    "pld": { "enabled": true, "max_bots": 20 },
+    "golden_boss": { "enabled": true, "minor": true, "major": true, "party_size": 8 }
+  },
+  "archetypes": [
+    { "id": "nga_mi_buff", "faction": "emei", "skill_priority": [80, 93, 380], "role": "support" }
+  ]
+}
