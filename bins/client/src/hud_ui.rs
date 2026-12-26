@@ -3410,6 +3410,24 @@ mod tests {
     }
 
     #[test]
+    fn buff_cast_cycle_secs_before_and_after_tianmo_jieti() {
+        let mut st = PlayerStats::default();
+        st.apply_stat_line("stat cf=18 cs=0");
+        assert_eq!(st.action_total_frames(false), 18);
+        assert!((st.attack_cycle_secs(false) - 1.0).abs() < 1e-5);
+
+        // Thiên Ma Giải Thể Lv.20: castspeed_v = +62 -> 18 * 100 / 162 = 11 frames.
+        st.apply_stat_line("stat cf=18 cs=62");
+        assert_eq!(st.action_total_frames(false), 11);
+        assert!((st.attack_cycle_secs(false) - 11.0 / 18.0).abs() < 1e-5);
+
+        // Thiên Ma Giải Thể Lv.30: castspeed_v = +81 -> 18 * 100 / 181 = 9 frames.
+        st.apply_stat_line("stat cf=18 cs=81");
+        assert_eq!(st.action_total_frames(false), 9);
+        assert!((st.attack_cycle_secs(false) - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn skill_states_stat_line_buff_timer_and_assets_work() {
         let mut st = PlayerStats::default();

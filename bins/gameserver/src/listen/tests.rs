@@ -3003,6 +3003,91 @@ fn cuiyan_tuyet_anh_costs_the_mana_of_its_script() {
     });
 }
 
+fn pcast_cdurs(rx: &mpsc::Receiver<String>, skill_id: u16) -> Vec<u32> {
+    let sid = skill_id.to_string();
+    rx.try_iter()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.first() == Some(&"pcast") && f.get(4) == Some(&sid.as_str()))
+                .then(|| f.get(5).and_then(|v| v.parse::<u32>().ok()))
+                .flatten()
+        })
+        .collect()
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn buff_cast_pcast_uses_pre_buff_cast_speed() {
+    // Case 1: Thiên Nhẫn — Thiên Ma Giải Thể (150) Lv.20: 1000 -> 611 -> expire -> 1000 ms.
+    let Some(world) = world_with_role("tr") else { return };
+    let rx = listen_to_pushes(&world);
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("tr").unwrap().role.as_mut().unwrap();
+        role.stats.faction = "天忍教".into();
+        role.stats.learn_magic(150, 20);
+        (role.stats.mana_max, role.stats.mana) = (10_000, 10_000);
+        role.stats.move_state = MoveState::Sit;
+    }
+    let out1 = command("cast 150", &mut Some("tr".to_string()), 1, &world);
+    assert!(out1.contains("ok cast 150"), "{out1}");
+    assert_eq!(pcast_cdurs(&rx, 150), vec![1000]);
+    {
+        let accounts = world.accounts.lock().unwrap();
+        let role = accounts.get("tr").unwrap().role.as_ref().unwrap();
+        assert_eq!(role.stats.move_state, MoveState::Stand);
+        assert_eq!(role.stats.compute_equip_bonuses().cast_speed, 62);
+    }
+    let out2 = command("cast 150", &mut Some("tr".to_string()), 1, &world);
+    assert!(out2.contains("ok cast 150"), "{out2}");
+    assert_eq!(pcast_cdurs(&rx, 150), vec![611]);
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("tr").unwrap().role.as_mut().unwrap();
+        let rem = role.stats.skill_states[0].remaining_frames;
+        for _ in 0..rem {
+            role.stats.tick_skill_states();
+        }
+        assert_eq!(role.stats.compute_equip_bonuses().cast_speed, 0);
+    }
+    let out3 = command("cast 150", &mut Some("tr".to_string()), 1, &world);
+    assert!(out3.contains("ok cast 150"), "{out3}");
+    assert_eq!(pcast_cdurs(&rx, 150), vec![1000]);
+
+    // Case 2: Thiên Ma Giải Thể (150) Lv.30: 1000 -> 500 ms.
+    let Some(world30) = world_with_role("tr") else { return };
+    let rx30 = listen_to_pushes(&world30);
+    {
+        let mut accounts = world30.accounts.lock().unwrap();
+        let role = accounts.get_mut("tr").unwrap().role.as_mut().unwrap();
+        role.stats.faction = "天忍教".into();
+        role.stats.learn_magic(150, 30);
+        (role.stats.mana_max, role.stats.mana) = (10_000, 10_000);
+    }
+    assert!(command("cast 150", &mut Some("tr".to_string()), 1, &world30).contains("ok cast 150"));
+    assert_eq!(pcast_cdurs(&rx30, 150), vec![1000]);
+    assert_eq!(
+        world30.accounts.lock().unwrap().get("tr").unwrap().role.as_ref().unwrap().stats.compute_equip_bonuses().cast_speed,
+        81
+    );
+    assert!(command("cast 150", &mut Some("tr".to_string()), 1, &world30).contains("ok cast 150"));
+    assert_eq!(pcast_cdurs(&rx30, 150), vec![500]);
+
+    // Case 3: Thúy Yên — Tuyết Ảnh (109) Lv.20: 1000 -> 555 ms.
+    let Some(world_cy) = cuiyan_world(109, 20) else { return };
+    let rx_cy = listen_to_pushes(&world_cy);
+    cuiyan_role(&world_cy, |role| {
+        (role.stats.mana_max, role.stats.mana) = (10_000, 10_000);
+    });
+    assert!(cast_as_cuiyan(&world_cy, 109).contains("ok cast 109"));
+    assert_eq!(pcast_cdurs(&rx_cy, 109), vec![1000]);
+    cuiyan_role(&world_cy, |role| {
+        assert_eq!(role.stats.compute_equip_bonuses().cast_speed, 65);
+    });
+    assert!(cast_as_cuiyan(&world_cy, 109).contains("ok cast 109"));
+    assert_eq!(pcast_cdurs(&rx_cy, 109), vec![555]);
+}
+
 /// Life gained in 60 frames when the role casts 269 at frame `start`, and moves at `move_at`.
 fn cuiyan_heal(level: i32, start: u64, casts: usize, move_at: Option<u64>) -> Option<i32> {
     let world = cuiyan_world(269, level)?;

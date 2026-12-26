@@ -168,7 +168,7 @@ pub(crate) struct Player {
     pub(crate) talk_target: Option<u32>,
     pub(crate) pickup_target: Option<u32>,
     pub(crate) obj_target: Option<u32>,
-    attack_cd: f32,
+    pub(crate) attack_cd: f32,
     skill_cds: HashMap<u16, f32>,
     attack_anim_t: f32,
     attack_anim_dur: f32,
@@ -3037,7 +3037,7 @@ fn walk(
                     if sid == 713 {
                         p.stealth_t = 15.0;
                     }
-                    let (cd_s, is_ring_attack) = nav
+                    let (cd_s, is_ring_attack, is_aura, is_phys) = nav
                         .catalog
                         .0
                         .get(&sid)
@@ -3045,19 +3045,15 @@ fn walk(
                             (
                                 m.cooldown_secs(stats.horse),
                                 (m.missles_form == 3 && m.target_enemy) || m.is_trap(),
+                                m.is_aura,
+                                m.is_physical,
                             )
                         })
-                        .unwrap_or((0.0, false));
+                        .unwrap_or((0.0, false, false, false));
                     if cd_s > 0.0 {
                         p.skill_cds.insert(sid, cd_s);
                     }
-                    if is_ring_attack {
-                        let is_phys = nav
-                            .catalog
-                            .0
-                            .get(&sid)
-                            .map(|m| m.is_physical)
-                            .unwrap_or(false);
+                    if is_ring_attack || !is_aura {
                         p.attack_cd = stats.attack_cycle_secs(is_phys);
                         p.sitting = false;
                         p.target = None;
@@ -3068,7 +3064,8 @@ fn walk(
                         p.talk_target = None;
                         p.obj_target = None;
                         p.moving = false;
-                    } else {
+                    }
+                    if !is_ring_attack {
                         actions.pending_buffs.push(sid);
                     }
                     let _ = net.tx.send(format!("cast {sid}"));

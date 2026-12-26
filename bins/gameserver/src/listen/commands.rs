@@ -3991,6 +3991,14 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 );
                 return out;
             }
+            // Snapshot cast animation duration BEFORE applying the buff state, matching
+            // `KNpc::DoOrdinSkill` (`0x0809c160`), which computes
+            // `nTotalFrame = m_CastFrame * 100 / (m_CurrentCastSpeed + 100)` before
+            // `KNpc::OnSkill` (`0x0809bdb0`) -> `KSkill::Cast` activates the buff.
+            let cdur = role
+                .stats
+                .attack_interval_ms(&world.player_tables, skill_id)
+                .clamp(220, 1200) as u32;
             let msg = if is_aura {
                 if role.active_aura.is_some_and(|(aid, _)| aid == skill_id) {
                     role.active_aura = Some((skill_id, lv));
@@ -4010,6 +4018,9 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
             } else {
                 if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
+                }
+                if role.stats.move_state == MoveState::Sit {
+                    role.stats.move_state = MoveState::Stand;
                 }
                 if let Some((new_lv, true)) = role.stats.add_skill_exp(skill_id, 1, &world.player_tables) {
                     role.pending_msgs
@@ -4073,15 +4084,7 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     }
                 }
             };
-            let (cx, cy, cworld, cdir, cdur) = (
-                role.x,
-                role.y,
-                role.world,
-                role.dir,
-                role.stats
-                    .attack_interval_ms(&world.player_tables, skill_id)
-                    .clamp(220, 1200) as u32,
-            );
+            let (cx, cy, cworld, cdir) = (role.x, role.y, role.world, role.dir);
             let out = format!(
                 "msg {msg}\n{}ok cast {skill_id}\n",
                 role.stats.stat_line_with_curse(
