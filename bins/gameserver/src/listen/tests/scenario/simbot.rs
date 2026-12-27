@@ -519,3 +519,33 @@ fn a_training_point_that_nobody_can_reach_is_left_out() {
     travel.prepare(&sc.world, &[band(53, 1, 1), good.clone(), band(9999, x, y)]);
     assert_eq!(travel.bands(), [good]);
 }
+
+/// Saved bots of older versions stand outside the map, where no path starts.
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn bot_saved_outside_the_map_starts_in_the_village() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else { return };
+    load_real_maps(&mut sc, &[53, 78]);
+    let dir = std::env::temp_dir().join(format!("jx-gs-simbot-void-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("config.json");
+    let json = format!(
+        r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 3, "circadian_waves": false}}"#,
+        dir.display()
+    );
+    std::fs::write(&cfg, json).unwrap();
+    let mut host = crate::simbot::SimbotHost::from_config_path(cfg);
+    let (tx, ty) = sc.world.revive_positions[&(78, 29)];
+    for (bot_id, x, y) in [(1, 1580, 3240), (2, tx, ty)] {
+        let mut bot = jx_simbot::BotProfile::new(bot_id, format!("Bot{bot_id}"), "default".into(), "wudang".into());
+        (bot.world, bot.x, bot.y) = (78, x, y);
+        host.snapshot.bots.push(bot);
+    }
+    sc.world.simbot = Mutex::new(Some(host));
+    crate::simbot::tick(&sc.world, 1);
+    let (map, x, y) = place_of(&sc, "simbot:1");
+    assert_eq!(map, 53);
+    assert!(crate::combat::scene_dist(x, y, sc.world.spawn_x, sc.world.spawn_y) < 400.0);
+    assert_eq!(place_of(&sc, "simbot:2"), (78, tx, ty));
+    let _ = std::fs::remove_dir_all(&dir);
+}

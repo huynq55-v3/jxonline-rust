@@ -153,7 +153,7 @@ fn cur_station(code: &str) -> Option<i32> {
     rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
 }
 
-fn is_open(world: &World, map: i32, x: i32, y: i32) -> bool {
+pub fn is_open(world: &World, map: i32, x: i32, y: i32) -> bool {
     let ((rx, ry), cell) = jx_data::locate(x, y);
     world.obstacles.get(&(map, rx, ry)).is_some_and(|g| !jx_data::is_blocked(g, cell))
 }

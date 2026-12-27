@@ -215,8 +215,10 @@ impl SimbotHost {
         // Equip non-sellable Tho Dia Phu & Than Hanh Phu so bots can warp to players.
         stats.bag.extend(bot_card::make_bot_talismans(world));
 
-        // Migrate legacy tile-coord default `(1600, 3200)` to scene pixels around town spawn.
+        // The old free teleport saved script coordinates as scene units, outside the map. A bot
+        // that cannot stand at its saved place starts in the village again.
         let use_spread = (profile.x == 0 && profile.y == 0)
+            || (!world.obstacles.is_empty() && !travel::is_open(world, profile.world, profile.x, profile.y))
             || (profile.world == world.spawn_world && profile.x == 1600 && profile.y == 3200);
         let (rx, ry) = if use_spread {
             spread_spawn_pos(world.spawn_x, world.spawn_y, profile.bot_id.saturating_sub(1) as usize)
@@ -226,7 +228,7 @@ impl SimbotHost {
 
         Role {
             name: profile.name.clone(),
-            world: if profile.world != 0 {
+            world: if profile.world != 0 && !use_spread {
                 profile.world
             } else {
                 world.spawn_world
