@@ -8,6 +8,7 @@ pub mod birth;
 pub mod bot_card;
 pub mod client;
 pub mod gear;
+pub mod observe;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
@@ -22,7 +23,7 @@ use jx_simbot::{
     circadian_target, classify_lod, plan_active_tick, plan_background_tick, should_run_active_slot,
     should_run_background_tick, utc_day_index, ActivityKind, BotProfile, BotRuntime, BotSnapshot,
     ChatContext, ChatVars, FileSimbotStore, LodCounts, LodTier, SimbotConfig, SimbotStore,
-    TemplateChatEngine,
+    Event, EventKind, EventLog, Reason, TemplateChatEngine,
 };
 
 use crate::listen::{Account, Role, World};
@@ -81,6 +82,8 @@ pub struct SimbotHost {
     loaded: bool,
     /// The save that runs now.
     saving: Option<std::thread::JoinHandle<()>>,
+    events: EventLog,
+    seen: HashMap<u32, observe::Seen>,
     /// Commands that a test adds to the next tick, as `(rank, command)`.
     #[cfg(test)]
     test_cmds: Vec<(usize, String)>,
@@ -148,6 +151,7 @@ impl SimbotHost {
                 _ => {}
             }
         }
+        let events = EventLog::start(&config.data_dir, &config.event_log);
         let store = FileSimbotStore::new(config.data_dir.clone());
         let mut host = Self {
             config_path,
@@ -165,6 +169,8 @@ impl SimbotHost {
             dirty: false,
             loaded: false,
             saving: None,
+            events,
+            seen: HashMap::new(),
             #[cfg(test)]
             test_cmds: Vec::new(),
         };
@@ -263,6 +269,11 @@ impl SimbotHost {
             self.snapshot.bots.iter_mut().filter(|b| to_remove.contains(&account_of(b))),
         );
         self.dirty = true;
+        let reason = if self.config.enabled { Reason::Schedule } else { Reason::Gm };
+        for bot in self.snapshot.bots.iter().filter(|b| to_remove.contains(&account_of(b))) {
+            self.seen.remove(&bot.bot_id);
+            self.events.push(event_of(bot, world, EventKind::Offline, Some(reason), String::new()));
+        }
         let mut removed_broadcasts = Vec::new();
         let mut accounts = world.accounts.lock().expect("accounts");
         for key in to_remove {
@@ -346,7 +357,7 @@ impl SimbotHost {
 
     pub fn status_line(&self) -> String {
         format!(
-            "ok simbot enabled={} online={} target={} active={} bg={} parked={} db_bots={} daily_out={} cap={}",
+            "ok simbot enabled={} online={} target={} active={} bg={} parked={} db_bots={} daily_out={} cap={} log_dropped={}",
             self.config.enabled,
             self.spawned_accounts.len(),
             self.config.target_online,
@@ -355,8 +366,22 @@ impl SimbotHost {
             self.last_lod.parked,
             self.snapshot.bots.len(),
             self.snapshot.global_daily_silver_out,
-            self.config.economy.daily_global_silver_outflow_cap
+            self.config.economy.daily_global_silver_outflow_cap,
+            self.events.dropped()
         )
+    }
+
+    /// Compare each online bot with its last look, and log the news.
+    fn observe(&mut self, world: &World) {
+        let accounts = world.accounts.lock().expect("accounts");
+        for bot in &mut self.snapshot.bots {
+            let Some(role) = accounts.get(&account_of(bot)).and_then(|a| a.role.as_ref()) else { continue };
+            bot.level = role.stats.level.max(1) as u16;
+            (bot.world, bot.x, bot.y) = (role.world, role.x, role.y);
+            for (kind, detail) in self.seen.entry(bot.bot_id).or_default().look(role) {
+                self.events.push(event_of(bot, world, kind, None, detail));
+            }
+        }
     }
 
     /// First step of a tick: decide what each bot does. The caller holds the `simbot` lock.
@@ -814,7 +839,32 @@ impl SimbotHost {
             }
         }
 
+        self.observe(world);
         self.autosave(world, now);
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// A log line about `bot`, at the place where it is now.
+fn event_of(bot: &BotProfile, world: &World, event: EventKind, reason: Option<Reason>, detail: String) -> Event {
+    let quest = bot.quests.active.as_ref();
+    Event {
+        ts: unix_now(),
+        tick: world.frames.load(std::sync::atomic::Ordering::Relaxed),
+        bot: bot.bot_id,
+        name: bot.name.clone(),
+        level: bot.level,
+        event,
+        quest: quest.map(|q| q.id.clone()),
+        step: quest.map(|q| q.step.clone()).filter(|s| !s.is_empty()),
+        world: bot.world,
+        x: bot.x,
+        y: bot.y,
+        reason,
+        detail,
     }
 }
 
@@ -1391,6 +1441,11 @@ mod tests {
                     bot.state = ActivityKind::Training;
                 }
             }
+            let mut accounts = world.accounts.lock().unwrap();
+            for bot in &h.snapshot.bots {
+                let role = accounts.get_mut(&account_of(bot)).unwrap().role.as_mut().unwrap();
+                (role.world, role.stats.level) = (bot.world, i32::from(bot.level));
+            }
         }
 
         let start = std::time::Instant::now();
@@ -1689,6 +1744,40 @@ mod tests {
         assert!(handle_gm_command(&world, "on").starts_with("fail simbot"));
         handle_gm_command(&world, "off");
         assert_eq!(fs::read_to_string(&bots).unwrap(), "{broken");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn real_events_reach_the_log() {
+        let dir = temp_dir("events");
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.json");
+        fs::write(&cfg, format!(
+            r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 1, "circadian_waves": false}}"#,
+            dir.display()
+        )).unwrap();
+        let world = test_world(SimbotHost::from_config_path(cfg));
+        tick(&world, 1);
+        assert!(!dir.join("events.jsonl").exists(), "a normal start is no event");
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let r = accounts.get_mut("simbot:1").unwrap().role.as_mut().unwrap();
+            let level = r.stats.level + 1;
+            r.stats.set_level(level, &world.player_tables);
+            r.stats.learn_magic(80, 1);
+            r.stats.life = 0;
+        }
+        tick(&world, 2);
+        tick(&world, 3);
+        handle_gm_command(&world, "off");
+        drop(world);
+        let text = fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        let events: Vec<Event> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let kinds: Vec<EventKind> = events.iter().map(|e| e.event).collect();
+        assert_eq!(kinds, [EventKind::LevelUp, EventKind::SkillNew, EventKind::Death, EventKind::Offline]);
+        assert!(!events[1].detail.is_empty());
+        assert_eq!(events[3].reason, Some(Reason::Gm));
         let _ = fs::remove_dir_all(&dir);
     }
 }

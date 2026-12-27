@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::events::EventLogConfig;
+
 /// Validation or I/O error returned when loading or validating simbot configuration.
 #[derive(Debug)]
 pub enum ConfigError {
@@ -51,6 +53,7 @@ pub struct SimbotConfig {
     pub lod_background_interval_ticks: u64,
     pub save_interval_ticks: u64,
     pub exp_rate_multiplier: f64,
+    pub event_log: EventLogConfig,
     pub economy: EconomyConfig,
     pub train_maps: Vec<TrainMapBand>,
     pub stalls: StallsConfig,
@@ -70,6 +73,7 @@ impl Default for SimbotConfig {
             lod_background_interval_ticks: 90,
             save_interval_ticks: 5400,
             exp_rate_multiplier: 1.0,
+            event_log: EventLogConfig::default(),
             economy: EconomyConfig::default(),
             train_maps: Vec::new(),
             stalls: StallsConfig::default(),

@@ -8,6 +8,7 @@
   "lod_background_interval_ticks": 90,
   "save_interval_ticks": 5400,
   "exp_rate_multiplier": 1.0,
+  "event_log": { "enabled": true, "max_bytes": 52428800, "keep_files": 5 },
   "economy": {
     "scam_confirm_chance": 0.05,
     "scam_max_discount_ratio": 0.90,
