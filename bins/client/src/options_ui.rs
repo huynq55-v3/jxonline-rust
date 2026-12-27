@@ -17,9 +17,6 @@ use crate::ui_manager::UiLayer;
 
 /// Volume change of the "-" and "+" beside a slider (`PageSize`).
 const VOLUME_STEP: i32 = 10;
-/// A chosen size is applied after a pause, so the arrows stay under the mouse while the
-/// player steps through the list.
-const SIZE_DELAY: f32 = 0.7;
 
 /// Inside of a row in the panel picture, and its colour.
 const ROW_X: f32 = 5.0;
@@ -131,7 +128,7 @@ impl Places {
         }
     }
 
-    fn control_at(&self, p: Vec2, fullscreen: bool) -> Option<Control> {
+    fn control_at(&self, p: Vec2, _fullscreen: bool) -> Option<Control> {
         for v in [Volume::Music, Volume::Sound] {
             let bar = self.slider(v).bar;
             // The "-" and "+" are part of the panel picture, beside the bar.
@@ -152,10 +149,8 @@ impl Places {
                 return Some(c);
             }
         }
-        [(SIZE_PREV, Control::SizePrev), (SIZE_NEXT, Control::SizeNext)]
+        [(SIZE_PREV, Control::SizePrev), (SIZE_NEXT, Control::SizeNext), (self.close, Control::Close)]
             .into_iter()
-            .filter(|_| !fullscreen)
-            .chain([(self.close, Control::Close)])
             .find_map(|(r, c)| r.contains(p).then_some(c))
     }
 }
@@ -245,13 +240,11 @@ pub fn update_options(
             pending.ask(opts.size);
         }
         Some(c @ (Control::SizePrev | Control::SizeNext)) => {
-            let now = ui.chosen.map_or(options::window_size(&window), |c| c.0);
             let max = options::monitor_size(on_monitor, &monitors);
-            let next = options::step_size(now, c == Control::SizeNext, max);
-            // At the end of the list a click still restarts the pause.
-            if let Some(size) = next.or(ui.chosen.map(|c| c.0)) {
-                ui.chosen = Some((size, SIZE_DELAY));
+            if let Some(size) = options::step_size(opts.size, c == Control::SizeNext, max) {
+                opts.size = size;
             }
+            ui.chosen = None;
         }
         Some(Control::Close) => close = true,
         _ => {}
@@ -456,8 +449,7 @@ pub fn sync_options_parts(
             }
             Part::Box(i, frames) => frames.get(((*i == 0) == fullscreen) as usize),
             Part::Size => {
-                // The real size when nothing is chosen: a window manager may refuse a size.
-                let (w, h) = ui.chosen.map_or(options::window_size(window), |c| c.0);
+                let (w, h) = opts.size;
                 let shown = format!("{w} x {h}");
                 if let Some(mut t) = text {
                     if t.text != shown {
@@ -467,7 +459,7 @@ pub fn sync_options_parts(
                 None
             }
             Part::SizeDim => {
-                let want = BackgroundColor(if fullscreen { DIM } else { Color::NONE });
+                let want = BackgroundColor(Color::NONE);
                 if let Some(mut b) = back {
                     if *b != want {
                         *b = want;
@@ -517,11 +509,11 @@ mod tests {
 
     #[test]
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
-    fn the_size_can_only_be_changed_in_a_window() {
+    fn the_size_can_be_changed_in_any_window_mode() {
         let Some(at) = places() else { return };
         let next = Vec2::new(187.0, 199.0);
         assert_eq!(at.control_at(next, false), Some(Control::SizeNext));
-        assert_eq!(at.control_at(next, true), None);
+        assert_eq!(at.control_at(next, true), Some(Control::SizeNext));
     }
 
     #[test]

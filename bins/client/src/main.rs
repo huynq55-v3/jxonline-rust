@@ -48,6 +48,7 @@ mod store_box_ui;
 mod ui;
 mod server_missile;
 mod ui_manager;
+mod virtual_res;
 mod window_drag;
 mod vi;
 mod world;
@@ -67,7 +68,6 @@ use files::Files;
 use npcres::{dir8_from_screen, NpcAction, PlayerAction, PlayerRes, PLAYER_PARTS};
 use pregame_ui::Notice;
 use store_box_layout::{MoneyMove, MoneyPrompt};
-use ui::{H, W};
 
 #[derive(Resource)]
 pub(crate) struct Net {
@@ -704,6 +704,7 @@ fn main() {
         .insert_resource(options)
         .init_resource::<options::PendingSize>()
         .init_resource::<options_ui::OptionsUi>()
+        .init_resource::<virtual_res::VirtualRes>()
         .insert_resource(char_ui::CharSelectState::default())
         .insert_resource(char_ui::CharUiAssets::default())
         .init_resource::<pregame_ui::PreGame>()
@@ -782,6 +783,7 @@ fn main() {
                     char_ui::sync_cover_bg_images,
                     options_ui::update_options,
                     options::resize_window,
+                    virtual_res::sync,
                     pregame_ui::update_input,
                     network,
                     char_ui::sync_char_screen_lifecycle,
@@ -906,11 +908,18 @@ fn setup(
     mut commands: Commands,
     f: Res<Form>,
     options: Res<options::Options>,
+    mut vres: ResMut<virtual_res::VirtualRes>,
+    win: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
     mut fonts: ResMut<Assets<Font>>,
     files: Res<Files>,
 ) {
-    commands.spawn(Camera2d);
+    let win_size = win
+        .iter()
+        .next()
+        .map(|w| Vec2::new(w.width().max(1.0), w.height().max(1.0)))
+        .unwrap_or(Vec2::new(options.size.0 as f32, options.size.1 as f32));
+    virtual_res::setup(&mut commands, &mut images, &mut vres, options.size, win_size);
     let (pak_n, pak_entries, pak_loose) = files.pak_summary();
     if pak_n > 0 || pak_loose > 0 {
         info!("JX_PAK_ROOT mounted: {pak_n} .pak archives ({pak_entries} unique entries) + {pak_loose} loose overlay files");
@@ -2056,8 +2065,8 @@ fn enter_game(
     mut commands: Commands,
     mut f: ResMut<Form>,
     mut sync: ResMut<Sync>,
-    mut cam: Query<&mut Transform, With<Camera2d>>,
-    win: Query<&Window>,
+    mut cam: Query<&mut Transform, (With<Camera2d>, With<virtual_res::WorldCamera>)>,
+    vres: Res<virtual_res::VirtualRes>,
     files: Res<Files>,
     mut view: ResMut<world::MapView>,
     mut images: ResMut<Assets<Image>>,
@@ -2086,7 +2095,7 @@ fn enter_game(
     if view.dir.is_none() {
         warn!("no map directory for world {wid}");
     }
-    let (win_w, win_h) = win.iter().next().map(|w| (w.width(), w.height())).unwrap_or((W, H));
+    let (win_w, win_h) = vres.view_size();
     world::prime_viewport(&mut commands, &files, &mut images, &mut view, cam_x, cam_y, win_w, win_h);
     ui_state.map_name = view
         .dir
@@ -2225,12 +2234,12 @@ fn enter_game(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct WarpQueries<'w, 's> {
-    win: Query<'w, 's, &'static Window>,
+    vres: Res<'w, virtual_res::VirtualRes>,
     npcs_q: Query<'w, 's, Entity, (With<NpcMark>, Without<GroundDropRoot>, Without<MapObjRoot>)>,
     drops_q: Query<'w, 's, Entity, (With<GroundDropRoot>, Without<NpcMark>, Without<MapObjRoot>)>,
     objs_q: Query<'w, 's, Entity, (With<MapObjRoot>, Without<NpcMark>, Without<GroundDropRoot>)>,
     player: Query<'w, 's, (&'static mut Player, &'static mut Transform), (Without<Camera2d>, Without<NpcMark>, Without<GroundDropRoot>, Without<MapObjRoot>)>,
-    cam: Query<'w, 's, &'static mut Transform, (With<Camera2d>, Without<Player>, Without<NpcMark>, Without<GroundDropRoot>, Without<MapObjRoot>)>,
+    cam: Query<'w, 's, &'static mut Transform, (With<virtual_res::WorldCamera>, Without<Player>, Without<NpcMark>, Without<GroundDropRoot>, Without<MapObjRoot>)>,
 }
 
 fn handle_warp(
@@ -2308,7 +2317,7 @@ fn handle_warp(
         map_objs.incoming.clear();
         view.reset_for_warp(&mut commands);
         view.dir = world::map_dir(&files, wid);
-        let (win_w, win_h) = q.win.iter().next().map(|w| (w.width(), w.height())).unwrap_or((W, H));
+        let (win_w, win_h) = q.vres.view_size();
         world::prime_viewport(&mut commands, &files, &mut images, &mut view, cam_x, cam_y, win_w, win_h);
         audio.play_map_music(wid);
         let _ = net.tx.send("quests".into());
@@ -2523,6 +2532,7 @@ struct NavParams<'w, 's> {
     team: ResMut<'w, team_ui::TeamState>,
     cursor: ResMut<'w, cursor::GameCursor>,
     files: Res<'w, Files>,
+    vres: Res<'w, virtual_res::VirtualRes>,
     skill_tip_cache: Local<'s, skill_tooltip::SkillLevelCache>,
 }
 
@@ -2660,7 +2670,7 @@ fn walk(
     >,
     mut cam: Query<
         &mut Transform,
-        (With<Camera2d>, Without<Player>, Without<NpcMark>),
+        (With<virtual_res::WorldCamera>, Without<Player>, Without<NpcMark>),
     >,
     view: Res<world::MapView>,
     mut stats: ResMut<hud_ui::PlayerStats>,
@@ -2836,8 +2846,9 @@ fn walk(
         .iter()
         .next()
         .and_then(|w| w.cursor_position().map(|c| {
-            let sx = ct.translation.x + c.x - w.width() / 2.0;
-            let sy = -(ct.translation.y) + c.y - w.height() / 2.0;
+            let off = nav.vres.cursor_offset(c);
+            let sx = ct.translation.x + off.x;
+            let sy = -(ct.translation.y) + off.y;
             Vec2::new(sx, sy)
         }));
 
@@ -4431,7 +4442,7 @@ fn tick_player_afterimages(
 /// Tell the server where we are, our movement state (for stamina), and ask nearby NPCs across the full viewport.
 fn report(
     time: Res<Time>,
-    win: Query<&Window>,
+    vres: Res<virtual_res::VirtualRes>,
     f: Res<Form>,
     stats: Res<hud_ui::PlayerStats>,
     dialog: Res<dialog_ui::DialogState>,
@@ -4469,7 +4480,7 @@ fn report(
         let _ = net.tx.send(format!("move {} {} {state_str} {}", p.pos.x as i32, p.pos.y as i32, p.dir));
     }
 
-    let (win_w, win_h) = win.iter().next().map(|w| (w.width(), w.height())).unwrap_or((W, H));
+    let (win_w, win_h) = vres.view_size();
     let rx = ((win_w * 0.5) as i32 + 320).clamp(800, 4000);
     let ry = (((win_h * 0.5) as i32 + 320) * 2).clamp(1600, 8000);
     let need_npcs = sync.last_npcs_rx != rx
