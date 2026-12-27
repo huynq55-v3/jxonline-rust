@@ -10,6 +10,7 @@ jx-spr = { path = "../../crates/jx-spr" }
 jx-data = { path = "../../crates/jx-data" }
 jx-pak = { path = "../../crates/jx-pak" }
 jx-role = { path = "../../crates/jx-role" }
+jx-nav = { path = "../../crates/jx-nav" }
 bevy = { version = "0.20", default-features = false, features = ["bevy_winit","bevy_window","bevy_render","bevy_core_pipeline","bevy_sprite","bevy_sprite_render","bevy_text","bevy_ui","bevy_ui_render","default_font","bevy_log","bevy_asset","bevy_image","png","jpeg","multi_threaded","ico"] }
 # Enable native cursor images without enabling Bevy's picking stack.
 bevy_winit = { version = "0.20", default-features = false, features = ["custom_cursor"] }
