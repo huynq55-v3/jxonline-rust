@@ -1,6 +1,7 @@
 {
-  "_comment": "Ánh xạ tên tính năng SHXT thân thiện cho người chơi sang Epic/issue trên GitHub. Được đồng bộ lên Discord qua .github/workflows/discord-feature-sync.yml.",
+  "_comment": "Ánh xạ tên tính năng SHXT thân thiện cho người chơi sang Epic/issue trên GitHub. Được đồng bộ lên Discord qua .github/workflows/discord-feature-sync.yml. Issue có nhãn epic mà không có ở đây được tự thêm vào nhóm Tính năng mới, trừ các số trong exclude.",
   "title": "Tính năng SHXT - Trạng thái hỗ trợ",
+  "exclude": [38],
   "groups": [
     {
       "name": "Cốt lõi & Chiến đấu",
