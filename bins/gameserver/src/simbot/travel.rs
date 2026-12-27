@@ -21,7 +21,7 @@ use super::client::TALK_REACH;
 use super::walk::{WalkStep, Walker};
 
 /// (map, x, y) in scene units.
-type Place = (i32, i32, i32);
+pub type Place = (i32, i32, i32);
 
 /// A bot does not try a failed way again for 1 hour.
 const BROKEN_TICKS: u64 = 18 * 3600;
@@ -84,6 +84,18 @@ struct Traveller {
     speed: f64,
 }
 
+impl Traveller {
+    fn of(role: &Role) -> Self {
+        Self {
+            at: (role.world, role.x, role.y),
+            level: role.stats.level,
+            cash: role.stats.cash,
+            talisman: talisman_of(role).is_some(),
+            speed: f64::from(role.stats.run_speed.max(1) * 18),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Graph {
     edges: Vec<Edge>,
@@ -91,7 +103,7 @@ struct Graph {
 }
 
 /// Lua text without line comments.
-fn code_of(text: &str) -> String {
+pub fn code_of(text: &str) -> String {
     text.lines().map(|l| l.split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
 }
 
@@ -287,6 +299,16 @@ impl Graph {
 
     /// Cheapest way from the traveller to `target`: seconds plus the price in lượng.
     fn route(&self, who: &Traveller, target: Place, usable: impl Fn(usize) -> bool) -> Option<VecDeque<usize>> {
+        self.nearest(who, &[target], usable).map(|(_, route)| route).filter(|r| !r.is_empty())
+    }
+
+    /// The target with the cheapest way, and the way: empty when it is on the same map.
+    fn nearest(&self, who: &Traveller, targets: &[Place], usable: impl Fn(usize) -> bool) -> Option<(usize, VecDeque<usize>)> {
+        // Nearest target to a place: its number and the seconds to it.
+        let end_of = |map: i32, x: i32, y: i32| {
+            let here = targets.iter().enumerate().filter(|(_, t)| t.0 == map);
+            here.map(|(n, t)| (scene_dist(x, y, t.1, t.2) / who.speed, n)).min_by(|a, b| a.0.total_cmp(&b.0))
+        };
         // Seconds to the start of the way and through it, and its price.
         let cost = |edge: &Edge, x: i32, y: i32| -> (f64, i32) {
             match &edge.way {
@@ -304,7 +326,8 @@ impl Graph {
         let mut best: HashMap<usize, (f64, i32, Option<usize>)> = HashMap::new();
         let mut open: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
         let mut done: HashSet<usize> = HashSet::new();
-        let mut goal: Option<(f64, usize)> = None;
+        // Cost, target, last way.
+        let mut goal: Option<(f64, usize, Option<usize>)> = end_of(who.at.0, who.at.1, who.at.2).map(|(s, n)| (s, n, None));
         let relax = |i: usize, at: (i32, i32), before: (f64, i32, Option<usize>), open: &mut BinaryHeap<_>, best: &mut HashMap<_, _>| {
             if !usable(i) {
                 return;
@@ -333,14 +356,13 @@ impl Graph {
                 continue;
             }
             let (total, spent, _) = best[&i];
-            if goal.is_some_and(|(g, _)| g <= total) {
+            if goal.is_some_and(|(g, ..)| g <= total) {
                 break;
             }
             let e = &self.edges[i];
-            if e.to == target.0 {
-                let end = total + scene_dist(e.arrive.0, e.arrive.1, target.1, target.2) / who.speed;
-                if goal.is_none_or(|(g, _)| end < g) {
-                    goal = Some((end, i));
+            if let Some((rest, n)) = end_of(e.to, e.arrive.0, e.arrive.1) {
+                if goal.is_none_or(|(g, ..)| total + rest < g) {
+                    goal = Some((total + rest, n, Some(i)));
                 }
                 continue;
             }
@@ -348,13 +370,13 @@ impl Graph {
                 relax(next, e.arrive, (total, spent, Some(i)), &mut open, &mut best);
             }
         }
+        let (_, target, mut at) = goal?;
         let mut route = VecDeque::new();
-        let mut at = goal.map(|(_, i)| i);
         while let Some(i) = at {
             route.push_front(i);
             at = best[&i].2;
         }
-        (!route.is_empty()).then_some(route)
+        Some((target, route))
     }
 }
 
@@ -417,6 +439,16 @@ impl Travel {
         &self.bands
     }
 
+    /// The place of `places` that the character reaches first.
+    pub fn nearest(&self, role: &Role, bot: u32, places: &[Place]) -> Option<usize> {
+        let usable = |i: usize| !self.broken.contains_key(&(bot, i));
+        self.graph.as_ref()?.nearest(&Traveller::of(role), places, usable).map(|(n, _)| n)
+    }
+
+    pub fn stop(&mut self, bot: u32) {
+        self.trips.remove(&bot);
+    }
+
     pub fn is_travelling(&self, bot: u32) -> bool {
         self.trips.contains_key(&bot)
     }
@@ -472,13 +504,7 @@ impl Travel {
             }
             self.searches.1 += 1;
             self.broken.retain(|_, until| *until > now);
-            let who = Traveller {
-                at: (role.world, role.x, role.y),
-                level: role.stats.level,
-                cash: role.stats.cash,
-                talisman: talisman_of(role).is_some(),
-                speed: f64::from(reach.max(1) * 9),
-            };
+            let who = Traveller::of(role);
             match graph.route(&who, target, |i| !self.broken.contains_key(&(bot, i))) {
                 Some(route) => trip.route = route,
                 None => {

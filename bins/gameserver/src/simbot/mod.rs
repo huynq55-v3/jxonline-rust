@@ -10,6 +10,7 @@ pub mod client;
 pub mod gear;
 pub mod life;
 pub mod observe;
+mod shop;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
@@ -67,6 +68,9 @@ pub struct SimbotHost {
     /// Command or refusal -> how often.
     #[cfg(test)]
     tally: std::collections::BTreeMap<String, u32>,
+    /// Commands at a shop, and how they changed the silver of the bot.
+    #[cfg(test)]
+    trades: Vec<(String, i32)>,
     events: EventLog,
     seen: HashMap<u32, observe::Seen>,
     /// Commands that a test adds to the next tick, as `(rank, command)`.
@@ -168,6 +172,8 @@ impl SimbotHost {
             last_tick_ms: 0.0,
             #[cfg(test)]
             tally: Default::default(),
+            #[cfg(test)]
+            trades: Vec::new(),
             events,
             seen: HashMap::new(),
             #[cfg(test)]
@@ -459,7 +465,7 @@ impl SimbotHost {
         self.reconcile_online(world, desired_online);
 
         let real_worlds = adapter::collect_real_player_worlds(world);
-        self.life.travel.prepare(world, &self.config.train_maps);
+        self.life.prepare(world, &self.config.train_maps);
         let bands = self.life.travel.bands().to_vec();
         let mut counts = LodCounts::default();
         let mut bot_cmds: Vec<PlannedCommand> = Vec::new();
@@ -532,6 +538,9 @@ impl SimbotHost {
                         line += &format!(": {}", failure.split_whitespace().next().unwrap_or(""));
                     }
                     *self.tally.entry(line).or_default() += 1;
+                    if ["buy ", "sell ", "repair "].iter().any(|v| cmd.starts_with(v)) {
+                        self.trades.push((cmd.clone(), role.stats.cash - profile.cash));
+                    }
                     // `JX_TRACE=<bot id>`: print each command of one bot.
                     if std::env::var("JX_TRACE").is_ok_and(|id| id == profile.bot_id.to_string()) {
                         let r = &role.stats;
@@ -1633,5 +1642,179 @@ mod tests {
         assert_eq!(setup("real_acc", 0, 1, true), Some(501));
         play(&world, &mut fx);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn with_bot<T>(world: &World, id: u32, f: impl FnOnce(&mut crate::listen::Role) -> T) -> T {
+        let mut accounts = world.accounts.lock().unwrap();
+        f(accounts.get_mut(&format!("simbot:{id}")).unwrap().role.as_mut().unwrap())
+    }
+
+    /// Play until `done`, at most `seconds` of game time. The result is the time.
+    fn play_until(world: &World, seconds: u64, mut done: impl FnMut() -> bool) -> Option<u64> {
+        let mut fx = crate::listen::NpcFx::default();
+        (0..seconds * 18).find(|_| {
+            play(world, &mut fx);
+            done()
+        })
+    }
+
+    fn is_medicine(i: &crate::item::ItemInstance) -> bool {
+        i.genre == crate::item::ITEM_GENRE_MEDICINE
+    }
+
+    /// Goods bought and items sold at the counter, with the price that the server took and gave.
+    fn trades(world: &World) -> Vec<(String, i32)> {
+        world.simbot.lock().unwrap().as_ref().unwrap().trades.clone()
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn a_bot_without_medicine_walks_to_the_shop_and_pays_the_price() {
+        let (world, dir) = training_world("medicine", 1, &[(20, 49, 78, 1580, 3240)], &[78]);
+        tick(&world, 0);
+        with_bot(&world, 1, |r| r.stats.bag.retain(|i| !is_medicine(i)));
+        let cash = with_bot(&world, 1, |r| r.stats.cash);
+        let have = |world: &World| with_bot(world, 1, |r| shop::stock(r, 0));
+        let time = play_until(&world, 300, || have(&world) >= 40 && with_bot(&world, 1, |r| r.open_shop_at.is_none()));
+        assert!(time.is_some(), "medicine {}", have(&world));
+        let deals = trades(&world);
+        println!("bought after {} s: {deals:?}", time.unwrap() / 18);
+        // The price list of the server.
+        let mut spent = 0;
+        for (cmd, change) in &deals {
+            let words: Vec<&str> = cmd.split_whitespace().collect();
+            if words[0] == "buy" {
+                let good: usize = words[1].strip_prefix("good_").unwrap().parse().unwrap();
+                let spec = world.item_catalog.good_spec(good).unwrap();
+                let base = world.item_catalog.potion(spec.detail as u8, spec.level).unwrap().price;
+                let price = crate::item::ItemCatalog::resolve_good_price(spec, base) * words[2].parse::<i32>().unwrap();
+                assert_eq!(*change, -price, "{cmd}");
+            }
+            spent -= change;
+        }
+        assert!(spent > 0);
+        assert_eq!(with_bot(&world, 1, |r| r.stats.cash), cash - spent);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn a_bot_with_a_full_bag_sells_and_keeps_what_it_needs() {
+        let (world, dir) = training_world("fullbag", 1, &[(20, 49, 78, 1580, 3240)], &[78]);
+        tick(&world, 0);
+        let mut keep: Vec<u32> = Vec::new();
+        let mut price = 0;
+        with_bot(&world, 1, |r| {
+            r.stats.bag.push(bot_card::make_bot_card(&world));
+            let uid = || world.next_uid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let quest = (0..2000).find_map(|p| world.item_catalog.make_lua_item(crate::item::ITEM_GENRE_QUEST, p, 0, 1, 0, uid()));
+            r.stats.add_to_bag(quest.expect("a quest item")).ok().unwrap();
+            keep.extend(r.stats.bag.iter().filter(|i| !is_medicine(i)).map(|i| i.uid));
+            keep.extend(r.stats.equipped.iter().flatten().map(|i| i.uid));
+            // White rings are worse than what the bot wears.
+            while shop::free_cells(r) > 50 {
+                let ring = world.item_catalog.make_lua_item(0, 3, 0, 1, 0, uid()).unwrap();
+                price += ring.sell_price();
+                assert!(r.stats.add_to_bag(ring).is_ok());
+            }
+        });
+        let junk = |world: &World| with_bot(world, 1, |r| r.stats.bag.iter().filter(|i| shop::is_junk(i)).count());
+        let before = junk(&world);
+        let time = play_until(&world, 400, || junk(&world) == 0);
+        println!("sold {before} rings after {:?} ticks", time);
+        assert!(time.is_some(), "{} left", junk(&world));
+        let gain: i32 = trades(&world).iter().filter(|(c, _)| c.starts_with("sell")).map(|t| t.1).sum();
+        assert_eq!(gain, price);
+        with_bot(&world, 1, |r| {
+            for uid in &keep {
+                assert!(r.stats.bag.iter().chain(r.stats.equipped.iter().flatten()).any(|i| i.uid == *uid), "item {uid} is gone");
+            }
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn a_dead_bot_goes_to_town_buys_medicine_and_comes_back() {
+        // Training on map 224, far from each town.
+        let (world, dir) = training_world("death", 1, &[(80, 89, 224, 1622, 3118)], &[224, 53, 78, 1, 11, 37]);
+        tick(&world, 0);
+        let mut fx = crate::listen::NpcFx::default();
+        with_bot(&world, 1, |r| {
+            r.stats.bag.retain(|i| !is_medicine(i));
+            r.stats.life = 0;
+            assert!(r.stats.is_dead());
+        });
+        let cash = with_bot(&world, 1, |r| r.stats.cash);
+        let sent = |world: &World| world.simbot.lock().unwrap().as_ref().unwrap().tally.clone();
+        let before = sent(&world);
+        for _ in 0..18 * 7 {
+            play(&world, &mut fx);
+        }
+        assert_eq!(sent(&world), before, "a dead bot sends nothing");
+        let alive = play_until(&world, 10, || with_bot(&world, 1, |r| !r.stats.is_dead()));
+        assert!(alive.is_some());
+        assert_ne!(with_bot(&world, 1, |r| r.world), 224);
+        let back = play_until(&world, 900, || with_bot(&world, 1, |r| r.world == 224 && shop::stock(r, 0) >= 40));
+        println!("back after {back:?} ticks, {:?}", sent(&world));
+        assert!(back.is_some(), "{:?}", with_bot(&world, 1, |r| (r.world, r.x, r.y, shop::stock(r, 0))));
+        let spent: i32 = trades(&world).iter().map(|t| t.1).sum();
+        assert!(spent < 0);
+        with_bot(&world, 1, |r| {
+            assert!(r.stats.cash >= cash + spent);
+            assert_eq!(r.stats.bag.iter().filter(|i| bot_card::is_bot_bound_instance(i)).count(), 2, "both talismans");
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn low_life_without_medicine_uses_the_town_talisman() {
+        let (world, dir) = training_world("portal", 1, &[(80, 89, 224, 1622, 3118)], &[224, 53, 78, 1, 11, 37]);
+        tick(&world, 0);
+        with_bot(&world, 1, |r| {
+            r.stats.bag.retain(|i| !is_medicine(i));
+            r.stats.life = r.stats.life_max / 3;
+            r.stats.set_fight_state(1);
+        });
+        let home = play_until(&world, 10, || with_bot(&world, 1, |r| r.world != 224));
+        assert!(home.is_some());
+        let back = play_until(&world, 900, || with_bot(&world, 1, |r| r.world == 224 && shop::stock(r, 0) >= 20));
+        assert!(back.is_some(), "{:?}", with_bot(&world, 1, |r| (r.world, r.stats.life, shop::stock(r, 0))));
+        with_bot(&world, 1, |r| {
+            assert_eq!(r.stats.bag.iter().filter(|i| bot_card::is_bot_bound_instance(i)).count(), 2, "both talismans");
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A bot is a player: only commands change its character. Creation and GM commands are apart.
+    #[test]
+    fn the_code_of_the_bots_does_not_change_a_character() {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/simbot");
+        for file in fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            if name == "birth.rs" {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            let mut code = text.split("#[cfg(test)]\nmod tests").next().unwrap().to_string();
+            if name == "mod.rs" {
+                let gm = code.find("pub fn handle_gm_command_from").unwrap();
+                code.truncate(gm);
+            }
+            for (n, line) in code.lines().enumerate() {
+                let line = line.trim();
+                let changes = ["cash", "exp", "tasks", "world", "x", "y"].iter().any(|field| {
+                    let owners = ["role.", "stats.", "r.", "s."];
+                    owners.iter().any(|o| {
+                        [" = ", " += ", " -= ", ".insert(", ".remove("].iter().any(|op| line.contains(&format!("{o}{field}{op}")))
+                    })
+                });
+                // Profiles have a copy for the status.
+                let copy = line.starts_with("profile.");
+                assert!(!changes || copy, "{name}:{}: {line}", n + 1);
+            }
+        }
     }
 }

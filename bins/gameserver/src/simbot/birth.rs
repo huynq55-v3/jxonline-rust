@@ -50,6 +50,11 @@ pub fn build_role(world: &World, profile: &BotProfile, arch: Option<&ArchetypeCo
             }
             spend_points(&mut role, world, arch);
             dress(&mut role, world, arch, profile.bot_id);
+            // Medicine of its level.
+            for (detail, count) in [(0, 30), (1, 15)] {
+                let level = (role.stats.level / 20 + 1).min(5);
+                let _ = role.stats.add_potion(&world.item_catalog, detail, level, count, &mut || world.next_uid.fetch_add(1, Ordering::Relaxed));
+            }
             if travel::is_open(world, profile.world, profile.x, profile.y) {
                 (role.world, role.x, role.y) = (profile.world, profile.x, profile.y);
             }

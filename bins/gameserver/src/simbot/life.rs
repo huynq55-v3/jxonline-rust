@@ -12,6 +12,8 @@ use crate::listen::{Role, World};
 use crate::player::{is_trap_skill, CharacterStats, MoveState, PlayerTables, SkillRelation, SkillTarget};
 
 use super::client::ServerLine;
+use super::client::TALK_REACH;
+use super::shop::{self, Counter, Errand, Shops, Want};
 use super::travel::{band_place, is_open, Travel, TravelStep};
 use super::walk::{WalkStep, Walker};
 use super::{gear, spread_spawn_pos};
@@ -30,6 +32,17 @@ const PLAIN_ATTACK: u16 = 53;
 const DROP_REACH: f64 = 260.0;
 const PICKUP_REACH: f64 = 140.0;
 const DANGER_REACH: f64 = 360.0;
+/// A dead bot waits this long before it goes to town, like a player who looks at the screen.
+const DEAD_TICKS: u64 = 8 * SECOND;
+/// Pause in town after that.
+const TOWN_REST_TICKS: u64 = 10 * SECOND;
+/// Time between two looks at medicine, bag and gear.
+const SHOP_LOOK_TICKS: u64 = 5 * SECOND;
+const SHOP_AGAIN_TICKS: u64 = 5 * 60 * SECOND;
+/// A shop that did not open for a bot.
+const SHUT_TICKS: u64 = 3600 * SECOND;
+/// From here on a bot in town goes back to its training place on the same map.
+const FAR_FROM_BAND: f64 = 1500.0;
 
 /// The answer of a bot to "what now?".
 #[derive(Debug, PartialEq, Eq)]
@@ -124,6 +137,13 @@ struct Mind {
     resting: bool,
     /// `gear_key` of the last look in the bag.
     gear_seen: u64,
+    errand: Option<Errand>,
+    /// Next look at medicine, bag and gear.
+    next_errand: u64,
+    dead_since: Option<u64>,
+    /// Map where it is at its training place. A town trip sets it to 0.
+    settled: i32,
+    pause_until: u64,
 }
 
 /// Living places of the monsters: map -> places in the list of the server.
@@ -167,6 +187,9 @@ pub struct Life {
     herd: Herd,
     /// Targets that a bot could not walk to or hurt, and the tick until which it leaves them.
     no_way: HashMap<(u32, Target), u64>,
+    shops: Option<Shops>,
+    /// (bot, store) -> until when the bot does not go there.
+    shut: HashMap<(u32, usize), u64>,
 }
 
 fn part(now: i32, max: i32) -> i64 {
@@ -179,8 +202,14 @@ fn medicine(role: &Role, detail: u16) -> Option<u32> {
 }
 
 impl Life {
+    pub fn prepare(&mut self, world: &World, train_maps: &[TrainMapBand]) {
+        self.travel.prepare(world, train_maps);
+        self.shops.get_or_insert_with(|| Shops::build(world));
+    }
+
     pub fn start_tick(&mut self, scene: &Scene) {
         self.no_way.retain(|_, until| *until > scene.now);
+        self.shut.retain(|_, until| *until > scene.now);
         self.herd.refresh(scene.npcs, scene.now);
     }
 
@@ -233,12 +262,18 @@ impl Life {
 
     /// The next command of a bot.
     pub fn decide(&mut self, scene: &Scene, me: &mut Me) -> Act {
-        if me.role.stats.is_dead() || me.bot.state == ActivityKind::Trading {
+        if me.role.stats.is_dead() {
+            return self.wake_up(scene, me);
+        }
+        if me.bot.state == ActivityKind::Trading {
             return Act::Wait;
         }
         let rules = [
             Self::keep_stall,
+            Self::pause,
             Self::drink,
+            Self::go_shopping,
+            Self::close_menus,
             Self::rest,
             Self::improve,
             Self::travel_to_training,
@@ -270,6 +305,135 @@ impl Life {
         me.bot.state = ActivityKind::Stall;
         let (x, y) = spread_spawn_pos(w.spawn_x, w.spawn_y, me.rank);
         Act::Cmd(format!("move {x} {y} sit"))
+    }
+
+    /// Dead: wait a little, then go to town as a player does.
+    fn wake_up(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let id = me.bot.bot_id;
+        let mind = self.minds.entry(id).or_default();
+        let since = *mind.dead_since.get_or_insert(scene.now);
+        (mind.prey, mind.errand, mind.resting, mind.settled) = (None, None, false, 0);
+        self.travel.stop(id);
+        if scene.now < since + DEAD_TICKS {
+            return Act::Wait;
+        }
+        Act::Cmd("revive".into())
+    }
+
+    /// Rest in town after a death.
+    fn pause(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let mind = self.minds.entry(me.bot.bot_id).or_default();
+        if mind.dead_since.take().is_some() {
+            mind.pause_until = scene.now + TOWN_REST_TICKS;
+            // Then look for medicine.
+            mind.next_errand = 0;
+        }
+        if scene.now >= mind.pause_until {
+            return Act::Pass;
+        }
+        let (_, x, y) = me.at();
+        if me.role.stats.move_state == MoveState::Sit { Act::Wait } else { Act::Cmd(format!("move {x} {y} sit")) }
+    }
+
+    /// Go to a shop when medicine, bag or gear needs it: sell, repair, buy, and close the shop.
+    fn go_shopping(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let id = me.bot.bot_id;
+        let mind = self.minds.entry(id).or_default();
+        if mind.errand.is_none() {
+            if scene.now < mind.next_errand {
+                return Act::Pass;
+            }
+            mind.next_errand = scene.now + SHOP_LOOK_TICKS;
+            let shops = self.shops.as_ref().expect("prepared");
+            if !shop::needs_shop(shops, scene.world, me.role, uses_mana(scene, me)) {
+                return Act::Pass;
+            }
+            let mut errand = Errand::new(Want::Supplies);
+            // In danger without medicine: the fastest way to town.
+            let s = &me.role.stats;
+            errand.portal = s.fight_state != 0 && part(s.life, s.life_max) < 55 && shop::stock(me.role, 0) == 0;
+            mind.errand = Some(errand);
+        }
+        match self.errand_step(scene, me) {
+            Ok(act) => act,
+            Err(_) => Act::Pass,
+        }
+    }
+
+    /// Start a trip for a quest item.
+    #[allow(dead_code)] // The quests are the caller.
+    pub fn start_errand(&mut self, bot: u32, want: Want) {
+        let mind = self.minds.entry(bot).or_default();
+        mind.errand = Some(Errand::new(want));
+    }
+
+    /// One step of the errand. `Err`: the errand is over, `true` when it was done.
+    fn errand_step(&mut self, scene: &Scene, me: &mut Me) -> Result<Act, bool> {
+        let id = me.bot.bot_id;
+        let mind = self.minds.entry(id).or_default();
+        let Some(mut errand) = mind.errand.take() else { return Err(false) };
+        mind.next_errand = scene.now + SHOP_AGAIN_TICKS;
+        (mind.prey, mind.resting, mind.settled) = (None, false, 0);
+        if std::mem::take(&mut errand.portal) {
+            if let Some(uid) = shop::town_portal(me.role) {
+                mind.errand = Some(errand);
+                return Ok(Act::Cmd(format!("useitem {uid}")));
+            }
+        }
+        let shops = self.shops.as_ref().expect("prepared");
+        // A shop that refuses the bot is followed by the next one.
+        for _ in 0..3 {
+            let store = match errand.store {
+                Some(i) => i,
+                None => {
+                    let mut open = shops.for_want(scene.world, &errand.want);
+                    open.retain(|&i| !self.shut.contains_key(&(id, i)));
+                    let places: Vec<_> = open.iter().map(|&i| shops.stores[i].place).collect();
+                    let Some(n) = self.travel.nearest(me.role, id, &places) else { return Err(false) };
+                    errand.next_store(Some(open[n]));
+                    self.travel.stop(id);
+                    open[n]
+                }
+            };
+            let place = shops.stores[store].place;
+            if me.role.world != place.0 || scene_dist(me.role.x, me.role.y, place.1, place.2) > TALK_REACH {
+                let reach = me.reach(scene.now);
+                let act = match self.travel.step(scene.world, &mut self.walker, id, me.role, reach, place, scene.now) {
+                    TravelStep::Cmd(cmd) => Some(Act::Cmd(cmd)),
+                    TravelStep::Wait => Some(Act::Wait),
+                    TravelStep::Arrived | TravelStep::NoRoute => None,
+                };
+                if let Some(act) = act {
+                    self.minds.entry(id).or_default().errand = Some(errand);
+                    return Ok(act);
+                }
+            } else {
+                self.travel.stop(id);
+                match errand.at_counter(scene.world, &shops.stores[store], me.role, uses_mana(scene, me)) {
+                    Counter::Cmd(cmd) => {
+                        self.minds.entry(id).or_default().errand = Some(errand);
+                        return Ok(Act::Cmd(cmd));
+                    }
+                    Counter::Done => return Err(true),
+                    Counter::Refused => {}
+                }
+            }
+            self.shut.insert((id, store), scene.now + SHUT_TICKS);
+            errand.next_store(None);
+        }
+        Err(false)
+    }
+
+    /// A menu that no rule needs stops the bot.
+    fn close_menus(&mut self, _: &Scene, me: &mut Me) -> Act {
+        let r = me.role;
+        if r.open_shop_at.is_some() || r.open_ktc {
+            Act::Cmd("shop_close".into())
+        } else if r.dialog.is_some() && !self.travel.is_travelling(me.bot.bot_id) {
+            Act::Cmd("dialog_close".into())
+        } else {
+            Act::Pass
+        }
     }
 
     fn drink(&mut self, scene: &Scene, me: &mut Me) -> Act {
@@ -351,10 +515,18 @@ impl Life {
     fn travel_to_training(&mut self, scene: &Scene, me: &mut Me) -> Act {
         let id = me.bot.bot_id;
         let trip = jx_simbot::select_train_map(me.role.stats.level.max(1) as u16, scene.bands)
-            .filter(|b| b.world != me.role.world || self.travel.is_travelling(id));
-        let Some(band) = trip else { return Act::Pass };
+            .map(|b| (b, band_place(b)))
+            .filter(|(b, (_, x, y))| {
+                // After a visit to the town part of the same map too.
+                let in_town = me.role.stats.fight_state == 0 && scene_dist(me.role.x, me.role.y, *x, *y) > FAR_FROM_BAND;
+                let settled = self.minds.get(&id).is_some_and(|m| m.settled == me.role.world);
+                b.world != me.role.world || (in_town && !settled) || self.travel.is_travelling(id)
+            });
+        let Some((_, (map, x, y))) = trip else {
+            self.minds.entry(id).or_default().settled = me.role.world;
+            return Act::Pass;
+        };
         // Each bot has its own place in the area.
-        let (map, x, y) = band_place(band);
         let (x, y) = spread_spawn_pos(x, y, id as usize);
         self.go_to(scene, me, (map, x, y))
     }
@@ -479,6 +651,10 @@ fn may_attack(scene: &Scene, me: &Me, foe: &NpcInstance) -> bool {
     let team = me.role.team_id;
     let mate = team != 0 && scene.teams.get(owner) == Some(&team);
     mate || (scene.cfg.allow_ks_in_pk && me.role.stats.pk_mode != 0)
+}
+
+fn uses_mana(scene: &Scene, me: &Me) -> bool {
+    main_skill(&me.role.stats, &scene.world.player_tables, me.archetype(scene.cfg), |_| true).is_some()
 }
 
 fn near_enough(me: &Me, foe: &NpcInstance, range: f64) -> bool {

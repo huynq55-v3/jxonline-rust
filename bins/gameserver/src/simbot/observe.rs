@@ -21,7 +21,7 @@ pub struct Seen {
 }
 
 /// Hoàng Kim, purple, or a blue item with all 6 attributes.
-fn is_rare(item: &crate::item::ItemInstance) -> bool {
+pub fn is_rare(item: &crate::item::ItemInstance) -> bool {
     item.quality >= 2 || item.gold_id > 0 || item.magic.len() >= 6
 }
 
