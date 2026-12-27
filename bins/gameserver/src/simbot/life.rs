@@ -1,0 +1,562 @@
+//! What a simbot does next (#663). Each decision gives at most one player command, and the next
+//! decision looks at the result. All bots use the same rules on all maps: a map without players
+//! only gets fewer decisions, never made-up results.
+
+use std::collections::{HashMap, HashSet};
+
+use jx_simbot::{ActivityKind, ArchetypeConfig, BotProfile, SimbotConfig, TrainMapBand};
+
+use crate::combat::{scene_dist, NpcInstance};
+use crate::item::{GroundItem, ITEM_GENRE_MEDICINE};
+use crate::listen::{Role, World};
+use crate::player::{is_trap_skill, CharacterStats, MoveState, PlayerTables, SkillRelation, SkillTarget};
+
+use super::client::ServerLine;
+use super::travel::{band_place, is_open, Travel, TravelStep};
+use super::walk::{WalkStep, Walker};
+use super::{gear, spread_spawn_pos};
+
+const SECOND: u64 = 18;
+/// A bot leaves a target that it cannot reach or hurt alone for 30 seconds.
+const NO_WAY_TICKS: u64 = 30 * SECOND;
+/// Time without damage before the bot leaves a monster.
+const NO_HARM_TICKS: u64 = 15 * SECOND;
+/// The list of monsters of each map is renewed after this time. Monsters do not change their map.
+const HERD_TICKS: u64 = 2 * SECOND;
+/// Another bot does not choose the same monster in this time.
+const CLAIM_TICKS: u64 = 10 * SECOND;
+/// Bare-handed or plain weapon attack.
+const PLAIN_ATTACK: u16 = 53;
+const DROP_REACH: f64 = 260.0;
+const PICKUP_REACH: f64 = 140.0;
+const DANGER_REACH: f64 = 360.0;
+
+/// The answer of a bot to "what now?".
+#[derive(Debug, PartialEq, Eq)]
+pub enum Act {
+    Cmd(String),
+    /// Busy, but nothing to send.
+    Wait,
+    /// Nothing to do here: ask the next rule.
+    Pass,
+}
+
+/// What all bots share in one tick.
+pub struct Scene<'a> {
+    pub world: &'a World,
+    pub now: u64,
+    pub cfg: &'a SimbotConfig,
+    /// Training areas that can be reached.
+    pub bands: &'a [TrainMapBand],
+    pub npcs: &'a [NpcInstance],
+    pub ground: &'a [GroundItem],
+}
+
+/// The bot that decides now.
+pub struct Me<'a> {
+    pub rank: usize,
+    pub key: &'a str,
+    pub bot: &'a mut BotProfile,
+    pub role: &'a Role,
+    /// Ticks until its next decision.
+    pub pace: u64,
+}
+
+impl Me<'_> {
+    fn at(&self) -> (i32, i32, i32) {
+        (self.role.world, self.role.x, self.role.y)
+    }
+
+    /// How far the bot runs until its next decision, at its real speed.
+    fn reach(&self, now: u64) -> i32 {
+        let slow = self.role.status.curse_walk_speed_p(now);
+        (self.role.stats.run_speed * (100 + slow).clamp(10, 300) / 100).max(1) * self.pace as i32
+    }
+
+    fn archetype<'c>(&self, cfg: &'c SimbotConfig) -> Option<&'c ArchetypeConfig> {
+        cfg.archetypes.iter().find(|a| a.id == self.bot.archetype)
+    }
+
+    /// True once in `seconds`.
+    fn every(&self, now: u64, seconds: u64) -> bool {
+        (now + u64::from(self.bot.bot_id)) % (seconds * SECOND) < self.pace
+    }
+}
+
+/// Something on the map that a bot walks to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target {
+    Npc(u32),
+    Drop(u32),
+}
+
+/// The monster that a bot fights.
+#[derive(Clone, Copy)]
+struct Prey {
+    /// Place in the list of the server.
+    index: usize,
+    id: u32,
+    hp: i32,
+    /// Last tick when it lost life, or when the bot chose it.
+    hurt_at: u64,
+}
+
+/// The attack that a bot uses now.
+#[derive(Clone, Copy)]
+struct Attack {
+    skill: u16,
+    range: f64,
+    /// Kind (mana, stamina, life) and amount. The server runs a script to find it.
+    cost: (u8, i32),
+}
+
+/// Short-term memory of one bot.
+#[derive(Default)]
+struct Mind {
+    prey: Option<Prey>,
+    attack: Option<Attack>,
+    /// Look for a better attack at this tick.
+    attack_until: u64,
+    next_drink: u64,
+    /// Sitting until life and mana are back.
+    resting: bool,
+    /// `gear_key` of the last look in the bag.
+    gear_seen: u64,
+}
+
+/// Living places of the monsters: map -> places in the list of the server.
+#[derive(Default)]
+struct Herd {
+    by_map: HashMap<i32, Vec<usize>>,
+    until: u64,
+    /// Monster -> the bot that goes to it, and until when.
+    claims: HashMap<u32, (u32, u64)>,
+}
+
+fn is_alive(n: &NpcInstance) -> bool {
+    n.kind == 0 && n.hp > 0 && !n.state.is_dead()
+}
+
+impl Herd {
+    fn refresh(&mut self, npcs: &[NpcInstance], now: u64) {
+        if now < self.until {
+            return;
+        }
+        self.until = now + HERD_TICKS;
+        self.claims.retain(|_, (_, until)| *until > now);
+        self.by_map.values_mut().for_each(Vec::clear);
+        for (i, n) in npcs.iter().enumerate().filter(|(_, n)| n.kind == 0) {
+            self.by_map.entry(n.world).or_default().push(i);
+        }
+    }
+
+    fn on_map<'n>(&self, map: i32, npcs: &'n [NpcInstance]) -> impl Iterator<Item = (usize, &'n NpcInstance)> + use<'_, 'n> {
+        let list = self.by_map.get(&map).into_iter().flatten();
+        list.filter_map(move |&i| Some((i, npcs.get(i)?))).filter(move |(_, n)| n.world == map && is_alive(n))
+    }
+}
+
+/// Walking, travel and memory of all bots.
+#[derive(Default)]
+pub struct Life {
+    pub walker: Walker,
+    pub travel: Travel,
+    minds: HashMap<u32, Mind>,
+    herd: Herd,
+    /// Targets that a bot could not walk to or hurt, and the tick until which it leaves them.
+    no_way: HashMap<(u32, Target), u64>,
+}
+
+fn part(now: i32, max: i32) -> i64 {
+    if max > 0 { i64::from(now) * 100 / i64::from(max) } else { 100 }
+}
+
+/// A medicine of the bag that gives life (`detail` 0) or mana (1). Kind 2 gives both.
+fn medicine(role: &Role, detail: u16) -> Option<u32> {
+    role.stats.bag.iter().find(|i| i.genre == ITEM_GENRE_MEDICINE && (i.detail == detail || i.detail == 2)).map(|i| i.uid)
+}
+
+impl Life {
+    pub fn start_tick(&mut self, scene: &Scene) {
+        self.no_way.retain(|_, until| *until > scene.now);
+        self.herd.refresh(scene.npcs, scene.now);
+    }
+
+    /// What the bots do now, for the load test.
+    #[cfg(test)]
+    pub fn describe(&self) -> String {
+        let count = |f: &dyn Fn(&Mind) -> bool| self.minds.values().filter(|m| f(m)).count();
+        let skills: std::collections::BTreeMap<u16, usize> =
+            self.minds.values().filter_map(|m| m.attack).fold(Default::default(), |mut all, a| {
+                *all.entry(a.skill).or_default() += 1;
+                all
+            });
+        format!(
+            "resting={} with_prey={} no_way={} skills={skills:?}",
+            count(&|m| m.resting),
+            count(&|m| m.prey.is_some()),
+            self.no_way.len()
+        )
+    }
+
+    pub fn forget(&mut self, bot: u32) {
+        self.minds.remove(&bot);
+    }
+
+    /// The server refused `cmd`.
+    pub fn refused(&mut self, bot: u32, cmd: &str, failure: &str, now: u64) {
+        self.walker.refused(bot, cmd, failure);
+        let mut words = cmd.split_whitespace();
+        let (verb, id) = (words.next(), words.next().and_then(|v| v.parse::<u32>().ok()));
+        match (verb, id) {
+            // For example a full bag.
+            (Some("pickup"), Some(id)) => {
+                self.no_way.insert((bot, Target::Drop(id)), now + NO_WAY_TICKS);
+            }
+            (Some("attack" | "cast" | "aura"), _) => {
+                if let Some(mind) = self.minds.get_mut(&bot) {
+                    mind.attack_until = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn heard(&mut self, _bot: u32, _lines: &[ServerLine]) {}
+
+    /// The next command of a bot.
+    pub fn decide(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        if me.role.stats.is_dead() || me.bot.state == ActivityKind::Trading {
+            return Act::Wait;
+        }
+        let rules = [
+            Self::keep_stall,
+            Self::drink,
+            Self::rest,
+            Self::improve,
+            Self::travel_to_training,
+            Self::pick_up,
+            Self::hunt,
+            Self::stroll,
+        ];
+        for rule in rules {
+            let act = rule(self, scene, me);
+            if act != Act::Pass {
+                return act;
+            }
+        }
+        Act::Wait
+    }
+
+    /// One third of the bots sit as vendors in the first town.
+    fn keep_stall(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let w = scene.world;
+        if !scene.cfg.stalls.enabled || me.rank % 3 != 0 || me.role.world != w.spawn_world {
+            if me.bot.state != ActivityKind::Training {
+                me.bot.state = ActivityKind::Training;
+            }
+            return Act::Pass;
+        }
+        if me.bot.state == ActivityKind::Stall {
+            return Act::Wait;
+        }
+        me.bot.state = ActivityKind::Stall;
+        let (x, y) = spread_spawn_pos(w.spawn_x, w.spawn_y, me.rank);
+        Act::Cmd(format!("move {x} {y} sit"))
+    }
+
+    fn drink(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let mind = self.minds.entry(me.bot.bot_id).or_default();
+        let s = &me.role.stats;
+        if scene.now < mind.next_drink {
+            return Act::Pass;
+        }
+        let life = (part(s.life, s.life_max) < 55).then(|| medicine(me.role, 0)).flatten();
+        let mana = || (part(s.mana, s.mana_max) < 25).then(|| medicine(me.role, 1)).flatten();
+        let Some(uid) = life.or_else(mana) else { return Act::Pass };
+        // A medicine works for some seconds.
+        mind.next_drink = scene.now + 3 * SECOND;
+        Act::Cmd(format!("useitem {uid}"))
+    }
+
+    /// Run from monsters with low life, then sit until it is back.
+    fn rest(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let s = &me.role.stats;
+        let (life, mana) = (part(s.life, s.life_max), part(s.mana, s.mana_max));
+        let mind = self.minds.entry(me.bot.bot_id).or_default();
+        let uses_mana = mind.attack.is_some_and(|a| a.skill != PLAIN_ATTACK);
+        if life < 35 || (uses_mana && mana < 10) {
+            mind.resting = true;
+        } else if life >= 85 && (!uses_mana || mana >= 60) {
+            mind.resting = false;
+        }
+        if !mind.resting {
+            return Act::Pass;
+        }
+        let (map, x, y) = me.at();
+        let near = self
+            .herd
+            .on_map(map, scene.npcs)
+            .map(|(_, n)| (scene_dist(x, y, n.x, n.y), n.x, n.y))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, nx, ny)) = near.filter(|n| n.0 < DANGER_REACH) {
+            if let Some((tx, ty)) = away_from(scene.world, map, (x, y), (nx, ny), f64::from(me.reach(scene.now))) {
+                return Act::Cmd(format!("move {tx} {ty} run"));
+            }
+            // No way out: fight.
+            return Act::Pass;
+        }
+        // Time to look in the bag.
+        let act = self.improve(scene, me);
+        if act != Act::Pass {
+            return act;
+        }
+        if me.role.stats.move_state == MoveState::Sit { Act::Wait } else { Act::Cmd(format!("move {x} {y} sit")) }
+    }
+
+    /// Spend the points of a new level, and wear better items.
+    fn improve(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        if !me.every(scene.now, 1) {
+            return Act::Pass;
+        }
+        let s = &me.role.stats;
+        let tables = &scene.world.player_tables;
+        let mind = self.minds.entry(me.bot.bot_id).or_default();
+        let skill = mind.attack.map_or(PLAIN_ATTACK, |a| a.skill);
+        if s.attr_points > 0 {
+            return Act::Cmd(format!("addstat {} {}", stat_to_raise(s, tables, skill), s.attr_points.min(5)));
+        }
+        if s.skill_points > 0 {
+            if let Some(id) = skill_to_raise(s, tables, me.archetype(scene.cfg)) {
+                return Act::Cmd(format!("addskill {id}"));
+            }
+        }
+        let gear = gear::gear_key(s, skill);
+        if mind.gear_seen != gear {
+            mind.gear_seen = gear;
+            if let Some((uid, slot)) = gear::better_item(s, skill, tables) {
+                return Act::Cmd(format!("equip {uid} {slot}"));
+            }
+        }
+        Act::Pass
+    }
+
+    fn travel_to_training(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let id = me.bot.bot_id;
+        let trip = jx_simbot::select_train_map(me.role.stats.level.max(1) as u16, scene.bands)
+            .filter(|b| b.world != me.role.world || self.travel.is_travelling(id));
+        let Some(band) = trip else { return Act::Pass };
+        // Each bot has its own place in the area.
+        let (map, x, y) = band_place(band);
+        let (x, y) = spread_spawn_pos(x, y, id as usize);
+        self.go_to(scene, me, (map, x, y))
+    }
+
+    /// One step of a trip, also to another map. `Pass`: the bot is there, or there is no route.
+    pub fn go_to(&mut self, scene: &Scene, me: &Me, target: (i32, i32, i32)) -> Act {
+        let reach = me.reach(scene.now);
+        match self.travel.step(scene.world, &mut self.walker, me.bot.bot_id, me.role, reach, target, scene.now) {
+            TravelStep::Cmd(cmd) => Act::Cmd(cmd),
+            TravelStep::Wait => Act::Wait,
+            TravelStep::Arrived | TravelStep::NoRoute => Act::Pass,
+        }
+    }
+
+    /// One step to a target on this map. A target without a path is left alone for some time.
+    fn walk_to(&mut self, scene: &Scene, me: &Me, target: Target, place: (i32, i32)) -> Act {
+        match self.walker.step(scene.world, me.bot.bot_id, me.at(), place, me.reach(scene.now)) {
+            WalkStep::Move { x, y } => Act::Cmd(format!("move {x} {y} run")),
+            WalkStep::Searching => Act::Wait,
+            WalkStep::Arrived | WalkStep::PathNotFound => {
+                self.no_way.insert((me.bot.bot_id, target), scene.now + NO_WAY_TICKS);
+                Act::Wait
+            }
+        }
+    }
+
+    fn pick_up(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let (map, x, y) = me.at();
+        let near = scene
+            .ground
+            .iter()
+            .filter(|g| g.world == map && !self.no_way.contains_key(&(me.bot.bot_id, Target::Drop(g.id))))
+            .filter(|g| g.owner.as_deref().is_none_or(|o| o == me.key) || scene.now >= g.belong_until)
+            .map(|g| (f64::from(g.x - x).hypot(f64::from(g.y - y)), g))
+            .filter(|(dist, _)| *dist <= DROP_REACH)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match near {
+            None => Act::Pass,
+            Some((dist, g)) if dist <= PICKUP_REACH => Act::Cmd(format!("pickup {}", g.id)),
+            Some((_, g)) => self.walk_to(scene, me, Target::Drop(g.id), (g.x, g.y)),
+        }
+    }
+
+    /// Fight the monster of the last decision, or choose the best near one.
+    fn hunt(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let id = me.bot.bot_id;
+        let mind = self.minds.entry(id).or_default();
+        let prey = mind.prey.take().filter(|p| {
+            let same = scene.npcs.get(p.index).filter(|n| n.id == p.id && n.world == me.role.world);
+            same.is_some_and(is_alive) && !self.no_way.contains_key(&(id, Target::Npc(p.id)))
+        });
+        let Some(mut prey) = prey.or_else(|| self.choose_prey(scene, me)) else { return Act::Pass };
+        let foe = &scene.npcs[prey.index];
+        if foe.hp < prey.hp {
+            prey.hurt_at = scene.now;
+        }
+        prey.hp = foe.hp;
+        if scene.now > prey.hurt_at + NO_HARM_TICKS && near_enough(me, foe, 200.0) {
+            self.no_way.insert((id, Target::Npc(prey.id)), scene.now + NO_WAY_TICKS);
+            return Act::Wait;
+        }
+        self.herd.claims.insert(prey.id, (id, scene.now + CLAIM_TICKS));
+
+        let mind = self.minds.entry(id).or_default();
+        mind.prey = Some(prey);
+        if mind.attack.is_none() || scene.now >= mind.attack_until {
+            mind.attack = Some(best_attack(scene.world, &me.role.stats, me.archetype(scene.cfg)));
+            mind.attack_until = scene.now + 10 * SECOND;
+        }
+        let mut attack = mind.attack.expect("just set");
+        if !me.role.stats.can_pay_skill_cost(attack.cost.0, attack.cost.1) {
+            attack = plain_attack(scene.world);
+        }
+        if !near_enough(me, foe, attack.range) {
+            return self.walk_to(scene, me, Target::Npc(prey.id), (foe.x, foe.y));
+        }
+        if me.role.check_skill_cadence(attack.skill, scene.now).is_err() {
+            return Act::Wait;
+        }
+        Act::Cmd(format!("attack {} {}", prey.id, attack.skill))
+    }
+
+    fn choose_prey(&self, scene: &Scene, me: &Me) -> Option<Prey> {
+        let id = me.bot.bot_id;
+        let (map, x, y) = me.at();
+        let score = |n: &NpcInstance| {
+            // A stronger monster is as good as a normal one that is farther away.
+            let above = (i32::from(n.level) - me.role.stats.level - 5).max(0);
+            scene_dist(x, y, n.x, n.y) * (1.0 + 0.2 * f64::from(above))
+        };
+        self.herd
+            .on_map(map, scene.npcs)
+            // Alone, a player leaves Hoàng Kim bosses.
+            .filter(|(_, n)| n.elite < 2)
+            .filter(|(_, n)| self.herd.claims.get(&n.id).is_none_or(|c| c.0 == id || c.1 <= scene.now))
+            .map(|(i, n)| (score(n), i, n))
+            .filter(|(_, _, n)| !self.no_way.contains_key(&(id, Target::Npc(n.id))))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, index, n)| Prey { index, id: n.id, hp: n.hp, hurt_at: scene.now })
+    }
+
+    /// Walk around in the first town when there is nothing to hunt.
+    fn stroll(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        let w = scene.world;
+        let far = scene_dist(me.role.x, me.role.y, w.spawn_x, w.spawn_y) > 500.0;
+        if me.role.world != w.spawn_world || far || !me.every(scene.now, 3) {
+            return Act::Pass;
+        }
+        let id = u64::from(me.bot.bot_id);
+        let (ax, ay) = spread_spawn_pos(w.spawn_x, w.spawn_y, me.bot.bot_id.saturating_sub(1) as usize);
+        let turn = (scene.now / (3 * SECOND) + id) % 8;
+        let angle = turn as f64 * std::f64::consts::FRAC_PI_4;
+        let x = (me.role.x + (20.0 * angle.cos()) as i32).clamp(ax - 96, ax + 96);
+        let y = (me.role.y + (14.0 * angle.sin()) as i32).clamp(ay - 96, ay + 96);
+        Act::Cmd(format!("move {x} {y} walk"))
+    }
+}
+
+fn near_enough(me: &Me, foe: &NpcInstance, range: f64) -> bool {
+    scene_dist(me.role.x, me.role.y, foe.x, foe.y) <= range
+}
+
+/// A free place `step` away from `foe`, straight back or to a side.
+pub fn away_from(world: &World, map: i32, me: (i32, i32), foe: (i32, i32), step: f64) -> Option<(i32, i32)> {
+    let back = f64::from(me.1 - foe.1).atan2(f64::from(me.0 - foe.0));
+    [0.0, 0.8, -0.8, 1.6, -1.6].into_iter().map(|turn: f64| back + turn).find_map(|a| {
+        let at = |d: f64| (me.0 + (d * a.cos()).round() as i32, me.1 + (d * a.sin()).round() as i32);
+        let free = [0.5, 1.0].iter().all(|p| {
+            let (x, y) = at(step * p);
+            is_open(world, map, x, y)
+        });
+        free.then(|| at(step))
+    })
+}
+
+fn attack_with(world: &World, skill: u16, level: i32) -> Attack {
+    let root = world.root.lock().expect("root");
+    let range = world.player_tables.skill_range_at_level(&root, skill, level);
+    let cost = match world.player_tables.skill_def(skill) {
+        Some(def) if !CharacterStats::is_basic_attack(skill) => def.skill_cost_at_level(&root, level),
+        _ => (0, 0),
+    };
+    // The target moves, so stay a little nearer than the limit.
+    Attack { skill, range: (f64::from(range) * 0.85).clamp(60.0, 480.0), cost }
+}
+
+fn plain_attack(world: &World) -> Attack {
+    attack_with(world, PLAIN_ATTACK, 1)
+}
+
+/// The attribute that is most behind: strength and body for a fighter with weapons, body and
+/// energy for the others. The names are those of `addstat`.
+pub fn stat_to_raise(s: &CharacterStats, tables: &PlayerTables, skill: u16) -> &'static str {
+    let physical = tables.skill_def(skill).is_none_or(|d| d.is_physical || d.is_melee);
+    let weights = if physical { [4, 2, 4, 0] } else { [2, 1, 5, 2] };
+    let have = [("str", s.strength), ("dex", s.dexterity), ("vit", s.vitality), ("eng", s.energy)];
+    let behind = have.iter().zip(weights).filter(|(_, w)| *w > 0).min_by_key(|((_, v), w)| v * 100 / w);
+    behind.map_or("vit", |((kind, _), _)| kind)
+}
+
+/// Can `attack <npc> <skill>` hurt a monster with this skill, with the right weapon?
+fn is_attack_skill(tables: &PlayerTables, skill: u16) -> bool {
+    let foe = SkillTarget::Entity { is_player: false, is_dialoger: false, relation: SkillRelation::Enemy };
+    skill != 210
+        && !is_trap_skill(skill)
+        && tables.skill_def(skill).is_some_and(|d| {
+            d.skill_style != 3 && !d.is_curse() && !d.is_buff_or_heal() && d.target_enemy && d.check_target(foe).is_ok()
+        })
+}
+
+/// The best attack skill that the bot knows, also when it needs another weapon.
+pub fn main_skill(stats: &CharacterStats, tables: &PlayerTables, arch: Option<&ArchetypeConfig>, ready: impl Fn(u16) -> bool) -> Option<u16> {
+    let ready = |id: u16| stats.have_magic(id) > 0 && is_attack_skill(tables, id) && ready(id);
+    let wanted = arch.into_iter().flat_map(|a| a.skill_priority.iter().copied()).find(|&id| ready(id));
+    wanted.or_else(|| {
+        let own = stats.skills.iter().map(|k| k.id).filter(|&id| ready(id));
+        own.max_by_key(|&id| (tables.skill_limits(id).0, stats.have_magic(id)))
+    })
+}
+
+/// The first usable skill of the archetype, else the usable skill with the highest need of level.
+fn best_attack(world: &World, stats: &CharacterStats, arch: Option<&ArchetypeConfig>) -> Attack {
+    let tables = &world.player_tables;
+    let usable = |id: u16| {
+        let def = tables.skill_def(id);
+        def.is_some_and(|d| d.check_horse(stats.horse).is_ok() && d.check_weapon(stats.equipped_weapon_code()).is_ok())
+    };
+    match main_skill(stats, tables, arch, usable) {
+        Some(id) => attack_with(world, id, stats.effective_skill_level(id, tables)),
+        None => plain_attack(world),
+    }
+}
+
+/// Where the next skill point goes: the skills of the archetype in their order, then the attack
+/// skills and at last the others, those of a high level first.
+pub fn skill_to_raise(stats: &CharacterStats, tables: &PlayerTables, arch: Option<&ArchetypeConfig>) -> Option<u16> {
+    // The same limits as the command `addskill`.
+    let can_rise = |id: u16| {
+        let level = stats.have_magic(id);
+        let (need, max) = tables.skill_limits(id);
+        let known = level >= 0 && !CharacterStats::is_basic_attack(id);
+        known && tables.skill_def(id).is_some_and(|d| !d.is_exp_skill) && level < max.min(20) && level < stats.level - need + 1
+    };
+    let wanted = arch.into_iter().flat_map(|a| a.skill_priority.iter().copied()).find(|&id| can_rise(id));
+    wanted.or_else(|| {
+        let own: HashSet<u16> = stats.skills.iter().map(|k| k.id).filter(|&id| can_rise(id)).collect();
+        own.into_iter().max_by_key(|&id| {
+            let attacks = tables.skill_def(id).is_some_and(|d| d.target_enemy && d.skill_style != 3 && !d.is_curse());
+            (attacks, tables.skill_limits(id).0, std::cmp::Reverse(id))
+        })
+    })
+}

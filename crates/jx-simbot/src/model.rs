@@ -198,16 +198,6 @@ impl BotProfile {
     }
 }
 
-/// Ephemeral runtime state for a spawned bot (not persisted to `bots.json`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BotRuntime {
-    pub bot_id: u32,
-    pub lod: LodTier,
-    pub last_tick: u64,
-    pub last_background_tick: u64,
-    pub last_chat_tick: u64,
-}
-
 /// Append-only economy audit record written to `data/simbot/ledger.jsonl`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LedgerEntry {

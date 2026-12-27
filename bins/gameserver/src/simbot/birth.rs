@@ -3,11 +3,13 @@
 use std::sync::atomic::Ordering;
 
 use jx_role::{faction_id_from_str, starter_role_data};
-use jx_simbot::BotProfile;
+use jx_simbot::{ArchetypeConfig, BotProfile};
 
+use crate::item::{equip_slots_for_detail, ITEM_GENRE_EQUIP};
 use crate::listen::{Role, World};
+use crate::player::StatKind;
 
-use super::{bot_card, spread_spawn_pos, travel, BOT_ACCOUNT_PREFIX};
+use super::{bot_card, life, spread_spawn_pos, travel, BOT_ACCOUNT_PREFIX};
 
 /// A player joins a faction at level 10.
 const FACTION_LEVEL: i32 = 10;
@@ -17,7 +19,7 @@ pub fn account_of(profile: &BotProfile) -> String {
 }
 
 /// The live character of a bot: loaded from its save, or created on its first day.
-pub fn build_role(world: &World, profile: &BotProfile) -> Role {
+pub fn build_role(world: &World, profile: &BotProfile, arch: Option<&ArchetypeConfig>) -> Role {
     let (vx, vy) = spread_spawn_pos(world.spawn_x, world.spawn_y, profile.bot_id.saturating_sub(1) as usize);
     let village = (world.spawn_world, vx, vy);
     let load = |data| Role::from_role_data(data, &world.player_tables, &world.item_catalog, &world.obstacles, village);
@@ -46,9 +48,14 @@ pub fn build_role(world: &World, profile: &BotProfile) -> Role {
                     role.stats.skill_points -= spent;
                 }
             }
+            spend_points(&mut role, world, arch);
+            dress(&mut role, world, arch, profile.bot_id);
             if travel::is_open(world, profile.world, profile.x, profile.y) {
                 (role.world, role.x, role.y) = (profile.world, profile.x, profile.y);
             }
+            // Outside a town a player is ready to fight.
+            let in_town = role.world == world.spawn_world || world.safe_zones.contains_key(&role.world);
+            role.stats.set_fight_state(i32::from(!in_town));
             role
         }
     };
@@ -56,8 +63,78 @@ pub fn build_role(world: &World, profile: &BotProfile) -> Role {
         role.stats.bag.extend(bot_card::make_bot_talismans(world));
         role.stats.ensure_grids_placed();
     }
+    let _ = crate::listen::sync_zone_fight_state(&world.safe_zones, &mut role);
     role.is_simbot = true;
     role
+}
+
+/// Spend the points of a character that starts at a high level, as a player did on the way up.
+fn spend_points(role: &mut Role, world: &World, arch: Option<&ArchetypeConfig>) {
+    let tables = &world.player_tables;
+    while let Some(id) = life::skill_to_raise(&role.stats, tables, arch) {
+        if role.stats.add_skill(id, tables).is_err() {
+            break;
+        }
+    }
+    let skill = life::main_skill(&role.stats, tables, arch, |_| true).unwrap_or(0);
+    while role.stats.attr_points > 0 {
+        let kind = StatKind::parse(life::stat_to_raise(&role.stats, tables, skill)).expect("name of an attribute");
+        let n = role.stats.attr_points.min(5);
+        if role.stats.add_stat(kind, n, tables).is_err() {
+            break;
+        }
+    }
+    role.stats.life = role.stats.life_max;
+    role.stats.mana = role.stats.mana_max;
+}
+
+/// Starting clothes and weapon of the level: common blue items, never gold or purple ones.
+fn dress(role: &mut Role, world: &World, arch: Option<&ArchetypeConfig>, seed: u32) {
+    let tables = &world.player_tables;
+    // Kiếm for a character without attack skills.
+    let limit = life::main_skill(&role.stats, tables, arch, |_| true)
+        .and_then(|id| tables.skill_def(id))
+        .map_or(0, |d| d.eqt_limit);
+    let weapon = match limit {
+        // The skill works with bare hands only.
+        -1 => None,
+        code if code >= 0 => Some((code as u16 / 100, Some(code as u16 % 100))),
+        _ => Some((0, None)),
+    };
+    let clothes = [2, 3, 3, 4, 5, 6, 7, 8, 9].map(|detail| (detail, None));
+    for (n, (detail, kind)) in weapon.into_iter().chain(clothes).enumerate() {
+        let mut fits: Vec<_> = world
+            .item_catalog
+            .templates
+            .iter()
+            .filter(|t| u16::from(t.detail) == detail && kind.is_none_or(|k| u16::from(t.particular) == k))
+            .filter(|t| t.req_level <= role.stats.level && t.req_faction.is_none())
+            .collect();
+        // The best level first. Bots of one level wear different models.
+        fits.sort_by_key(|t| {
+            let mix = (u32::from(t.particular) + seed * 7 + n as u32).wrapping_mul(2_654_435_761);
+            (std::cmp::Reverse(t.level), mix)
+        });
+        let free = equip_slots_for_detail(detail).iter().copied().find(|&s| role.stats.equipped[s].is_none());
+        let Some(slot) = free else { continue };
+        for t in fits.into_iter().take(12) {
+            let uid = world.next_uid.fetch_add(1, Ordering::Relaxed);
+            let tier = (role.stats.level / 15 + 1).min(6);
+            let magic = [tier, tier, (tier - 1).max(0), 0, 0, 0];
+            let series = role.stats.series;
+            let made = world.item_catalog.make_lua_item_with_levels(
+                ITEM_GENRE_EQUIP, detail, t.particular.into(), t.level, series, 0, Some(magic), uid,
+            );
+            let Some(item) = made else { continue };
+            role.stats.bag.push(item);
+            // The same checks as for a player: sex, series and attributes.
+            if role.stats.equip_from_bag_slot(uid, Some(slot), tables).is_ok() {
+                break;
+            }
+            role.stats.bag.retain(|i| i.uid != uid);
+        }
+    }
+    role.stats.recalc_equip_bonuses(tables);
 }
 
 /// Copy the live characters of `profiles` to their saves, with items that lie in an open trade.

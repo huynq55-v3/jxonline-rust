@@ -1,7 +1,7 @@
 //! Three-tier Level-of-Detail (LOD) classifier for simbots.
 //!
 //! - `Active`: shares a `world` with at least one real player.
-//! - `Background`: online in a map with zero real players (coarse periodic tick).
+//! - `Background`: online on a map without real players. It plays by the same rules, with fewer decisions.
 //! - `Parked`: offline in `bots.json`, beyond `target_online`.
 
 use std::collections::HashSet;
@@ -43,22 +43,6 @@ pub fn classify_lod(
     }
 }
 
-/// Returns true when a `Background` bot is due for its coarse periodic update.
-pub fn should_run_background_tick(now_tick: u64, last_bg_tick: u64, interval_ticks: u64) -> bool {
-    if interval_ticks == 0 {
-        return false;
-    }
-    now_tick.saturating_sub(last_bg_tick) >= interval_ticks
-}
-
-/// Stagger active bots evenly across `slot_stride` frames so ticks never spike.
-pub fn should_run_active_slot(bot_id: u32, now_tick: u64, slot_stride: u64) -> bool {
-    if slot_stride <= 1 {
-        return true;
-    }
-    (now_tick + bot_id as u64) % slot_stride == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,19 +56,6 @@ mod tests {
         assert_eq!(classify_lod(78, 5, 10, &real_worlds), LodTier::Background);
         assert_eq!(classify_lod(53, 10, 10, &real_worlds), LodTier::Parked);
         assert_eq!(classify_lod(78, 99, 10, &real_worlds), LodTier::Parked);
-    }
-
-    #[test]
-    fn background_interval_and_active_stagger() {
-        assert!(!should_run_background_tick(89, 0, 90));
-        assert!(should_run_background_tick(90, 0, 90));
-        assert!(!should_run_background_tick(100, 0, 0));
-
-        let stride = 6;
-        let active_at_t0 = (0..60u32)
-            .filter(|id| should_run_active_slot(*id, 0, stride))
-            .count();
-        assert_eq!(active_at_t0, 10);
     }
 
     #[test]

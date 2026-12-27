@@ -409,6 +409,7 @@ mod tests {
             let mut role = crate::simbot::birth::build_role(
                 &world,
                 &jx_simbot::BotProfile::new(900 + n as u32, acct.into(), "d".into(), "wudang".into()),
+                None,
             );
             role.is_simbot = false;
             role.stats.bag.clear();
@@ -572,6 +573,7 @@ mod tests {
             let clone = crate::simbot::birth::build_role(
                 &world,
                 &jx_simbot::BotProfile::new(950 + n, format!("p{n}"), "d".into(), "wudang".into()),
+                None,
             );
             let mut accounts = world.accounts.lock().unwrap();
             accounts.get_mut("player1").unwrap().role = Some(role);

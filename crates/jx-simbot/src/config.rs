@@ -50,9 +50,13 @@ pub struct SimbotConfig {
     pub online_min: usize,
     pub online_max: usize,
     pub circadian_waves: bool,
-    pub lod_background_interval_ticks: u64,
+    /// Ticks between two decisions of a bot on a map with a player.
+    pub active_decision_ticks: u64,
+    /// The same on a map without players.
+    pub background_decision_ticks: u64,
     pub save_interval_ticks: u64,
-    pub exp_rate_multiplier: f64,
+    /// When the bots need more milliseconds per tick than this, some go offline. 0 = no limit.
+    pub overload_ms: f64,
     pub event_log: EventLogConfig,
     pub economy: EconomyConfig,
     pub train_maps: Vec<TrainMapBand>,
@@ -70,9 +74,10 @@ impl Default for SimbotConfig {
             online_min: 40,
             online_max: 300,
             circadian_waves: true,
-            lod_background_interval_ticks: 90,
+            active_decision_ticks: 2,
+            background_decision_ticks: 9,
             save_interval_ticks: 5400,
-            exp_rate_multiplier: 1.0,
+            overload_ms: 25.0,
             event_log: EventLogConfig::default(),
             economy: EconomyConfig::default(),
             train_maps: Vec::new(),
@@ -127,9 +132,9 @@ impl SimbotConfig {
                 self.target_online, self.online_min, self.online_max
             )));
         }
-        if self.lod_background_interval_ticks == 0 {
+        if self.active_decision_ticks == 0 || self.background_decision_ticks == 0 {
             return Err(ConfigError::Invalid(
-                "lod_background_interval_ticks must be > 0".to_string(),
+                "active_decision_ticks and background_decision_ticks must be > 0".to_string(),
             ));
         }
         if self.save_interval_ticks == 0 {
@@ -137,10 +142,10 @@ impl SimbotConfig {
                 "save_interval_ticks must be > 0".to_string(),
             ));
         }
-        if !self.exp_rate_multiplier.is_finite() || self.exp_rate_multiplier < 0.0 {
+        if !self.overload_ms.is_finite() || self.overload_ms < 0.0 {
             return Err(ConfigError::Invalid(format!(
-                "exp_rate_multiplier ({}) must be finite and >= 0",
-                self.exp_rate_multiplier
+                "overload_ms ({}) must be finite and >= 0",
+                self.overload_ms
             )));
         }
         self.economy.validate()?;
@@ -416,7 +421,7 @@ mod tests {
         assert_eq!(cfg.online_max, 300);
         assert_eq!(cfg.economy.scam_confirm_chance, 0.05);
         assert_eq!(cfg.economy.daily_global_silver_outflow_cap, 50_000_000);
-        assert_eq!(cfg.lod_background_interval_ticks, 90);
+        assert_eq!((cfg.active_decision_ticks, cfg.background_decision_ticks), (2, 9));
     }
 
     #[test]
@@ -450,7 +455,7 @@ mod tests {
         let out_of_range = r#"{"online_min": 10, "online_max": 20, "target_online": 30}"#;
         assert!(SimbotConfig::from_json_str(out_of_range).is_err());
 
-        let zero_lod = r#"{"lod_background_interval_ticks": 0}"#;
+        let zero_lod = r#"{"background_decision_ticks": 0}"#;
         assert!(SimbotConfig::from_json_str(zero_lod).is_err());
     }
 
@@ -468,7 +473,7 @@ mod tests {
         let cfg = SimbotConfig::load_from_path(&path).unwrap();
         assert!(!cfg.enabled);
         assert_eq!(cfg.economy.scam_confirm_chance, 0.05);
-        assert_eq!(cfg.train_maps.len(), 4);
+        assert_eq!(cfg.train_maps.len(), 9);
     }
 
     #[test]

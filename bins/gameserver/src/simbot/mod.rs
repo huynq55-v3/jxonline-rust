@@ -8,6 +8,7 @@ pub mod birth;
 pub mod bot_card;
 pub mod client;
 pub mod gear;
+pub mod life;
 pub mod observe;
 pub mod social;
 pub mod stall;
@@ -20,16 +21,14 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jx_simbot::{
-    circadian_target, classify_lod, plan_active_tick, plan_background_tick, should_run_active_slot,
-    should_run_background_tick, utc_day_index, ActivityKind, BotProfile, BotRuntime, BotSnapshot,
-    ChatContext, ChatVars, FileSimbotStore, LodCounts, LodTier, SimbotConfig, SimbotStore,
-    Event, EventKind, EventLog, Reason, TemplateChatEngine,
+    circadian_target, classify_lod, utc_day_index, ActivityKind, BotProfile, BotSnapshot,
+    ChatContext, ChatVars, Event, EventKind, EventLog, FileSimbotStore, LodCounts, LodTier, Reason,
+    SimbotConfig, SimbotStore, TemplateChatEngine,
 };
 
-use crate::listen::{Account, Role, World};
+use crate::listen::{Account, World};
 use client::{BotClient, Reply};
-use travel::{band_place, Travel, TravelStep};
-use walk::{WalkStep, Walker};
+use life::{Act, Life, Me, Scene};
 use birth::{account_of, build_role, save_roles};
 use crate::player::MoveState;
 
@@ -44,22 +43,6 @@ struct PlannedCommand {
     cmd: String,
 }
 
-/// Something on the map that a bot walks to.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Target {
-    Npc(u32),
-    Drop(u32),
-}
-
-/// A bot leaves a target without a path alone for 30 seconds.
-const NO_WAY_TICKS: u64 = 18 * 30;
-
-/// How far the bot runs in the 2 ticks until its next decision, at its real speed.
-fn run_reach(role: &Role, now: u64) -> i32 {
-    let slow = role.status.curse_walk_speed_p(now);
-    (role.stats.run_speed * (100 + slow).clamp(10, 300) / 100).max(1) * 2
-}
-
 /// Runtime host stored inside `World::simbot`.
 pub struct SimbotHost {
     config_path: PathBuf,
@@ -67,14 +50,8 @@ pub struct SimbotHost {
     store: FileSimbotStore,
     pub snapshot: BotSnapshot,
     pub spawned_accounts: HashSet<String>,
-    pub runtimes: HashMap<u32, BotRuntime>,
     pub last_lod: LodCounts,
-    walker: Walker,
-    travel: Travel,
-    /// `gear_key` of the last look in the bag, for each bot.
-    gear_seen: HashMap<u32, u64>,
-    /// Targets that a bot (`bot_id`) could not walk to, and the tick until which it leaves them.
-    no_way: HashMap<(u32, Target), u64>,
+    life: Life,
     last_save_tick: u64,
     /// Bots changed since the last save.
     dirty: bool,
@@ -82,6 +59,14 @@ pub struct SimbotHost {
     loaded: bool,
     /// The save that runs now.
     saving: Option<std::thread::JoinHandle<()>>,
+    /// Mean milliseconds of a tick, and the number of bots that the server can carry.
+    load_ms: f64,
+    load_limit: Option<usize>,
+    #[cfg(test)]
+    last_tick_ms: f64,
+    /// Command or refusal -> how often.
+    #[cfg(test)]
+    tally: std::collections::BTreeMap<String, u32>,
     events: EventLog,
     seen: HashMap<u32, observe::Seen>,
     /// Commands that a test adds to the next tick, as `(rank, command)`.
@@ -112,6 +97,12 @@ const BOT_NAMES: &[&str] = &[
     "PhongVan",
 ];
 
+const FACTIONS: [&str; 10] =
+    ["shaolin", "tianwang", "tangmen", "wudu", "emei", "cuiyan", "gaibang", "tianren", "wudang", "kunlun"];
+
+/// Highest level of a new bot: SHXT ends with the skills of level 90.
+const MAX_START_LEVEL: u16 = 95;
+
 /// Compute a spread-out scene coordinate around `(cx, cy)` so bots don't stack on one pixel.
 fn spread_spawn_pos(cx: i32, cy: i32, index: usize) -> (i32, i32) {
     let golden_angle = 2.399_963_229_728_653_f64;
@@ -121,6 +112,12 @@ fn spread_spawn_pos(cx: i32, cy: i32, index: usize) -> (i32, i32) {
         cx + (r * theta.cos()).round() as i32,
         cy + (r * theta.sin()).round() as i32,
     )
+}
+
+/// A free place near `(cx, cy)`: each `index` gets its own one.
+fn free_place(world: &World, map: i32, (cx, cy): (i32, i32), index: usize) -> (i32, i32) {
+    let tries = (0..24).map(|n| spread_spawn_pos(cx, cy, index + n * 7));
+    tries.into_iter().find(|&(x, y)| travel::is_open(world, map, x, y)).unwrap_or((cx, cy))
 }
 
 impl SimbotHost {
@@ -159,16 +156,18 @@ impl SimbotHost {
             store,
             snapshot: BotSnapshot::default(),
             spawned_accounts: HashSet::new(),
-            runtimes: HashMap::new(),
             last_lod: LodCounts::default(),
-            walker: Walker::default(),
-            travel: Travel::default(),
-            gear_seen: HashMap::new(),
-            no_way: HashMap::new(),
+            life: Life::default(),
             last_save_tick: 0,
             dirty: false,
             loaded: false,
             saving: None,
+            load_ms: 0.0,
+            load_limit: None,
+            #[cfg(test)]
+            last_tick_ms: 0.0,
+            #[cfg(test)]
+            tally: Default::default(),
             events,
             seen: HashMap::new(),
             #[cfg(test)]
@@ -201,6 +200,20 @@ impl SimbotHost {
 
     /// Ensure `snapshot.bots` has at least `target` profiles (created deterministically).
     fn ensure_profiles(&mut self, world: &World, target: usize) {
+        if self.snapshot.bots.len() >= target {
+            return;
+        }
+        self.life.travel.prepare(world, &self.config.train_maps);
+        let bands = self.life.travel.bands().to_vec();
+        // The archetypes of the config, and each faction that has none.
+        let mut kinds: Vec<(String, String)> =
+            self.config.archetypes.iter().map(|a| (a.id.clone(), a.faction.clone())).collect();
+        for faction in FACTIONS {
+            let fid = jx_role::faction_id_from_str(faction);
+            if kinds.iter().all(|(_, f)| jx_role::faction_id_from_str(f) != fid) {
+                kinds.push(("default".into(), faction.into()));
+            }
+        }
         while self.snapshot.bots.len() < target {
             let idx = self.snapshot.bots.len();
             let bot_id = (idx + 1) as u32;
@@ -209,20 +222,24 @@ impl SimbotHost {
             } else {
                 format!("{}{bot_id}", BOT_NAMES[idx % BOT_NAMES.len()])
             };
-            let (archetype, faction) = if let Some(a) = self
-                .config
-                .archetypes
-                .get(idx % self.config.archetypes.len().max(1))
-            {
-                (a.id.clone(), a.faction.clone())
-            } else {
-                ("default".to_string(), "wudang".to_string())
-            };
+            let (archetype, faction) = kinds[idx % kinds.len()].clone();
             let mut profile = BotProfile::new(bot_id, name, archetype, faction);
-            let (sx, sy) = spread_spawn_pos(world.spawn_x, world.spawn_y, idx);
-            profile.world = world.spawn_world;
-            profile.x = sx;
-            profile.y = sy;
+            // Vendors live in the first town. The others are spread over all levels and maps, like
+            // the players of a server that runs for some time.
+            let is_vendor = self.config.stalls.enabled && idx % 3 == 0;
+            let band = (!is_vendor && !bands.is_empty()).then(|| &bands[idx % bands.len()]);
+            if let Some(band) = band {
+                let top = band.max_level.min(MAX_START_LEVEL).max(band.min_level);
+                let step = (idx as u32).wrapping_mul(2_654_435_761) >> 16;
+                profile.level = band.min_level + (step % u32::from(top - band.min_level + 1)) as u16;
+                profile.cash = i32::from(profile.level) * 200;
+                let (map, x, y) = travel::band_place(band);
+                profile.world = map;
+                (profile.x, profile.y) = free_place(world, map, (x, y), bot_id as usize);
+            } else {
+                profile.world = world.spawn_world;
+                (profile.x, profile.y) = spread_spawn_pos(world.spawn_x, world.spawn_y, idx);
+            }
             self.snapshot.bots.push(profile);
             self.dirty = true;
         }
@@ -269,9 +286,14 @@ impl SimbotHost {
             self.snapshot.bots.iter_mut().filter(|b| to_remove.contains(&account_of(b))),
         );
         self.dirty = true;
-        let reason = if self.config.enabled { Reason::Schedule } else { Reason::Gm };
+        let reason = match (self.config.enabled, self.load_limit) {
+            (false, _) => Reason::Gm,
+            (true, Some(_)) => Reason::Overload,
+            (true, None) => Reason::Schedule,
+        };
         for bot in self.snapshot.bots.iter().filter(|b| to_remove.contains(&account_of(b))) {
             self.seen.remove(&bot.bot_id);
+            self.life.forget(bot.bot_id);
             self.events.push(event_of(bot, world, EventKind::Offline, Some(reason), String::new()));
         }
         let mut removed_broadcasts = Vec::new();
@@ -294,7 +316,8 @@ impl SimbotHost {
             if accounts.contains_key(&key) {
                 continue;
             }
-            let role = build_role(world, &profile);
+            let arch = self.config.archetypes.iter().find(|a| a.id == profile.archetype);
+            let role = build_role(world, &profile, arch);
             accounts.insert(
                 key.clone(),
                 Account {
@@ -357,7 +380,7 @@ impl SimbotHost {
 
     pub fn status_line(&self) -> String {
         format!(
-            "ok simbot enabled={} online={} target={} active={} bg={} parked={} db_bots={} daily_out={} cap={} log_dropped={}",
+            "ok simbot enabled={} online={} target={} active={} bg={} parked={} db_bots={} daily_out={} cap={} log_dropped={} tick_ms={:.2}",
             self.config.enabled,
             self.spawned_accounts.len(),
             self.config.target_online,
@@ -367,8 +390,29 @@ impl SimbotHost {
             self.snapshot.bots.len(),
             self.snapshot.global_daily_silver_out,
             self.config.economy.daily_global_silver_outflow_cap,
-            self.events.dropped()
+            self.events.dropped(),
+            self.load_ms
         )
+    }
+
+    /// With too much work, send some bots offline. Results are never made up to save time.
+    fn watch_load(&mut self, spent: std::time::Duration, now: u64) {
+        let ms = spent.as_secs_f64() * 1000.0;
+        #[cfg(test)]
+        {
+            self.last_tick_ms = ms;
+        }
+        self.load_ms += (ms - self.load_ms) / 90.0;
+        let max = self.config.overload_ms;
+        if max <= 0.0 || now % 180 != 0 {
+            return;
+        }
+        let online = self.spawned_accounts.len();
+        if self.load_ms > max {
+            self.load_limit = Some((online * 9 / 10).max(self.config.online_min));
+        } else if self.load_ms < max / 2.0 {
+            self.load_limit = self.load_limit.map(|n| n + n / 20 + 1).filter(|n| *n < self.config.target_online);
+        }
     }
 
     /// Compare each online bot with its last look, and log the news.
@@ -411,381 +455,45 @@ impl SimbotHost {
             self.config.target_online,
             self.config.circadian_waves,
         );
+        let desired_online = self.load_limit.map_or(desired_online, |limit| desired_online.min(limit));
         self.reconcile_online(world, desired_online);
 
         let real_worlds = adapter::collect_real_player_worlds(world);
+        self.life.travel.prepare(world, &self.config.train_maps);
+        let bands = self.life.travel.bands().to_vec();
         let mut counts = LodCounts::default();
-        let bg_interval = self.config.lod_background_interval_ticks;
-        let exp_mult = self.config.exp_rate_multiplier;
-        self.travel.prepare(world, &self.config.train_maps);
-        let bands = self.travel.bands().to_vec();
-        let archetypes = &self.config.archetypes;
-
-        // Collect pending actions without holding `accounts` across brain evaluation.
-        let mut actions = Vec::new();
-        for (rank, bot) in self.snapshot.bots.iter().enumerate() {
-            let tier = classify_lod(bot.world, rank, desired_online, &real_worlds);
-            counts.record(tier);
-            let rt = self.runtimes.entry(bot.bot_id).or_insert_with(|| BotRuntime {
-                bot_id: bot.bot_id,
-                lod: tier,
-                last_tick: 0,
-                last_background_tick: 0,
-                last_chat_tick: 0,
-            });
-            rt.lod = tier;
-            match tier {
-                LodTier::Parked => continue,
-                LodTier::Active => {
-                    if !should_run_active_slot(bot.bot_id, now, 3) {
-                        continue;
-                    }
-                    rt.last_tick = now;
-                    let arch = archetypes.iter().find(|a| a.id == bot.archetype);
-                    let action = plan_active_tick(
-                        bot.level,
-                        bot.world,
-                        bot.state,
-                        &bands,
-                        arch,
-                        &bot.skills,
-                    );
-                    if action != jx_simbot::BotAction::None {
-                        actions.push((rank, action));
-                    }
+        let mut bot_cmds: Vec<PlannedCommand> = Vec::new();
+        {
+            let mut accounts = world.accounts.lock().expect("accounts");
+            let npcs = world.npcs.lock().expect("npcs");
+            let ground = world.ground_items.lock().expect("ground_items");
+            let scene = Scene { world, now, cfg: &self.config, bands: &bands, npcs: &npcs, ground: &ground };
+            self.life.start_tick(&scene);
+            for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
+                let tier = classify_lod(bot.world, rank, desired_online, &real_worlds);
+                counts.record(tier);
+                // A player on the map sees each step. Without one, the bot decides less often.
+                let pace = match tier {
+                    LodTier::Parked => continue,
+                    LodTier::Active => self.config.active_decision_ticks,
+                    LodTier::Background => self.config.background_decision_ticks,
+                };
+                if (now + u64::from(bot.bot_id)) % pace != 0 {
+                    continue;
                 }
-                LodTier::Background => {
-                    if !should_run_background_tick(now, rt.last_background_tick, bg_interval) {
-                        continue;
-                    }
-                    rt.last_background_tick = now;
-                    let action = plan_background_tick(bot.level, bot.world, bot.state, &bands);
-                    if action != jx_simbot::BotAction::None {
-                        actions.push((rank, action));
-                    }
+                let key = account_of(bot);
+                let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()).filter(|r| r.is_simbot) else {
+                    continue;
+                };
+                let lines = client::read_pending(role, &world.player_tables);
+                self.life.heard(bot.bot_id, &lines);
+                let mut me = Me { rank, key: &key, bot, role, pace };
+                if let Act::Cmd(cmd) = self.life.decide(&scene, &mut me) {
+                    bot_cmds.push(PlannedCommand { rank, key, cmd });
                 }
             }
         }
         self.last_lod = counts;
-
-        for (rank, action) in actions {
-            if let Some(profile) = self.snapshot.bots.get_mut(rank) {
-                let key = format!("{BOT_ACCOUNT_PREFIX}{}", profile.bot_id);
-                adapter::apply_bot_action(world, &key, profile, action, exp_mult);
-                self.dirty = true;
-            }
-        }
-
-        // Active bots act strictly through the REAL player command pipeline (`move` / `attack` /
-        // `pickup` / `equip` / `addskill`) so damage, AR, defense, resists, MP cost, cooldowns,
-        // drops, EXP%, and VFX match real players 100% with zero custom combat formulas.
-        let mut bot_cmds: Vec<PlannedCommand> = Vec::new();
-        self.no_way.retain(|_, until| *until > now);
-        // Pre-index living combat monsters ONCE per tick for active maps only.
-        // Avoids scanning all 74k global NPCs per bot (250x+ speedup on large servers).
-        let mut active_npcs_by_world: HashMap<i32, Vec<(u32, i32, i32)>> = HashMap::new();
-        {
-            let mut accounts = world.accounts.lock().expect("accounts");
-            let npcs = world.npcs.lock().expect("npcs");
-            for n in npcs.iter() {
-                if n.kind == 0
-                    && n.hp > 0
-                    && real_worlds.contains(&n.world)
-                    && !matches!(n.state, crate::combat::NpcState::Dead { .. })
-                {
-                    active_npcs_by_world
-                        .entry(n.world)
-                        .or_default()
-                        .push((n.id, n.x, n.y));
-                }
-            }
-            let ground_items = world.ground_items.lock().expect("ground_items");
-            for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
-                if rank >= desired_online || (now + bot.bot_id as u64) % 2 != 0 {
-                    continue;
-                }
-                let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
-                let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
-                    continue;
-                };
-                // Every bot reads its queue, also on a map without players: chat goes to all maps.
-                client::read_pending(role, &world.player_tables);
-                if !role.is_simbot || matches!(bot.state, ActivityKind::Trading) {
-                    continue;
-                }
-                // Where the bot has to train. It also travels when no player sees it.
-                let trip = jx_simbot::select_train_map(bot.level, &bands)
-                    .filter(|b| b.world != role.world || self.travel.is_travelling(bot.bot_id))
-                    .map(|b| {
-                        // Each bot has its own place in the area.
-                        let (map, x, y) = band_place(b);
-                        let (x, y) = spread_spawn_pos(x, y, bot.bot_id as usize);
-                        (map, x, y)
-                    });
-                if !real_worlds.contains(&bot.world) {
-                    if let (Some(target), false) = (trip, matches!(bot.state, ActivityKind::Stall)) {
-                        let reach = run_reach(role, now);
-                        if let TravelStep::Cmd(cmd) =
-                            self.travel.step(world, &mut self.walker, bot.bot_id, role, reach, target, now)
-                        {
-                            bot_cmds.push(PlannedCommand { rank, key, cmd });
-                        }
-                    }
-                    continue;
-                }
-                // Keep 1/3 of bots sitting neatly as Ba Lang Huyen stall vendors.
-                if rank % 3 == 0 && role.world == world.spawn_world {
-                    if bot.state != ActivityKind::Stall {
-                        bot.state = ActivityKind::Stall;
-                        let (sx, sy) = spread_spawn_pos(world.spawn_x, world.spawn_y, rank);
-                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {sx} {sy} sit") });
-                    }
-                    continue;
-                }
-                if matches!(bot.state, ActivityKind::Stall) {
-                    continue;
-                }
-
-                // 1. Spend skill points on configured archetype skills (SHXT <= 9x) or learned skills.
-                if role.stats.skill_points > 0 && (now + bot.bot_id as u64) % 18 == 0 {
-                    let arch = archetypes.iter().find(|a| a.id == bot.archetype);
-                    let skill_to_up = arch
-                        .and_then(|a| {
-                            a.skill_priority.iter().copied().find(|&sid| {
-                                role.stats
-                                    .skills
-                                    .iter()
-                                    .find(|s| s.id == sid)
-                                    .is_none_or(|s| s.level < 20)
-                            })
-                        })
-                        .or_else(|| {
-                            role.stats
-                                .skills
-                                .iter()
-                                .find(|s| s.level < 20)
-                                .map(|s| s.id)
-                        });
-                    if let Some(sid) = skill_to_up {
-                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("addskill {sid}") });
-                        continue;
-                    }
-                }
-
-                // 2. Wear an item of the bag when it is better. Try again only after a change.
-                if (now + bot.bot_id as u64) % 18 == 0 && !role.stats.is_dead() {
-                    let arch = archetypes.iter().find(|a| a.id == bot.archetype);
-                    let skill = jx_simbot::pick_skill(arch, &bot.skills).unwrap_or(53);
-                    let gear = gear::gear_key(&role.stats, skill);
-                    if self.gear_seen.insert(bot.bot_id, gear) != Some(gear) {
-                        if let Some((uid, slot)) = gear::better_item(&role.stats, skill, &world.player_tables) {
-                            bot_cmds.push(PlannedCommand { rank, key, cmd: format!("equip {uid} {slot}") });
-                            continue;
-                        }
-                    }
-                }
-
-                // 2b. Buy HP/MP potions with real cash when out of stock (every ~10s).
-                if (now + bot.bot_id as u64) % 180 == 0 {
-                    let has_hp_pot = role.stats.bag.iter().any(|i| {
-                        i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 0 | 2)
-                    });
-                    if !has_hp_pot && role.stats.cash >= 100 {
-                        if let Some(tpl) = world.item_catalog.potion(0, 1) {
-                            let cost = tpl.price.max(50) * 5;
-                            if let Some(next_cash) =
-                                crate::trade::checked_add_cash(role.stats.cash, -cost)
-                            {
-                                let uid = world
-                                    .next_uid
-                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                if let Some(pot) = world.item_catalog.make_potion(uid, 0, 1, 5) {
-                                    role.stats.cash = next_cash;
-                                    role.stats.bag.push(pot);
-                                    bot.cash = next_cash;
-                                }
-                            }
-                        }
-                    }
-                    let has_mp_pot = role.stats.bag.iter().any(|i| {
-                        i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 1 | 2)
-                    });
-                    if !has_mp_pot && role.stats.cash >= 100 {
-                        if let Some(tpl) = world.item_catalog.potion(1, 1) {
-                            let cost = tpl.price.max(50) * 5;
-                            if let Some(next_cash) =
-                                crate::trade::checked_add_cash(role.stats.cash, -cost)
-                            {
-                                let uid = world
-                                    .next_uid
-                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                if let Some(pot) = world.item_catalog.make_potion(uid, 1, 1, 5) {
-                                    role.stats.cash = next_cash;
-                                    role.stats.bag.push(pot);
-                                    bot.cash = next_cash;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2c. Drink real HP/MP potions via `useitem <uid>` before fleeing.
-                let hp_need_pot = role.stats.life_max > 0
-                    && (role.stats.life as i64) * 100 < (role.stats.life_max as i64) * 55;
-                if hp_need_pot {
-                    if let Some(pot_uid) = role.stats.bag.iter().find_map(|i| {
-                        (i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 0 | 2))
-                            .then_some(i.uid)
-                    }) {
-                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("useitem {pot_uid}") });
-                        continue;
-                    }
-                }
-                let mp_need_pot = role.stats.mana_max > 0
-                    && (role.stats.mana as i64) * 100 < (role.stats.mana_max as i64) * 25;
-                if mp_need_pot {
-                    if let Some(pot_uid) = role.stats.bag.iter().find_map(|i| {
-                        (i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 1 | 2))
-                            .then_some(i.uid)
-                    }) {
-                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("useitem {pot_uid}") });
-                        continue;
-                    }
-                }
-
-                let rw = role.world;
-                let rx = role.x;
-                let ry = role.y;
-
-                // 2d. Go to the training map, like a player.
-                if let Some(target) = trip {
-                    let reach = run_reach(role, now);
-                    match self.travel.step(world, &mut self.walker, bot.bot_id, role, reach, target, now) {
-                        TravelStep::Cmd(cmd) => {
-                            bot_cmds.push(PlannedCommand { rank, key, cmd });
-                            continue;
-                        }
-                        TravelStep::Wait => continue,
-                        TravelStep::Arrived | TravelStep::NoRoute => {}
-                    }
-                }
-
-                // 3. Pick up nearby money/items owned by this bot or unowned (within 260 px).
-                let nearest_drop = ground_items
-                    .iter()
-                    .filter(|g| {
-                        g.world == rw
-                            && !self.no_way.contains_key(&(bot.bot_id, Target::Drop(g.id)))
-                            && (g.owner.is_none()
-                                || g.owner.as_deref() == Some(key.as_str())
-                                || now >= g.belong_until)
-                    })
-                    .filter_map(|g| {
-                        let dx = (g.x - rx) as i64;
-                        let dy = (g.y - ry) as i64;
-                        let d2 = dx * dx + dy * dy;
-                        (d2 <= 260_i64 * 260_i64).then_some((g.id, g.x, g.y, d2))
-                    })
-                    .min_by_key(|&(_, _, _, d2)| d2);
-
-                if let Some((drop_id, gx, gy, _)) = nearest_drop {
-                    let dx = (gx - rx) as f64;
-                    let dy = (gy - ry) as f64;
-                    let dist = dx.hypot(dy);
-                    if dist <= 140.0 {
-                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("pickup {drop_id}") });
-                    } else {
-                        let at = (rw, rx, ry);
-                        match self.walker.step(world, bot.bot_id, at, (gx, gy), run_reach(role, now)) {
-                            WalkStep::Move { x, y } => {
-                                bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {x} {y} run") });
-                            }
-                            WalkStep::Searching => {}
-                            WalkStep::Arrived | WalkStep::PathNotFound => {
-                                self.no_way.insert((bot.bot_id, Target::Drop(drop_id)), now + NO_WAY_TICKS);
-                            }
-                        }
-                    }
-                    continue;
-                }
-
-                // 4. Hunt nearest living combat monster on the same map (pre-indexed once per tick).
-                let nearest = active_npcs_by_world
-                    .get(&rw)
-                    .and_then(|list| {
-                        list.iter()
-                            .copied()
-                            .filter(|&(id, _, _)| !self.no_way.contains_key(&(bot.bot_id, Target::Npc(id))))
-                            .min_by_key(|&(_, nx, ny)| {
-                                let dx = (nx - rx) as i64;
-                                let dy = (ny - ry) as i64;
-                                dx * dx + dy * dy
-                            })
-                    });
-
-                if let Some((npc_id, tx, ty)) = nearest {
-                    let dx = (tx - rx) as f64;
-                    let dy = (ty - ry) as f64;
-                    let dist = dx.hypot(dy);
-                    let hp_low = role.stats.life_max > 0
-                        && (role.stats.life as i64) * 100 < (role.stats.life_max as i64) * 35;
-                    let mp_low = role.stats.mana_max > 0
-                        && (role.stats.mana as i64) * 100 < (role.stats.mana_max as i64) * 15;
-                    if hp_low || mp_low {
-                        if dist < 360.0 && dist > 1.0 {
-                            // Flee straight away from the monster using real `move ... run`.
-                            let rs = role.stats.run_speed.max(10);
-                            let step = (rs * 2) as f64;
-                            let fx = rx - (dx / dist * step).round() as i32;
-                            let fy = ry - (dy / dist * step).round() as i32;
-                            bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {fx} {fy} run") });
-                        } else if role.stats.move_state != MoveState::Sit {
-                            bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {rx} {ry} sit") });
-                        }
-                        continue;
-                    }
-                    if dist > 105.0 {
-                        let at = (rw, rx, ry);
-                        match self.walker.step(world, bot.bot_id, at, (tx, ty), run_reach(role, now)) {
-                            WalkStep::Move { x, y } => {
-                                bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {x} {y} run") });
-                            }
-                            WalkStep::Searching => {}
-                            // Hunt another monster for some time.
-                            WalkStep::Arrived | WalkStep::PathNotFound => {
-                                self.no_way.insert((bot.bot_id, Target::Npc(npc_id)), now + NO_WAY_TICKS);
-                            }
-                        }
-                    } else if now.saturating_sub(role.last_combat_tick) >= 18 {
-                        role.last_combat_tick = now;
-                        let arch = archetypes.iter().find(|a| a.id == bot.archetype);
-                        let skill_id = jx_simbot::pick_skill(arch, &bot.skills).unwrap_or(53);
-                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("attack {npc_id} {skill_id}") });
-                    }
-                } else if (now + bot.bot_id as u64) % 54 == 0 && role.world == world.spawn_world {
-                    let phase = ((now / 54) as u64).wrapping_add(bot.bot_id as u64);
-                    let dir = (phase % 8) as u8;
-                    let step_x: i32 = match dir {
-                        1 | 2 | 3 => 20,
-                        5 | 6 | 7 => -20,
-                        _ => 0,
-                    };
-                    let step_y: i32 = match dir {
-                        0 | 1 | 7 => -14,
-                        3 | 4 | 5 => 14,
-                        _ => 0,
-                    };
-                    let (anchor_x, anchor_y) = spread_spawn_pos(
-                        world.spawn_x,
-                        world.spawn_y,
-                        bot.bot_id.saturating_sub(1) as usize,
-                    );
-                    let nx = (rx + step_x).clamp(anchor_x - 96, anchor_x + 96);
-                    let ny = (ry + step_y).clamp(anchor_y - 96, anchor_y + 96);
-                    bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {nx} {ny} walk") });
-                }
-            }
-        }
         #[cfg(test)]
         for (rank, cmd) in self.test_cmds.drain(..) {
             let key = format!("{BOT_ACCOUNT_PREFIX}{}", self.snapshot.bots[rank].bot_id);
@@ -816,8 +524,21 @@ impl SimbotHost {
                 let Some(role) = accounts.get(key).and_then(|a| a.role.as_ref()) else {
                     continue;
                 };
+                #[cfg(test)]
+                {
+                    let mut line = cmd.split_whitespace().next().unwrap_or("").to_string();
+                    if let Some(failure) = reply.failure() {
+                        line += &format!(": {}", failure.split_whitespace().next().unwrap_or(""));
+                    }
+                    *self.tally.entry(line).or_default() += 1;
+                    // `JX_TRACE=<bot id>`: print each command of one bot.
+                    if std::env::var("JX_TRACE").is_ok_and(|id| id == profile.bot_id.to_string()) {
+                        let r = &role.stats;
+                        println!("trace {now} {cmd} -> {:?} life {}/{} mana {} at {} {} {}", reply.failure(), r.life, r.life_max, r.mana, role.world, role.x, role.y);
+                    }
+                }
                 if let Some(failure) = reply.failure() {
-                    self.walker.refused(profile.bot_id, cmd, failure);
+                    self.life.refused(profile.bot_id, cmd, failure, now);
                 }
                 self.dirty = true;
                 profile.world = role.world;
@@ -872,6 +593,7 @@ fn event_of(bot: &BotProfile, world: &World, event: EventKind, reason: Option<Re
 ///
 /// Commands run without the `simbot` lock, because a command can need it (near chat, Bot Card).
 pub fn tick(world: &World, now: u64) {
+    let start = std::time::Instant::now();
     let cmds = match world.simbot.lock().expect("simbot").as_mut() {
         Some(host) => host.plan_tick(world, now),
         None => return,
@@ -893,6 +615,7 @@ pub fn tick(world: &World, now: u64) {
     }
     if let Some(host) = world.simbot.lock().expect("simbot").as_mut() {
         host.store_results(world, &done, now);
+        host.watch_load(start.elapsed(), now);
     }
 }
 
@@ -1148,11 +871,7 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
                 return format!("fail bot_not_found {target}");
             };
             let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
-            let lod = host
-                .runtimes
-                .get(&bot.bot_id)
-                .map(|r| format!("{:?}", r.lod))
-                .unwrap_or_else(|| "Parked".to_string());
+            let lod = if host.spawned_accounts.contains(&key) { "Online" } else { "Parked" };
             let (hp, hp_max, resists) = {
                 let accounts = world.accounts.lock().expect("accounts");
                 accounts
@@ -1232,7 +951,7 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
         "reset-db" => {
             host.despawn_all(world);
             host.snapshot = BotSnapshot::default();
-            host.runtimes.clear();
+            host.life = Life::default();
             host.dirty = true;
             if host.config.enabled {
                 host.reconcile_online(world, host.config.target_online);
@@ -1305,7 +1024,7 @@ mod tests {
         {
             let mut accounts = world.accounts.lock().unwrap();
             let mut real_role =
-                build_role(&world, &BotProfile::new(999, "RealPlayer".into(), "d".into(), "wudang".into()));
+                build_role(&world, &BotProfile::new(999, "RealPlayer".into(), "d".into(), "wudang".into()), None);
             real_role.is_simbot = false;
             accounts.insert(
                 "real_acc".into(),
@@ -1345,128 +1064,147 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    #[cfg_attr(no_server_data, ignore = "cần data/server")]
-    fn exp_parity_matches_real_player() {
-        let dir = temp_dir("exp-parity");
-        let host = SimbotHost::from_config_path(dir.join("config.json"));
-        let world = test_world(host);
-
-        let mut real = crate::player::CharacterStats::new_wood(&world.player_tables);
-        real.level = 15;
-        real.next_exp = world.player_tables.next_exp(15);
-        real.fight_state = 1;
-
-        let mut bot = crate::player::CharacterStats::new_wood(&world.player_tables);
-        bot.level = 15;
-        bot.next_exp = world.player_tables.next_exp(15);
-        bot.fight_state = 1;
-
-        let (real_gain, real_lv) =
-            real.add_combat_exp_boosted(500, 15, 1, 0, &world.player_tables);
-        let (bot_gain, bot_lv) =
-            adapter::grant_combat_exp(&mut bot, 500, 15, 0, &world.player_tables);
-
-        assert_eq!(bot_gain, real_gain);
-        assert_eq!(bot_lv, real_lv);
-        assert_eq!(bot.exp, real.exp);
-        let real_pct = (real.exp as f64 / real.next_exp.max(1) as f64) * 100.0;
-        let bot_pct = (bot.exp as f64 / bot.next_exp.max(1) as f64) * 100.0;
-        assert!((bot_pct - real_pct).abs() <= 0.01);
+    /// One game tick, as if 1/18 second passed since the last one.
+    fn play(world: &World, fx: &mut crate::listen::NpcFx) {
+        for role in world.accounts.lock().unwrap().values_mut().filter_map(|a| a.role.as_mut()) {
+            role.last_move_at = None;
+        }
+        world.simbot.lock().unwrap().as_mut().unwrap().life.walker.settle();
+        crate::listen::game_tick(world, fx);
     }
 
+    /// A world with real maps and `count` bots, which stand at the training places
+    /// `(min level, max level, map, x, y)`.
+    fn training_world(tag: &str, count: usize, bands: &[(u16, u16, i32, i32, i32)], maps: &[i32]) -> (World, PathBuf) {
+        let dir = temp_dir(tag);
+        fs::create_dir_all(&dir).unwrap();
+        let mut train_maps: Vec<jx_simbot::TrainMapBand> = Vec::new();
+        for &(min_level, max_level, world, x, y) in bands {
+            let band = jx_simbot::TrainMapBand { min_level, max_level, world, x, y };
+            if !train_maps.contains(&band) {
+                train_maps.push(band);
+            }
+        }
+        let cfg = SimbotConfig {
+            enabled: true,
+            data_dir: dir.clone(),
+            online_min: 1,
+            online_max: count,
+            target_online: count,
+            circadian_waves: false,
+            overload_ms: 0.0,
+            train_maps,
+            stalls: jx_simbot::StallsConfig { enabled: false, ..Default::default() },
+            ..Default::default()
+        };
+        let path = dir.join("config.json");
+        fs::write(&path, serde_json::to_string(&cfg).unwrap()).unwrap();
+        let mut host = SimbotHost::from_config_path(path);
+        let factions = ["tianwang", "tangmen", "emei", "gaibang", "wudang", "shaolin", "wudu", "cuiyan", "tianren", "kunlun"];
+        for i in 0..count {
+            let (min, max, world, x, y) = bands[i % bands.len()];
+            let mut bot = BotProfile::new(i as u32 + 1, format!("Bot{i}"), "none".into(), factions[i % 10].into());
+            bot.level = min + (i / bands.len()) as u16 % (max - min + 1).min(10);
+            (bot.world, bot.x, bot.y, bot.cash) = (world, x * 32, y * 32, 10_000);
+            host.snapshot.bots.push(bot);
+        }
+        let world = crate::listen::new_real_test_world(host, maps);
+        for (i, bot) in world.simbot.lock().unwrap().as_mut().unwrap().snapshot.bots.iter_mut().enumerate() {
+            (bot.x, bot.y) = free_place(&world, bot.world, (bot.x, bot.y), i + 1);
+        }
+        (world, dir)
+    }
+
+    /// No player is on the map. The bot fights real monsters, and has EXP only from them.
     #[test]
     #[cfg_attr(no_server_data, ignore = "cần data/server")]
-    fn perf_300_bots_50_active_250_background_under_5ms() {
-        let dir = temp_dir("perf300");
-        fs::create_dir_all(&dir).unwrap();
-        let cfg_path = dir.join("config.json");
-        fs::write(
-            &cfg_path,
-            format!(
-                r#"{{
-                    "enabled": true,
-                    "data_dir": "{}",
-                    "online_min": 1,
-                    "online_max": 300,
-                    "target_online": 300,
-                    "circadian_waves": false,
-                    "lod_background_interval_ticks": 90,
-                    "save_interval_ticks": 999999,
-                    "train_maps": [
-                        {{"min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200}},
-                        {{"min_level": 20, "max_level": 99, "world": 78, "x": 1580, "y": 3240}}
-                    ]
-                }}"#,
-                dir.display()
-            ),
-        )
-        .unwrap();
-
-        let host = SimbotHost::from_config_path(cfg_path);
-        let world = test_world(host);
-
-        // One real player on world 53 -> bots on 53 are Active, bots on 78 are Background.
-        {
-            let mut accounts = world.accounts.lock().unwrap();
-            let mut real_role = build_role(
-                &world,
-                &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()),
-            );
-            real_role.is_simbot = false;
-            real_role.world = 53;
-            accounts.insert(
-                "real_acc".into(),
-                Account {
-                    password: "x".into(),
-                    role: Some(real_role),
-                    active_session: Some(1),
-                },
-            );
+    fn a_bot_without_an_audience_trains_for_real() {
+        let (world, dir) = training_world("alone", 1, &[(20, 49, 78, 1580, 3240)], &[78]);
+        let stats = |world: &World| {
+            let accounts = world.accounts.lock().unwrap();
+            let s = &accounts["simbot:1"].role.as_ref().unwrap().stats;
+            (s.level, s.exp, s.cash)
+        };
+        let monsters = std::mem::take(&mut *world.npcs.lock().unwrap());
+        let mut fx = crate::listen::NpcFx::default();
+        play(&world, &mut fx);
+        let start = stats(&world);
+        for _ in 0..18 * 60 {
+            play(&world, &mut fx);
         }
+        assert_eq!(stats(&world), start, "nothing to fight, nothing to earn");
 
-        // Initial spawn tick (excluded from steady-state frame timing).
-        tick(&world, 1);
-        {
-            let mut guard = world.simbot.lock().unwrap();
-            let h = guard.as_mut().unwrap();
-            for (i, bot) in h.snapshot.bots.iter_mut().enumerate() {
-                if i < 50 {
-                    bot.world = 53;
-                    bot.level = 10;
-                    bot.state = ActivityKind::Training;
-                } else {
-                    bot.world = 78;
-                    bot.level = 25;
-                    bot.state = ActivityKind::Training;
-                }
+        *world.npcs.lock().unwrap() = monsters;
+        let mut dead = HashSet::new();
+        let mut seconds = 0;
+        while dead.len() < 3 {
+            for _ in 0..18 {
+                play(&world, &mut fx);
             }
-            let mut accounts = world.accounts.lock().unwrap();
-            for bot in &h.snapshot.bots {
-                let role = accounts.get_mut(&account_of(bot)).unwrap().role.as_mut().unwrap();
-                (role.world, role.stats.level) = (bot.world, i32::from(bot.level));
-            }
+            let npcs = world.npcs.lock().unwrap();
+            dead.extend(npcs.iter().filter(|n| n.kind == 0 && n.state.is_dead()).map(|n| n.id));
+            seconds += 1;
+            assert!(seconds < 600, "only {} dead monsters, bot {:?}", dead.len(), stats(&world));
         }
+        println!("3 monsters in {seconds} s: {start:?} -> {:?}", stats(&world));
+        println!("{:?}", world.simbot.lock().unwrap().as_ref().unwrap().tally);
+        assert!((stats(&world).0, stats(&world).1) > (start.0, start.1));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
-        let start = std::time::Instant::now();
-        for t in 2..=91 {
-            tick(&world, t);
+    /// 300 bots train for real: 50 on the map of a player, 250 on other maps. The limits are for
+    /// opt-level 2, so a debug build only prints its numbers (`JX_PERF=1` checks them).
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn perf_300_bots_train_for_real() {
+        let (low, mid, high) = ((20, 29, 78, 1580, 3240), (50, 59, 37, 1700, 3100), (90, 99, 224, 1622, 3118));
+        // Every sixth bot is on map 37, where the player is.
+        let bands = [low, high, low, high, low, mid];
+        let (world, dir) = training_world("perf300", 300, &bands, &[53, 78, 37, 224]);
+        tick(&world, 0);
+        {
+            let place = {
+                let accounts = world.accounts.lock().unwrap();
+                let r = accounts["simbot:6"].role.as_ref().unwrap();
+                (r.world, r.x, r.y)
+            };
+            let mut role = build_role(&world, &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()), None);
+            (role.world, role.x, role.y) = place;
+            let mut accounts = world.accounts.lock().unwrap();
+            role.is_simbot = false;
+            role.stats.set_fight_state(0);
+            accounts.insert("real_acc".into(), Account { password: "x".into(), role: Some(role), active_session: Some(1) });
         }
-        let elapsed = start.elapsed();
-        let avg_ms = elapsed.as_secs_f64() * 1000.0 / 90.0;
-        let lod = world.simbot.lock().unwrap().as_ref().unwrap().last_lod;
+        let check = std::env::var_os("JX_PERF").is_some();
+        let seconds = if check { 60 } else { 3 };
+        let mut fx = crate::listen::NpcFx::default();
+        for _ in 0..18 * 5 {
+            play(&world, &mut fx);
+        }
+        let mut times: Vec<f64> = Vec::new();
+        for _ in 0..18 * seconds {
+            play(&world, &mut fx);
+            times.push(world.simbot.lock().unwrap().as_ref().unwrap().last_tick_ms);
+        }
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        times.sort_by(f64::total_cmp);
+        let p99 = times[times.len() * 99 / 100];
+        let guard = world.simbot.lock().unwrap();
+        let host = guard.as_ref().unwrap();
+        let earned = host.snapshot.bots.iter().filter(|b| b.exp > 0).count();
         println!(
-            "simbot 300-bot perf: 90 ticks total={:.2}ms avg={:.3}ms/tick active={} bg={} parked={}",
-            elapsed.as_secs_f64() * 1000.0,
-            avg_ms,
-            lod.active,
-            lod.background,
-            lod.parked
+            "simbot perf: {seconds} s mean={mean:.3} ms p99={p99:.3} ms max={:.3} ms {:?} with_exp={earned}",
+            times[times.len() - 1],
+            host.last_lod
         );
-        assert_eq!(lod.active, 50);
-        assert_eq!(lod.background, 250);
-        assert!(avg_ms < 5.0, "expected avg tick < 5ms, got {avg_ms:.3}ms");
-
+        println!("simbot perf: {:?}", host.tally);
+        println!("simbot perf: {}", host.life.describe());
+        assert_eq!(host.last_lod.active + host.last_lod.background, 300);
+        assert!(host.last_lod.active >= 40, "{:?}", host.last_lod);
+        if check {
+            assert!(mean < 5.0 && p99 < 20.0, "mean {mean:.3} ms, p99 {p99:.3} ms");
+        }
+        drop(guard);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1505,6 +1243,7 @@ mod tests {
             let mut real_role = build_role(
                 &world,
                 &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()),
+                None,
             );
             real_role.is_simbot = false;
             real_role.world = 53;
@@ -1734,7 +1473,8 @@ mod tests {
             assert_eq!((r.name.as_str(), r.stats.level, r.stats.cash), ("CuNhan", 34, 900));
             assert_eq!((r.stats.faction.as_str(), r.stats.series), ("emei", 2));
             // A level 34 character, not a level 1 character with another number.
-            assert_eq!((r.stats.attr_points, r.stats.skill_points), (33 * 5, 33));
+            assert_eq!((r.stats.attr_points, r.stats.skill_points), (0, 0));
+            assert!(r.stats.life_max > 500 && r.stats.skills.iter().any(|k| k.level > 5), "{}", r.stats.life_max);
         }
         handle_gm_command(&world, "off");
         assert_eq!(fs::read_to_string(dir.join("bots.v1.bak.json")).unwrap(), old);
@@ -1778,6 +1518,66 @@ mod tests {
         assert_eq!(kinds, [EventKind::LevelUp, EventKind::SkillNew, EventKind::Death, EventKind::Offline]);
         assert!(!events[1].detail.is_empty());
         assert_eq!(events[3].reason, Some(Reason::Gm));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn new_bots_are_spread_over_levels_and_maps_with_their_own_gear() {
+        let bands = [(1, 19, 53, 1600, 3200), (20, 49, 78, 1580, 3240), (50, 79, 37, 1700, 3100), (80, 150, 224, 1622, 3118)];
+        let (world, dir) = training_world("spread", 1, &bands, &[53, 78, 37, 224]);
+        {
+            let mut guard = world.simbot.lock().unwrap();
+            let host = guard.as_mut().unwrap();
+            host.snapshot.bots.clear();
+            (host.config.online_max, host.config.target_online) = (100, 100);
+        }
+        tick(&world, 1);
+        let accounts = world.accounts.lock().unwrap();
+        let mut on_map: HashMap<i32, usize> = HashMap::new();
+        let mut looks = HashSet::new();
+        for role in accounts.values().filter_map(|a| a.role.as_ref()) {
+            let s = &role.stats;
+            let band = bands.iter().find(|b| b.2 == role.world).expect("a map of the config");
+            assert!((i32::from(band.0)..=i32::from(band.1)).contains(&s.level) && s.level <= 95, "{} on {}", s.level, role.world);
+            *on_map.entry(role.world).or_default() += 1;
+            assert_eq!((s.attr_points, s.is_dead()), (0, false));
+            // The points of the first levels wait for the first skills.
+            if s.level >= 15 {
+                assert!(s.skills.iter().any(|k| k.level > 1), "{} {}", s.faction, s.level);
+                let worn: Vec<_> = s.equipped.iter().flatten().collect();
+                assert!(worn.len() >= 7, "{} level {} wears {}", s.faction, s.level, worn.len());
+                assert!(worn.iter().all(|i| i.quality <= 1 && i.req_level <= s.level));
+                looks.insert((worn[0].particular, worn[1].particular, s.level));
+            }
+        }
+        println!("bots on maps: {on_map:?}, {} looks", looks.len());
+        assert!(on_map.len() == 4 && on_map.values().all(|n| *n == 25), "{on_map:?}");
+        assert!(looks.len() > 30);
+        drop(accounts);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn every_training_map_of_the_example_config_works() {
+        let example = include_str!("../../../../data/simbot/config.example.json");
+        let config: SimbotConfig = serde_json::from_str(example).unwrap();
+        let maps: Vec<i32> = config.train_maps.iter().map(|b| b.world).collect();
+        let (world, dir) = training_world("example", 1, &[(1, 9, 53, 1600, 3200)], &maps);
+        {
+            let mut guard = world.simbot.lock().unwrap();
+            let host = guard.as_mut().unwrap();
+            host.life.travel.prepare(&world, &config.train_maps);
+            assert_eq!(host.life.travel.bands(), config.train_maps);
+        }
+        let npcs = world.npcs.lock().unwrap();
+        for band in &config.train_maps {
+            let (low, high) = (i32::from(band.min_level) - 10, i32::from(band.max_level) + 10);
+            let fit = npcs.iter().filter(|n| n.world == band.world && n.kind == 0 && (low..=high).contains(&i32::from(n.level)));
+            assert!(fit.count() >= 50, "map {} has few monsters for level {}", band.world, band.min_level);
+        }
+        drop(npcs);
         let _ = fs::remove_dir_all(&dir);
     }
 }

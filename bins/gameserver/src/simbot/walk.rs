@@ -126,6 +126,16 @@ impl Walker {
         Arc::clone(grid)
     }
 
+    /// Wait for the searches that run now. A test plays faster than the clock.
+    #[cfg(test)]
+    pub fn settle(&mut self) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while self.walks.values().any(|w| w.searching) && std::time::Instant::now() < end {
+            self.take_results();
+            std::thread::sleep(std::time::Duration::from_micros(50));
+        }
+    }
+
     fn take_results(&mut self) {
         let Some((_, found)) = &self.worker else {
             return;
