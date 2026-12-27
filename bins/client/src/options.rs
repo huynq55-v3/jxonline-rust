@@ -70,6 +70,8 @@ impl ShortcutSet {
 pub struct Options {
     pub fullscreen: bool,
     pub size: (u32, u32),
+    /// Virtual world resolution (`[Display] RenderWidth/RenderHeight`), independent of window size.
+    pub virtual_size: (u32, u32),
     /// Percent.
     pub music: u8,
     /// Percent.
@@ -87,6 +89,7 @@ impl Default for Options {
         Self {
             fullscreen: true,
             size: (1280, 720),
+            virtual_size: (1280, 720),
             music: MAX_VOLUME,
             sound: MAX_VOLUME,
             show_player_name: true,
@@ -106,11 +109,19 @@ impl Options {
             raw_str(name, key)?.parse().ok()
         };
         let default = Self::default();
-        let size = num("Display", "Width").zip(num("Display", "Height"));
+        let size = num("Display", "Width")
+            .zip(num("Display", "Height"))
+            .filter(|s| SIZES.contains(s))
+            .unwrap_or(default.size);
+        let virtual_size = num("Display", "RenderWidth")
+            .zip(num("Display", "RenderHeight"))
+            .filter(|s| SIZES.contains(s))
+            .unwrap_or(size);
         let volume = |key: &str| num("Audio", key).filter(|v| *v <= MAX_VOLUME as u32).map(|v| v as u8);
         Self {
             fullscreen: num("Display", "FullScreen").map_or(default.fullscreen, |v| v != 0),
-            size: size.filter(|s| SIZES.contains(s)).unwrap_or(default.size),
+            size,
+            virtual_size,
             music: volume("Music").unwrap_or(default.music),
             sound: volume("Sound").unwrap_or(default.sound),
             show_player_name: num("Interface", "ShowPlayerName").map_or(default.show_player_name, |v| v != 0),
@@ -128,10 +139,12 @@ impl Options {
 
     fn to_ini(&self) -> String {
         format!(
-            "[Display]\nFullScreen={}\nWidth={}\nHeight={}\n\n[Audio]\nMusic={}\nSound={}\n\n[Interface]\nShowPlayerName={}\nShowPlayerLife={}\nShortcutSet={}\n",
+            "[Display]\nFullScreen={}\nWidth={}\nHeight={}\nRenderWidth={}\nRenderHeight={}\n\n[Audio]\nMusic={}\nSound={}\n\n[Interface]\nShowPlayerName={}\nShowPlayerLife={}\nShortcutSet={}\n",
             self.fullscreen as u8,
             self.size.0,
             self.size.1,
+            self.virtual_size.0,
+            self.virtual_size.1,
             self.music,
             self.sound,
             self.show_player_name as u8,
@@ -256,6 +269,7 @@ mod tests {
         let o = Options {
             fullscreen: false,
             size: (1600, 900),
+            virtual_size: (1024, 768),
             music: 0,
             sound: 35,
             show_player_name: false,
@@ -342,5 +356,15 @@ mod tests {
         assert_eq!(o.start_window(parse_size("800x600")), (WindowMode::Windowed, (800, 600)));
         let windowed = Options { fullscreen: false, ..o };
         assert_eq!(windowed.start_window(parse_size("junk")), (WindowMode::Windowed, (1600, 900)));
+    }
+
+    #[test]
+    fn virtual_size_defaults_to_window_size_when_missing() {
+        let o = Options::parse("[Display]\nWidth=1024\nHeight=768\n");
+        assert_eq!(o.size, (1024, 768));
+        assert_eq!(o.virtual_size, (1024, 768));
+        let o2 = Options::parse("[Display]\nWidth=1920\nHeight=1080\nRenderWidth=800\nRenderHeight=600\n");
+        assert_eq!(o2.size, (1920, 1080));
+        assert_eq!(o2.virtual_size, (800, 600));
     }
 }

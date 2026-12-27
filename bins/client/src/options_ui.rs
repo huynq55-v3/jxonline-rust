@@ -128,7 +128,7 @@ impl Places {
         }
     }
 
-    fn control_at(&self, p: Vec2, _fullscreen: bool) -> Option<Control> {
+    fn control_at(&self, p: Vec2) -> Option<Control> {
         for v in [Volume::Music, Volume::Sound] {
             let bar = self.slider(v).bar;
             // The "-" and "+" are part of the panel picture, beside the bar.
@@ -161,8 +161,6 @@ pub struct OptionsUi {
     places: Places,
     hovered: Option<Control>,
     pressed: Option<Control>,
-    /// Chosen size that is not applied yet, and the time left.
-    chosen: Option<((u32, u32), f32)>,
 }
 
 #[derive(Component)]
@@ -178,14 +176,12 @@ pub enum Part {
     /// 0 is full screen, 1 is a window.
     Box(usize, Vec<Handle<Image>>),
     Size,
-    SizeDim,
     Close(Vec<Handle<Image>>),
 }
 
 /// Mouse and Esc while the window is open. It runs before the screens below it and takes the
 /// clicks and the Esc key away from them.
 pub fn update_options(
-    time: Res<Time>,
     audio: Res<Audio>,
     mut ui: ResMut<OptionsUi>,
     mut opts: ResMut<Options>,
@@ -207,7 +203,7 @@ pub fn update_options(
         let size = node.size.max(Vec2::ONE);
         (pt - tf.translation + size / 2.0) / size * ui.places.panel
     });
-    ui.hovered = cursor.and_then(|p| ui.places.control_at(p, fullscreen));
+    ui.hovered = cursor.and_then(|p| ui.places.control_at(p));
 
     let mut clicked = None;
     if mouse.just_pressed(MouseButton::Left) {
@@ -229,7 +225,6 @@ pub fn update_options(
             opts.shortcut_set = opts.shortcut_set.step(true);
         }
         Some(Control::FullScreen) if !fullscreen => {
-            ui.chosen = None;
             pending.cancel();
             opts.fullscreen = true;
             window.mode = options::window_mode(true);
@@ -241,25 +236,15 @@ pub fn update_options(
         }
         Some(c @ (Control::SizePrev | Control::SizeNext)) => {
             let max = options::monitor_size(on_monitor, &monitors);
-            if let Some(size) = options::step_size(opts.size, c == Control::SizeNext, max) {
-                opts.size = size;
+            if let Some(size) = options::step_size(opts.virtual_size, c == Control::SizeNext, max) {
+                opts.virtual_size = size;
             }
-            ui.chosen = None;
         }
         Some(Control::Close) => close = true,
         _ => {}
     }
     if clicked.is_some() {
         audio.play_ui(UiSound::WndOpenClose);
-    }
-
-    if let Some((size, left)) = ui.chosen.as_mut() {
-        *left -= time.delta_secs();
-        if *left <= 0.0 || close {
-            (opts.fullscreen, opts.size) = (false, *size);
-            pending.ask(*size);
-            ui.chosen = None;
-        }
     }
 
     if (opts.music, opts.sound) != (before.music, before.sound) {
@@ -273,8 +258,8 @@ pub fn update_options(
         (ui.hovered, ui.pressed) = (None, None);
     }
     // The file is written when the window closes, a display choice is made, or the shortcut set changes.
-    let setting_changed = (opts.fullscreen, opts.size, opts.shortcut_set)
-        != (before.fullscreen, before.size, before.shortcut_set);
+    let setting_changed = (opts.fullscreen, opts.size, opts.virtual_size, opts.shortcut_set)
+        != (before.fullscreen, before.size, before.virtual_size, before.shortcut_set);
     if close || setting_changed {
         opts.save();
     }
@@ -390,7 +375,6 @@ pub fn sync_options_window(
                 let value = Rect4 { x: SIZE_PREV.x + SIZE_PREV.w, y: text_y, w: 80.0, h: 13.0 };
                 p.spawn((node_at(value), label("", Align::Center), Part::Size));
 
-                p.spawn((node_at(row(SIZE_ROW)), BackgroundColor(DIM), Part::SizeDim));
                 p.spawn((node_at(row(BRIGHTNESS_ROW)), BackgroundColor(DIM)));
                 p.spawn((
                     node_at(at.shortcut),
@@ -414,14 +398,14 @@ pub fn sync_options_parts(
     ui: Res<OptionsUi>,
     opts: Res<Options>,
     windows: WindowQuery,
-    mut parts: Query<(&Part, &mut Node, Option<&mut ImageNode>, Option<&mut BitmapText>, Option<&mut BackgroundColor>)>,
+    mut parts: Query<(&Part, &mut Node, Option<&mut ImageNode>, Option<&mut BitmapText>)>,
 ) {
     if !ui.open {
         return;
     }
     let Ok((window, _)) = windows.single() else { return };
     let fullscreen = window.mode != WindowMode::Windowed;
-    for (part, mut node, image, text, back) in &mut parts {
+    for (part, mut node, image, text) in &mut parts {
         let picture = match part {
             Part::Knob(v) => {
                 let value = if *v == Volume::Music { opts.music } else { opts.sound };
@@ -449,20 +433,11 @@ pub fn sync_options_parts(
             }
             Part::Box(i, frames) => frames.get(((*i == 0) == fullscreen) as usize),
             Part::Size => {
-                let (w, h) = opts.size;
+                let (w, h) = opts.virtual_size;
                 let shown = format!("{w} x {h}");
                 if let Some(mut t) = text {
                     if t.text != shown {
                         t.text = shown;
-                    }
-                }
-                None
-            }
-            Part::SizeDim => {
-                let want = BackgroundColor(Color::NONE);
-                if let Some(mut b) = back {
-                    if *b != want {
-                        *b = want;
                     }
                 }
                 None
@@ -495,16 +470,16 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn the_layout_file_gives_every_control_a_place() {
         let Some(at) = places() else { return };
-        let hit = |x: f32, y: f32, full: bool| at.control_at(Vec2::new(x, y), full);
-        assert_eq!(hit(130.0, 82.0, false), Some(Control::Slider(Volume::Music)));
-        assert_eq!(hit(83.0, 82.0, false), Some(Control::Less(Volume::Music)));
-        assert_eq!(hit(189.0, 111.0, false), Some(Control::More(Volume::Sound)));
-        assert_eq!(hit(94.0, 170.0, false), Some(Control::FullScreen));
-        assert_eq!(hit(120.0, 170.0, true), Some(Control::Windowed));
-        assert_eq!(hit(100.0, 232.0, true), Some(Control::Close));
+        let hit = |x: f32, y: f32| at.control_at(Vec2::new(x, y));
+        assert_eq!(hit(130.0, 82.0), Some(Control::Slider(Volume::Music)));
+        assert_eq!(hit(83.0, 82.0), Some(Control::Less(Volume::Music)));
+        assert_eq!(hit(189.0, 111.0), Some(Control::More(Volume::Sound)));
+        assert_eq!(hit(94.0, 170.0), Some(Control::FullScreen));
+        assert_eq!(hit(120.0, 170.0), Some(Control::Windowed));
+        assert_eq!(hit(100.0, 232.0), Some(Control::Close));
         // Brightness stays locked; ShortcutSet is active and cycles presets.
-        assert_eq!(hit(130.0, 53.0, false), None);
-        assert_eq!(hit(130.0, 140.0, false), Some(Control::ShortcutSet));
+        assert_eq!(hit(130.0, 53.0), None);
+        assert_eq!(hit(130.0, 140.0), Some(Control::ShortcutSet));
     }
 
     #[test]
@@ -512,8 +487,7 @@ mod tests {
     fn the_size_can_be_changed_in_any_window_mode() {
         let Some(at) = places() else { return };
         let next = Vec2::new(187.0, 199.0);
-        assert_eq!(at.control_at(next, false), Some(Control::SizeNext));
-        assert_eq!(at.control_at(next, true), Some(Control::SizeNext));
+        assert_eq!(at.control_at(next), Some(Control::SizeNext));
     }
 
     #[test]

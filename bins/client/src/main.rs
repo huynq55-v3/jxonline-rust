@@ -704,7 +704,10 @@ fn main() {
         .insert_resource(options)
         .init_resource::<options::PendingSize>()
         .init_resource::<options_ui::OptionsUi>()
-        .init_resource::<virtual_res::VirtualRes>()
+        .insert_resource(virtual_res::VirtualRes {
+            override_size: forced_size,
+            ..default()
+        })
         .insert_resource(char_ui::CharSelectState::default())
         .insert_resource(char_ui::CharUiAssets::default())
         .init_resource::<pregame_ui::PreGame>()
@@ -919,7 +922,7 @@ fn setup(
         .next()
         .map(|w| Vec2::new(w.width().max(1.0), w.height().max(1.0)))
         .unwrap_or(Vec2::new(options.size.0 as f32, options.size.1 as f32));
-    virtual_res::setup(&mut commands, &mut images, &mut vres, options.size, win_size);
+    virtual_res::setup(&mut commands, &mut images, &mut vres, options.virtual_size, win_size);
     let (pak_n, pak_entries, pak_loose) = files.pak_summary();
     if pak_n > 0 || pak_loose > 0 {
         info!("JX_PAK_ROOT mounted: {pak_n} .pak archives ({pak_entries} unique entries) + {pak_loose} loose overlay files");
@@ -2845,12 +2848,13 @@ fn walk(
     let cursor_screen = win
         .iter()
         .next()
-        .and_then(|w| w.cursor_position().map(|c| {
-            let off = nav.vres.cursor_offset(c);
+        .and_then(|w| w.cursor_position())
+        .and_then(|c| nav.vres.cursor_offset(c))
+        .map(|off| {
             let sx = ct.translation.x + off.x;
             let sy = -(ct.translation.y) + off.y;
             Vec2::new(sx, sy)
-        }));
+        });
 
     p.hovered_npc = if ui_pointer.pointer_over_ui {
         None

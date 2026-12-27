@@ -28,6 +28,8 @@ pub struct DisplayImage;
 #[derive(Resource, Debug, Clone)]
 pub struct VirtualRes {
     pub size: (u32, u32),
+    /// Temporary override from `JX_WINDOW`, never persisted to `options.ini`.
+    pub override_size: Option<(u32, u32)>,
     pub image: Option<Handle<Image>>,
     pub display_rect: Rect,
 }
@@ -36,6 +38,7 @@ impl Default for VirtualRes {
     fn default() -> Self {
         Self {
             size: (1280, 720),
+            override_size: None,
             image: None,
             display_rect: Rect::new(0.0, 0.0, 1280.0, 720.0),
         }
@@ -47,16 +50,24 @@ impl VirtualRes {
         (self.size.0 as f32, self.size.1 as f32)
     }
 
+    pub fn effective_size(&self, configured: (u32, u32)) -> (u32, u32) {
+        let s = self.override_size.unwrap_or(configured);
+        (s.0.max(1), s.1.max(1))
+    }
+
     /// Maps a logical cursor position in the window into centered virtual world screen offset
     /// (`x` right, `y` down, matching Bevy `Window::cursor_position()` coordinates relative to
-    /// the center of the world viewport).
-    pub fn cursor_offset(&self, cursor: Vec2) -> Vec2 {
+    /// the center of the world viewport). Returns `None` when the cursor is on a letterbox bar.
+    pub fn cursor_offset(&self, cursor: Vec2) -> Option<Vec2> {
         let r = self.display_rect;
+        if cursor.x < r.min.x || cursor.x > r.max.x || cursor.y < r.min.y || cursor.y > r.max.y {
+            return None;
+        }
         let rw = r.width().max(1.0);
         let rh = r.height().max(1.0);
         let u = (cursor.x - r.min.x) / rw;
         let v = (cursor.y - r.min.y) / rh;
-        Vec2::new((u - 0.5) * self.size.0 as f32, (v - 0.5) * self.size.1 as f32)
+        Some(Vec2::new((u - 0.5) * self.size.0 as f32, (v - 0.5) * self.size.1 as f32))
     }
 }
 
@@ -71,14 +82,29 @@ pub fn fit_rect(win: Vec2, virt: Vec2) -> Rect {
     Rect::from_corners(min, min + size)
 }
 
-fn make_target_image(size: (u32, u32)) -> Image {
+fn is_integer_scale(win: Vec2, virt: (u32, u32)) -> bool {
+    let sx = win.x / virt.0.max(1) as f32;
+    let sy = win.y / virt.1.max(1) as f32;
+    let near_int = |v: f32| v >= 1.0 && (v - v.round()).abs() < 1e-3;
+    near_int(sx) && near_int(sy) && (sx - sy).abs() < 1e-3
+}
+
+fn target_sampler(win: Vec2, virt: (u32, u32)) -> ImageSampler {
+    if is_integer_scale(win, virt) {
+        ImageSampler::nearest()
+    } else {
+        ImageSampler::linear()
+    }
+}
+
+fn make_target_image(size: (u32, u32), win: Vec2) -> Image {
     let mut img = Image::new_target_texture(
         size.0.max(1),
         size.1.max(1),
         TextureFormat::Bgra8UnormSrgb,
         None,
     );
-    img.sampler = ImageSampler::linear();
+    img.sampler = target_sampler(win, size);
     img
 }
 
@@ -91,9 +117,9 @@ pub fn setup(
     initial_size: (u32, u32),
     win_size: Vec2,
 ) {
-    let size = (initial_size.0.max(1), initial_size.1.max(1));
+    let size = vres.effective_size(initial_size);
     let rect = fit_rect(win_size, Vec2::new(size.0 as f32, size.1 as f32));
-    let img = images.add(make_target_image(size));
+    let img = images.add(make_target_image(size, win_size));
     vres.size = size;
     vres.image = Some(img.clone());
     vres.display_rect = rect;
@@ -164,12 +190,12 @@ pub fn sync(
 ) {
     let Ok(w) = win.single() else { return };
     let win_size = Vec2::new(w.width().max(1.0), w.height().max(1.0));
-    let want = (opts.size.0.max(1), opts.size.1.max(1));
+    let want = vres.effective_size(opts.virtual_size);
     let new_rect = fit_rect(win_size, Vec2::new(want.0 as f32, want.1 as f32));
 
     let resized = vres.size != want || vres.image.is_none();
     if resized {
-        let new_img = images.add(make_target_image(want));
+        let new_img = images.add(make_target_image(want, win_size));
         if let Some(old) = vres.image.replace(new_img.clone()) {
             images.remove(&old);
         }
@@ -179,6 +205,13 @@ pub fn sync(
         }
         for (_, mut img_node) in &mut display {
             img_node.image = new_img.clone();
+        }
+    } else if let Some(handle) = vres.image.as_ref() {
+        let want_sampler = target_sampler(win_size, want);
+        if let Some(mut img) = images.get_mut(handle) {
+            if img.sampler != want_sampler {
+                img.sampler = want_sampler;
+            }
         }
     }
 
@@ -217,17 +250,33 @@ mod tests {
     fn cursor_offset_maps_letterboxed_screen_to_virtual_world() {
         let vres = VirtualRes {
             size: (800, 600),
+            override_size: None,
             image: None,
             display_rect: fit_rect(Vec2::new(1920.0, 1080.0), Vec2::new(800.0, 600.0)),
         };
-        assert!(vres.cursor_offset(Vec2::new(960.0, 540.0)).abs_diff_eq(Vec2::ZERO, 0.01));
-        assert!(vres.cursor_offset(Vec2::new(240.0, 0.0)).abs_diff_eq(Vec2::new(-400.0, -300.0), 0.01));
-        assert!(vres.cursor_offset(Vec2::new(1680.0, 1080.0)).abs_diff_eq(Vec2::new(400.0, 300.0), 0.01));
+        assert!(vres.cursor_offset(Vec2::new(960.0, 540.0)).unwrap().abs_diff_eq(Vec2::ZERO, 0.01));
+        assert!(vres.cursor_offset(Vec2::new(240.0, 0.0)).unwrap().abs_diff_eq(Vec2::new(-400.0, -300.0), 0.01));
+        assert!(vres.cursor_offset(Vec2::new(1680.0, 1080.0)).unwrap().abs_diff_eq(Vec2::new(400.0, 300.0), 0.01));
+        // Clicks on the left/right pillarbox bars or outside the viewport are ignored.
+        assert_eq!(vres.cursor_offset(Vec2::new(100.0, 540.0)), None);
+        assert_eq!(vres.cursor_offset(Vec2::new(239.9, 540.0)), None);
+        assert_eq!(vres.cursor_offset(Vec2::new(1680.1, 540.0)), None);
+        assert_eq!(vres.cursor_offset(Vec2::new(960.0, -1.0)), None);
     }
 
     #[test]
-    fn target_image_uses_linear_sampler() {
-        let img = make_target_image((1024, 768));
-        assert_eq!(img.sampler, ImageSampler::linear());
+    fn effective_size_prefers_jx_window_override() {
+        let mut vres = VirtualRes::default();
+        assert_eq!(vres.effective_size((1280, 720)), (1280, 720));
+        vres.override_size = Some((800, 600));
+        assert_eq!(vres.effective_size((1280, 720)), (800, 600));
+    }
+
+    #[test]
+    fn sampler_is_nearest_for_integer_scales_and_linear_otherwise() {
+        assert_eq!(target_sampler(Vec2::new(1920.0, 1080.0), (1920, 1080)), ImageSampler::nearest());
+        assert_eq!(target_sampler(Vec2::new(2560.0, 1440.0), (1280, 720)), ImageSampler::nearest());
+        assert_eq!(target_sampler(Vec2::new(1920.0, 1080.0), (1280, 720)), ImageSampler::linear());
+        assert_eq!(target_sampler(Vec2::new(1920.0, 1080.0), (800, 600)), ImageSampler::linear());
     }
 }
