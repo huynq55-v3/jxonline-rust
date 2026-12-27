@@ -396,7 +396,7 @@ fn bot_walks_through_an_exit_to_its_training_map() {
     std::fs::create_dir_all(&dir).unwrap();
     let cfg = dir.join("config.json");
     let json = format!(
-        r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 1,
+        r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 2,
             "circadian_waves": false, "save_interval_ticks": 999999,
             "train_maps": [{{"min_level": 1, "max_level": 19, "world": 53, "x": {}, "y": {}}},
                            {{"min_level": 20, "max_level": 49, "world": 54, "x": {}, "y": {}}}]}}"#,
@@ -409,12 +409,14 @@ fn bot_walks_through_an_exit_to_its_training_map() {
     std::fs::write(&cfg, json).unwrap();
     sc.world.simbot = Mutex::new(Some(crate::simbot::SimbotHost::from_config_path(cfg)));
     crate::simbot::tick(&sc.world, 1);
-    sc.with_role_mut("simbot:1", |r| {
-        r.stats.level = 20;
-        // Without the talisman the only way is the exit.
-        r.stats.bag.clear();
-    });
-    sc.world.simbot.lock().unwrap().as_mut().unwrap().snapshot.bots[0].level = 20;
+    for (i, bot) in ["simbot:1", "simbot:2"].into_iter().enumerate() {
+        sc.with_role_mut(bot, |r| {
+            r.stats.level = 20;
+            // Without the talisman the only way is the exit.
+            r.stats.bag.clear();
+        });
+        sc.world.simbot.lock().unwrap().as_mut().unwrap().snapshot.bots[i].level = 20;
+    }
 
     let gates: Vec<(i32, i32)> = ["东", "南", "西", "北"]
         .iter()
@@ -448,6 +450,18 @@ fn bot_walks_through_an_exit_to_its_training_map() {
     let saved = &host.as_ref().unwrap().snapshot.bots[0];
     assert_eq!((saved.world, saved.x, saved.y), at);
     drop(host);
+
+    // Both bots walk on to their own place in the area.
+    for now in ticks + 2..ticks + 3000 {
+        crate::simbot::tick(&sc.world, now);
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    let (a, b) = (place_of(&sc, "simbot:1"), place_of(&sc, "simbot:2"));
+    assert_eq!((a.0, b.0), (54, 54));
+    for p in [a, b] {
+        assert!(crate::combat::scene_dist(p.1, p.2, to[1] * 32, to[2] * 32) < 400.0, "{p:?}");
+    }
+    assert!(crate::combat::scene_dist(a.1, a.2, b.1, b.2) > 60.0, "{a:?} {b:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -28,7 +28,7 @@ const BROKEN_TICKS: u64 = 18 * 3600;
 /// Pause after `no route`.
 const NO_ROUTE_TICKS: u64 = 18 * 60;
 /// The bot is at its target when it is this near.
-const ARRIVED_REACH: f64 = 640.0;
+const ARRIVED_REACH: f64 = 64.0;
 /// Route searches of all bots in one tick.
 const SEARCHES_PER_TICK: u32 = 4;
 /// Time for one menu, in the unit of the route cost (seconds).

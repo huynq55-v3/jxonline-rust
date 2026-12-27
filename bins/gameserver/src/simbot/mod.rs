@@ -501,7 +501,12 @@ impl SimbotHost {
                 // Where the bot has to train. It also travels when no player sees it.
                 let trip = jx_simbot::select_train_map(bot.level, &bands)
                     .filter(|b| b.world != role.world || self.travel.is_travelling(bot.bot_id))
-                    .map(band_place);
+                    .map(|b| {
+                        // Each bot has its own place in the area.
+                        let (map, x, y) = band_place(b);
+                        let (x, y) = spread_spawn_pos(x, y, bot.bot_id as usize);
+                        (map, x, y)
+                    });
                 if !real_worlds.contains(&bot.world) {
                     if let (Some(target), false) = (trip, matches!(bot.state, ActivityKind::Stall)) {
                         let reach = run_reach(role, now);
