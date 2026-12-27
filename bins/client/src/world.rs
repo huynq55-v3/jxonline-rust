@@ -62,7 +62,7 @@ struct SortCandidate {
     y0: i32,
     x1: i32,
     y1: i32,
-    base_foot: f32,
+    foot: f32,
 }
 
 impl MapView {
@@ -142,17 +142,13 @@ pub fn depth(screen_y: f32) -> f32 {
 
 /// Global Z for a `BuildinObj` slice.
 ///
-/// Upper slices flagged `nNumBiosAbove` (`is_above`) often share the exact same
-/// base (`op1`/`op2`) as their lower `NORM` slices in the adjacent southern region
-/// (for example `house072\4.spr` in Tương Dương 193/209). Sorting them at
-/// `depth(bio.foot)` keeps upper and lower slices on the same depth plane instead
-/// of forcing them to jump to `z = 110.0` over every tree, NPC, and player.
-/// Only truly unpositioned overhead slices (`foot <= 0.0`) remain at `z >= 110.0`.
+/// `nNumBiosAbove` (`is_above`) slices represent overhead roofs/archways (`PaintAboveHeadObj`,
+/// e.g. street `牌坊` `b013_v2_top.spr` at `z = 122..125` whose supporting pillars
+/// `b013_v2_Z2..Z4` have `foot > roof.foot` and which players/horses walk underneath).
+/// They must render in the overhead pass (`z >= 110.0`) ordered by `bio.order`.
 fn bio_global_z(bio: &Bio) -> f32 {
-    if bio.is_above && bio.foot <= 0.0 {
-        110.0 + (bio.order as f32) * 0.1
-    } else if bio.is_above {
-        depth(bio.foot) + (bio.order as f32) * 1e-5
+    if bio.is_above {
+        110.0 + (bio.order as f32) * 0.1 + depth(bio.foot) * 0.001
     } else {
         depth(bio.foot)
     }
@@ -789,26 +785,120 @@ fn spawn_prepared(
     resolve_region_line_depths(commands, view, k);
 }
 
+const LINE_DEPTH_MARGIN: f32 = 0.5;
+const JOINT_EPS: i32 = 8;
+
+#[inline]
+fn ordered_seg(op1: (i32, i32), op2: (i32, i32)) -> ((i32, i32), (i32, i32)) {
+    if op1.0 <= op2.0 {
+        (op1, op2)
+    } else {
+        (op2, op1)
+    }
+}
+
+#[inline]
+fn joints_close(u: (i32, i32), v: (i32, i32)) -> bool {
+    (u.0 - v.0).abs() <= JOINT_EPS && (u.1 - v.1).abs() <= JOINT_EPS
+}
+
+/// Evaluate the screen-space Y (`scene_y * 0.5`) of the continuous wall polyline
+/// containing `line_op1 -> line_op2` at scene X = `px`.
+///
+/// Multi-frame buildings (such as Ba Lăng Huyện Tửu Lâu `house072\1.spr` `f=8..11`,
+/// grocery `house067_2\3.spr` `f=0..3`, and Yamen gate `house092\a.spr` `f=3..6`)
+/// split one continuous piecewise-linear wall across several slices meeting at convex
+/// or concave corners. Extrapolating a single slice's slope past its `[a.0, b.0]`
+/// interval across a convex V-corner reverses front/back classification for trees,
+/// props, NPCs, and players standing beside the adjacent wall (e.g. `芙蓉树\1.spr`
+/// beside `house072\1.spr f=10`, which previously pushed `f=10` in front of both the
+/// tree and `Đệ tử Cái Bang`). Walking connected segments and clamping at the
+/// outermost polyline endpoints matches original JX1's `KIpotBranch` partitioning.
+fn polyline_screen_y_at_x(
+    line_op1: (i32, i32),
+    line_op2: (i32, i32),
+    px: f64,
+    candidates: &[SortCandidate],
+) -> f64 {
+    let (mut cur_a, mut cur_b) = ordered_seg(line_op1, line_op2);
+    if px < cur_a.0 as f64 {
+        for _ in 0..16 {
+            if px >= cur_a.0 as f64 {
+                break;
+            }
+            let mut next_seg = None;
+            for c in candidates {
+                if !c.is_line {
+                    continue;
+                }
+                let (oa, ob) = ordered_seg(c.op1, c.op2);
+                if ob.0 - oa.0 < 1 {
+                    continue;
+                }
+                if joints_close(ob, cur_a) && oa.0 < cur_a.0 {
+                    next_seg = Some((oa, ob));
+                    break;
+                }
+            }
+            match next_seg {
+                Some((oa, ob)) => {
+                    cur_a = oa;
+                    cur_b = ob;
+                }
+                None => return cur_a.1 as f64 * 0.5,
+            }
+        }
+    } else if px > cur_b.0 as f64 {
+        for _ in 0..16 {
+            if px <= cur_b.0 as f64 {
+                break;
+            }
+            let mut next_seg = None;
+            for c in candidates {
+                if !c.is_line {
+                    continue;
+                }
+                let (oa, ob) = ordered_seg(c.op1, c.op2);
+                if ob.0 - oa.0 < 1 {
+                    continue;
+                }
+                if joints_close(oa, cur_b) && ob.0 > cur_b.0 {
+                    next_seg = Some((oa, ob));
+                    break;
+                }
+            }
+            match next_seg {
+                Some((oa, ob)) => {
+                    cur_a = oa;
+                    cur_b = ob;
+                }
+                None => return cur_b.1 as f64 * 0.5,
+            }
+        }
+    }
+    let dx = (cur_b.0 - cur_a.0) as f64;
+    if dx < 1.0 {
+        return (cur_a.1 + cur_b.1) as f64 * 0.25;
+    }
+    let t = ((px - cur_a.0 as f64) / dx).clamp(0.0, 1.0);
+    (cur_a.1 as f64 + (cur_b.1 - cur_a.1) as f64 * t) * 0.5
+}
+
 /// Adjust a line/wall BuildinObj's 1D sort Y so overlapping point props and smaller
-/// line-sorted props/walls in front of the line segment (`op1 -> op2`) are never
-/// clipped behind it (e.g. Ba Lang Huyen grocery props vs `house067_2\3.spr`, and
-/// Yamen gate stone lion `石狮大右.spr` vs `house092\psd(fz)\a.spr`).
+/// line-sorted props/walls in front of the wall polyline are never clipped behind it,
+/// without extrapolating a single slice's slope past corners.
 fn resolve_line_foot(
     self_entity: Option<Entity>,
     line_op1: (i32, i32),
     line_op2: (i32, i32),
     line_bbox: (i32, i32, i32, i32),
-    base_foot: f32,
+    cur_foot: f32,
     candidates: &[SortCandidate],
 ) -> f32 {
-    let (a, b) = if line_op1.0 <= line_op2.0 {
-        (line_op1, line_op2)
-    } else {
-        (line_op2, line_op1)
-    };
+    let (a, b) = ordered_seg(line_op1, line_op2);
     let dx = (b.0 - a.0) as f64;
     if dx.abs() < 1.0 {
-        return base_foot;
+        return cur_foot;
     }
     let ay = a.1 as f64 * 0.5;
     let by = b.1 as f64 * 0.5;
@@ -829,26 +919,33 @@ fn resolve_line_foot(
         if c.x1 <= lx0 || c.x0 >= lx1 || c.y1 <= ly0 || c.y0 >= ly1 {
             continue;
         }
+        // Ignore 1-3px edge grazes (e.g. a distant tree's outermost leaf pixel touching a corner).
+        if lx1.min(c.x1) - lx0.max(c.x0) < 4 {
+            continue;
+        }
         if !c.is_line {
             let px = c.op1.0 as f64;
             let py = c.op1.1 as f64 * 0.5;
-            let cross = dx * (py - ay) - dy * (px - a.0 as f64);
-            if cross > 0.0 {
-                front_limit = Some(front_limit.map_or(c.base_foot - 0.1, |fl| fl.min(c.base_foot - 0.1)));
-                if base_foot >= c.base_foot {
-                    let want = (c.base_foot - 0.1).max(min_y);
+            let yl = polyline_screen_y_at_x(line_op1, line_op2, px, candidates);
+            let diff = py - yl;
+            if diff > 0.5 {
+                let cap = c.foot - LINE_DEPTH_MARGIN;
+                front_limit = Some(front_limit.map_or(cap, |fl| fl.min(cap)));
+                if cur_foot >= c.foot {
+                    let want = cap.max(min_y.min(cap));
                     upper_cap = Some(upper_cap.map_or(want, |u| u.min(want)));
                 }
-            } else if cross < 0.0 && base_foot <= c.base_foot {
-                let want = (c.base_foot + 0.1).min(max_y);
-                lower_floor = Some(lower_floor.map_or(want, |l| l.max(want)));
+            } else if diff < -0.5 && cur_foot <= c.foot {
+                // Only raise this slice for a back point whose trunk/foot actually lies within
+                // (or immediately adjacent to) this slice's X-span, never for an object behind
+                // a different wing of the building.
+                if c.op1.0 >= a.0 - JOINT_EPS && c.op1.0 <= b.0 + JOINT_EPS {
+                    let want = (c.foot + LINE_DEPTH_MARGIN).min(max_y);
+                    lower_floor = Some(lower_floor.map_or(want, |l| l.max(want)));
+                }
             }
         } else {
-            let (p, q) = if c.op1.0 <= c.op2.0 {
-                (c.op1, c.op2)
-            } else {
-                (c.op2, c.op1)
-            };
+            let (p, q) = ordered_seg(c.op1, c.op2);
             let odx = (q.0 - p.0) as f64;
             let py = p.1 as f64 * 0.5;
             let qy = q.1 as f64 * 0.5;
@@ -860,12 +957,8 @@ fn resolve_line_foot(
             // Skip connected wall joints sharing an endpoint.
             if [(a, p), (a, q), (b, p), (b, q)]
                 .iter()
-                .any(|&(u, v)| (u.0 - v.0).abs() <= 8 && (u.1 - v.1).abs() <= 8)
+                .any(|&(u, v)| joints_close(u, v))
             {
-                continue;
-            }
-            // Require meaningful X overlap to ignore 1px seam touches.
-            if lx1.min(c.x1) - lx0.max(c.x0) < 4 {
                 continue;
             }
             let ov0 = a.0.max(p.0);
@@ -880,18 +973,22 @@ fn resolve_line_foot(
                 if mx < a.0 as f64 - 32.0 || mx > b.0 as f64 + 32.0 {
                     continue;
                 }
-                let yl = ay + dy * (mx - a.0 as f64) / dx;
-                c.base_foot as f64 - yl
+                let yl = polyline_screen_y_at_x(line_op1, line_op2, mx, candidates);
+                c.foot as f64 - yl
             };
             if diff > 1.0 {
-                front_limit = Some(front_limit.map_or(c.base_foot - 0.1, |fl| fl.min(c.base_foot - 0.1)));
-                if base_foot >= c.base_foot {
-                    let want = (c.base_foot - 0.1).max(min_y);
+                let cap = c.foot - LINE_DEPTH_MARGIN;
+                front_limit = Some(front_limit.map_or(cap, |fl| fl.min(cap)));
+                if cur_foot >= c.foot {
+                    let want = cap.max(min_y.min(cap));
                     upper_cap = Some(upper_cap.map_or(want, |u| u.min(want)));
                 }
-            } else if diff < -1.0 && base_foot <= c.base_foot {
-                let want = (c.base_foot + 0.1).min(max_y);
-                lower_floor = Some(lower_floor.map_or(want, |l| l.max(want)));
+            } else if diff < -1.0 && cur_foot <= c.foot {
+                let mx = (p.0 + q.0) / 2;
+                if mx >= a.0 - JOINT_EPS && mx <= b.0 + JOINT_EPS {
+                    let want = (c.foot + LINE_DEPTH_MARGIN).min(max_y);
+                    lower_floor = Some(lower_floor.map_or(want, |l| l.max(want)));
+                }
             }
         }
     }
@@ -901,11 +998,126 @@ fn resolve_line_foot(
         u
     } else if let Some(l) = lower_floor {
         match front_limit {
-            Some(fl) => l.min(fl).max(base_foot),
+            Some(fl) => l.min(fl).max(cur_foot),
             None => l,
         }
     } else {
-        base_foot
+        cur_foot
+    }
+}
+
+/// Compute a dynamic ground entity's effective screen-foot Y against nearby diagonal
+/// `is_line` walls so characters (player, remote players, NPCs, ground objects) standing
+/// in front of the upper half of a diagonal wall are never clipped behind it, and
+/// characters standing behind the lower half of a diagonal wall never draw on top of it.
+fn resolve_dynamic_entity_foot(
+    scene_x: f32,
+    scene_y: f32,
+    candidates: &[SortCandidate],
+) -> f32 {
+    let raw_foot = scene_y * 0.5;
+    let px = scene_x.round() as i32;
+    let py = raw_foot.round() as i32;
+    let (cx0, cy0, cx1, cy1) = (px - 36, py - 105, px + 36, py + 8);
+
+    // (required_wall_foot, wall_min_y) for walls behind this entity
+    let mut front_of_wall: Option<(f32, f32)> = None;
+    // (required_wall_foot, wall_max_y) for walls in front of this entity
+    let mut behind_wall: Option<(f32, f32)> = None;
+
+    for w in candidates {
+        if !w.is_line {
+            continue;
+        }
+        if w.x1 <= cx0 || w.x0 >= cx1 || w.y1 <= cy0 || w.y0 >= cy1 {
+            continue;
+        }
+        if w.x1.min(cx1) - w.x0.max(cx0) < 4 {
+            continue;
+        }
+        let (a, b) = ordered_seg(w.op1, w.op2);
+        if b.0 - a.0 < 1 {
+            continue;
+        }
+        let min_y = (a.1.min(b.1) as f32) * 0.5;
+        let max_y = (a.1.max(b.1) as f32) * 0.5;
+        let wall_y = polyline_screen_y_at_x(w.op1, w.op2, scene_x as f64, candidates);
+        let diff = (raw_foot as f64) - wall_y;
+        if diff > 0.5 {
+            front_of_wall = Some(match front_of_wall {
+                Some((f, my)) if f >= w.foot => (f, my.min(min_y)),
+                _ => (w.foot, min_y),
+            });
+        } else if diff < -0.5 && px >= a.0 - JOINT_EPS && px <= b.0 + JOINT_EPS {
+            behind_wall = Some(match behind_wall {
+                Some((f, my)) if f <= w.foot => (f, my.max(max_y)),
+                _ => (w.foot, max_y),
+            });
+        }
+    }
+
+    if let Some((floor, min_y)) = front_of_wall {
+        if raw_foot <= floor + 0.05 {
+            let t = ((raw_foot - min_y) / (floor - min_y).max(1.0)).clamp(0.0, 1.0);
+            let raised = floor + 0.05 + t * 0.35;
+            if let Some((ceil, _)) = behind_wall {
+                if ceil > floor + 0.15 {
+                    return raised.min(ceil - 0.05);
+                }
+            }
+            return raised;
+        }
+    }
+
+    if let Some((ceil, max_y)) = behind_wall {
+        if raw_foot >= ceil - 0.05 {
+            let t = ((raw_foot - ceil) / (max_y - ceil).max(1.0)).clamp(0.0, 1.0);
+            let lowered = ceil - 0.40 + t * 0.35;
+            if let Some((floor, _)) = front_of_wall {
+                return lowered.max(floor + 0.05);
+            }
+            return lowered;
+        }
+    }
+
+    raw_foot
+}
+
+impl MapView {
+    /// Isometric global Z in `[0, 100)` for a dynamic ground entity (player, remote
+    /// player, NPC, map object, ground drop) at `(scene_x, scene_y)`, accounting for
+    /// diagonal `BuildinObj` wall polylines in the surrounding 3×3 regions.
+    pub fn entity_depth(&self, scene_x: f32, scene_y: f32) -> f32 {
+        let px = scene_x.floor() as i32;
+        let py = (scene_y * 0.5).floor() as i32;
+        let rx = px.div_euclid(REGION_W);
+        let ry = py.div_euclid(REGION_H);
+        let mut candidates = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(entries) = self.region_bios.get(&(rx + dx, ry + dy)) {
+                    for b in entries {
+                        if b.is_line {
+                            candidates.push(SortCandidate {
+                                entity: Some(b.entity),
+                                is_line: true,
+                                op1: b.op1,
+                                op2: b.op2,
+                                x0: b.x0,
+                                y0: b.y0,
+                                x1: b.x1,
+                                y1: b.y1,
+                                foot: b.cur_foot,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return depth(scene_y * 0.5);
+        }
+        depth(resolve_dynamic_entity_foot(scene_x, scene_y, &candidates))
     }
 }
 
@@ -919,53 +1131,73 @@ fn resolve_region_line_depths(commands: &mut Commands, view: &mut MapView, cente
             }
         }
     }
-    for rk in keys {
-        // Gather both point and line BuildinObjs from `rk`'s own 3×3 neighborhood so updating
-        // `rk` triggered by a far neighbor never drops objects on `rk`'s opposite edge.
-        let mut candidates = Vec::new();
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                if let Some(entries) = view.region_bios.get(&(rk.0 + dx, rk.1 + dy)) {
-                    for b in entries {
-                        candidates.push(SortCandidate {
-                            entity: Some(b.entity),
-                            is_line: b.is_line,
-                            op1: b.op1,
-                            op2: b.op2,
-                            x0: b.x0,
-                            y0: b.y0,
-                            x1: b.x1,
-                            y1: b.y1,
-                            base_foot: b.base_foot,
-                        });
-                    }
+    let mut dirty_entities: HashMap<Entity, (f32, f32, f32)> = HashMap::new();
+    // Reset neighborhood lines to `base_foot` before multi-pass relaxation so newly
+    // streamed neighbor regions (containing adjacent polyline slices) always converge
+    // to the same deterministic solution regardless of region load order.
+    for &rk in &keys {
+        if let Some(entries) = view.region_bios.get_mut(&rk) {
+            for b in entries.iter_mut() {
+                if b.is_line && !b.is_anim && (b.cur_foot - b.base_foot).abs() > 0.01 {
+                    b.cur_foot = b.base_foot;
+                    dirty_entities.insert(b.entity, (b.local_x, b.local_y, b.cur_foot));
                 }
             }
         }
-        let Some(entries) = view.region_bios.get_mut(&rk) else {
-            continue;
-        };
-        for b in entries.iter_mut() {
-            if !b.is_line || b.is_anim {
-                continue;
+    }
+    for _pass in 0..4 {
+        let mut changed = false;
+        for &rk in &keys {
+            let mut candidates = Vec::new();
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if let Some(entries) = view.region_bios.get(&(rk.0 + dx, rk.1 + dy)) {
+                        for b in entries {
+                            candidates.push(SortCandidate {
+                                entity: Some(b.entity),
+                                is_line: b.is_line,
+                                op1: b.op1,
+                                op2: b.op2,
+                                x0: b.x0,
+                                y0: b.y0,
+                                x1: b.x1,
+                                y1: b.y1,
+                                foot: b.cur_foot,
+                            });
+                        }
+                    }
+                }
             }
-            let want = resolve_line_foot(
-                Some(b.entity),
-                b.op1,
-                b.op2,
-                (b.x0, b.y0, b.x1, b.y1),
-                b.base_foot,
-                &candidates,
-            );
-            if (want - b.cur_foot).abs() > 0.01 {
-                b.cur_foot = want;
-                commands.entity(b.entity).insert(Transform::from_xyz(
-                    b.local_x,
-                    b.local_y,
-                    depth(want) - GROUND_Z,
-                ));
+            let Some(entries) = view.region_bios.get_mut(&rk) else {
+                continue;
+            };
+            for b in entries.iter_mut() {
+                if !b.is_line || b.is_anim {
+                    continue;
+                }
+                let want = resolve_line_foot(
+                    Some(b.entity),
+                    b.op1,
+                    b.op2,
+                    (b.x0, b.y0, b.x1, b.y1),
+                    b.cur_foot,
+                    &candidates,
+                );
+                if (want - b.cur_foot).abs() > 0.01 {
+                    b.cur_foot = want;
+                    dirty_entities.insert(b.entity, (b.local_x, b.local_y, want));
+                    changed = true;
+                }
             }
         }
+        if !changed {
+            break;
+        }
+    }
+    for (entity, (lx, ly, foot)) in dirty_entities {
+        commands
+            .entity(entity)
+            .insert(Transform::from_xyz(lx, ly, depth(foot) - GROUND_Z));
     }
 }
 
@@ -1089,47 +1321,37 @@ mod animation_tests {
     }
 
     #[test]
-    fn above_buildin_slice_sorts_by_foot_depth_with_its_base() {
-        let base_slice = Bio {
-            name: "house072/4.spr".into(),
-            frame: 6,
-            x: 49106,
-            y: 53824,
-            foot: 54178.5,
-            op1: (49106, 108267),
-            op2: (49280, 108447),
+    fn above_archway_roof_draws_over_supporting_front_pillars_and_riders() {
+        let front_pillar = Bio {
+            name: "b013_v2_Z2.spr".into(),
+            frame: 0,
+            x: 53621,
+            y: 51992,
+            foot: 51106.0,
+            op1: (53621, 103984),
+            op2: (53641, 104008),
             is_line: true,
-            order: 0,
+            order: u16::MAX,
             is_above: false,
             frame_draw: true,
         };
-        let upper_slice = Bio {
+        let archway_roof = Bio {
+            name: "b013_v2_top.spr".into(),
             frame: 0,
-            y: 53489,
+            x: 53567,
+            y: 51526,
+            foot: 51072.0,
+            op1: (53567, 103838),
+            op2: (53667, 103946),
+            is_line: true,
+            order: 0,
             is_above: true,
-            ..Bio {
-                name: base_slice.name.clone(),
-                ..base_slice
-            }
+            frame_draw: true,
         };
-        let tree_behind = 53776.5;
-        let front_player = 54300.0;
-
-        assert!((bio_global_z(&upper_slice) - bio_global_z(&base_slice)).abs() < 1e-4);
-        assert!(bio_global_z(&upper_slice) > depth(tree_behind));
         assert!(
-            bio_global_z(&upper_slice) < depth(front_player),
-            "player standing south of the building must not be occluded by its is_above slice"
+            bio_global_z(&archway_roof) > bio_global_z(&front_pillar),
+            "overhead street archway roof (is_above) must draw above its front pillar and riders"
         );
-
-        let unpositioned_above = Bio {
-            foot: 0.0,
-            is_above: true,
-            order: 1,
-            name: "overlay.spr".into(),
-            ..upper_slice
-        };
-        assert!(bio_global_z(&unpositioned_above) >= 110.0);
     }
 
     #[test]
@@ -1163,7 +1385,7 @@ mod animation_tests {
             y0: 50567,
             x1: 51189,
             y1: 50665,
-            base_foot: 50664.0,
+            foot: 50664.0,
         };
         let line_foot = resolve_line_foot(
             None,
@@ -1188,7 +1410,7 @@ mod animation_tests {
             y0: 50636,
             x1: 51112,
             y1: 50661,
-            base_foot: 50660.5,
+            foot: 50660.5,
         };
         let unchanged = resolve_line_foot(
             None,
@@ -1202,8 +1424,113 @@ mod animation_tests {
     }
 
     #[test]
+    fn convex_corner_polyline_never_extrapolates_over_front_npcs_or_trees() {
+        // Exact Ba Lăng Huyện Tửu Lâu (200/195) coordinates:
+        // Left gable wall f=9: (50823, 99886) -> (51057, 100036), foot=49980.5
+        // Front doorway wall f=10: (51057, 100036) -> (51318, 99802), bbox=(51057, 49619..50019), foot=49959.5
+        // Front doorway wall f=11: (51318, 99802) -> (51552, 99580), bbox=(51318, 49502..49902), foot=49845.5
+        // Furong tree f=0: op1=(50929, 99998), bbox=(50799, 49724, 51065, 50000), foot=49999.0
+        // Đệ tử Cái Bang NPC: (51214, 99970) -> raw_foot=49985.0
+        // Chủ Tửu Lâu NPC: (51371, 99857) -> raw_foot=49928.5
+        let f9 = SortCandidate {
+            entity: None,
+            is_line: true,
+            op1: (50823, 99886),
+            op2: (51057, 100036),
+            x0: 50823,
+            y0: 49619,
+            x1: 51057,
+            y1: 50019,
+            foot: 49980.5,
+        };
+        let mut f10 = SortCandidate {
+            entity: None,
+            is_line: true,
+            op1: (51057, 100036),
+            op2: (51318, 99802),
+            x0: 51057,
+            y0: 49619,
+            x1: 51318,
+            y1: 50019,
+            foot: 49959.5,
+        };
+        let f11 = SortCandidate {
+            entity: None,
+            is_line: true,
+            op1: (51318, 99802),
+            op2: (51552, 99580),
+            x0: 51318,
+            y0: 49502,
+            x1: 51552,
+            y1: 49902,
+            foot: 49845.5,
+        };
+        let furong_tree = SortCandidate {
+            entity: None,
+            is_line: false,
+            op1: (50929, 99998),
+            op2: (0, 0),
+            x0: 50799,
+            y0: 49724,
+            x1: 51065,
+            y1: 50000,
+            foot: 49999.0,
+        };
+
+        let cands = [f9, f10, f11, furong_tree];
+        f10.foot = resolve_line_foot(
+            None,
+            f10.op1,
+            f10.op2,
+            (f10.x0, f10.y0, f10.x1, f10.y1),
+            f10.foot,
+            &cands,
+        );
+        assert!(
+            f10.foot < furong_tree.foot,
+            "f=10 must stay behind Furong tree (got {}, tree {})",
+            f10.foot,
+            furong_tree.foot
+        );
+
+        let lines = [f9, f10, f11];
+        let gb_npc_foot = resolve_dynamic_entity_foot(51214.0, 99970.0, &lines);
+        let innkeeper_foot = resolve_dynamic_entity_foot(51371.0, 99857.0, &lines);
+        assert!(
+            gb_npc_foot > f10.foot,
+            "Đệ tử Cái Bang ({gb_npc_foot}) must draw in front of Tửu Lâu f=10 ({})",
+            f10.foot
+        );
+        assert!(
+            innkeeper_foot > f11.foot,
+            "Chủ Tửu Lâu ({innkeeper_foot}) must draw in front of Tửu Lâu f=11 ({})",
+            f11.foot
+        );
+
+        // Player walking right up to the upper-right step of f=11 at (51520, 99630)
+        // has raw_foot = 49815.0 < f11.foot (49845.5), yet is strictly south-east (in front)
+        // of f=11 (wall_y at 51520 is 49805.2). `resolve_dynamic_entity_foot` must keep them in front!
+        let upper_step_player_a = resolve_dynamic_entity_foot(51520.0, 99630.0, &lines);
+        let upper_step_player_b = resolve_dynamic_entity_foot(51520.0, 99640.0, &lines);
+        assert!(
+            upper_step_player_a > f11.foot && upper_step_player_b > upper_step_player_a,
+            "players in front of upper diagonal wall must draw in front monotonically: wall={}, a={upper_step_player_a}, b={upper_step_player_b}",
+            f11.foot
+        );
+
+        // Conversely, an entity behind the lower-left end of f=11 at (51340, 99740)
+        // has raw_foot = 49870.0 > f11.foot (49845.5), yet is strictly behind f=11 (wall_y=49890.6).
+        let back_entity = resolve_dynamic_entity_foot(51340.0, 99740.0, &lines);
+        assert!(
+            back_entity < f11.foot,
+            "entity behind lower end of diagonal wall must draw behind it: wall={}, got={back_entity}",
+            f11.foot
+        );
+    }
+
+    #[test]
     fn line_wall_depth_sorts_against_overlapping_line_props_yamen_gate() {
-        let mk_line = |op1: (i32, i32), op2: (i32, i32), bbox: (i32, i32, i32, i32), base_foot: f32| {
+        let mk_line = |op1: (i32, i32), op2: (i32, i32), bbox: (i32, i32, i32, i32), foot: f32| {
             SortCandidate {
                 entity: None,
                 is_line: true,
@@ -1213,10 +1540,10 @@ mod animation_tests {
                 y0: bbox.1,
                 x1: bbox.2,
                 y1: bbox.3,
-                base_foot,
+                foot,
             }
         };
-        let mk_point = |op1: (i32, i32), bbox: (i32, i32, i32, i32), base_foot: f32| {
+        let mk_point = |op1: (i32, i32), bbox: (i32, i32, i32, i32), foot: f32| {
             SortCandidate {
                 entity: None,
                 is_line: false,
@@ -1226,7 +1553,7 @@ mod animation_tests {
                 y0: bbox.1,
                 x1: bbox.2,
                 y1: bbox.3,
-                base_foot,
+                foot,
             }
         };
 
@@ -1240,7 +1567,7 @@ mod animation_tests {
             left_wing.op1,
             left_wing.op2,
             (left_wing.x0, left_wing.y0, left_wing.x1, left_wing.y1),
-            left_wing.base_foot,
+            left_wing.foot,
             &[lion_f0, lion_f1],
         );
         assert!(
@@ -1249,12 +1576,12 @@ mod animation_tests {
         );
         // Smaller stone lion segments must not be pushed around by the larger wall.
         assert_eq!(
-            resolve_line_foot(None, lion_f0.op1, lion_f0.op2, (lion_f0.x0, lion_f0.y0, lion_f0.x1, lion_f0.y1), lion_f0.base_foot, &[left_wing]),
-            lion_f0.base_foot
+            resolve_line_foot(None, lion_f0.op1, lion_f0.op2, (lion_f0.x0, lion_f0.y0, lion_f0.x1, lion_f0.y1), lion_f0.foot, &[left_wing]),
+            lion_f0.foot
         );
         assert_eq!(
-            resolve_line_foot(None, lion_f1.op1, lion_f1.op2, (lion_f1.x0, lion_f1.y0, lion_f1.x1, lion_f1.y1), lion_f1.base_foot, &[left_wing]),
-            lion_f1.base_foot
+            resolve_line_foot(None, lion_f1.op1, lion_f1.op2, (lion_f1.x0, lion_f1.y0, lion_f1.x1, lion_f1.y1), lion_f1.foot, &[left_wing]),
+            lion_f1.foot
         );
 
         // 2. Right wing (`house092\a.spr` f=5) vs back white wall (`白墙\135.spr` f=2) and front tree.
@@ -1266,7 +1593,7 @@ mod animation_tests {
             right_wing.op1,
             right_wing.op2,
             (right_wing.x0, right_wing.y0, right_wing.x1, right_wing.y1),
-            right_wing.base_foot,
+            right_wing.foot,
             &[back_wall, front_tree],
         );
         assert!(
@@ -1281,14 +1608,14 @@ mod animation_tests {
             right_wing.op1,
             right_wing.op2,
             (right_wing.x0, right_wing.y0, right_wing.x1, right_wing.y1),
-            right_wing.base_foot,
+            right_wing.foot,
             &[back_wall, front_close],
         );
         assert!(
-            clamped_foot < front_close.base_foot && clamped_foot >= right_wing.base_foot,
+            clamped_foot < front_close.foot && clamped_foot >= right_wing.foot,
             "expected clamped foot in [{}, {}), got {clamped_foot}",
-            right_wing.base_foot,
-            front_close.base_foot
+            right_wing.foot,
+            front_close.foot
         );
 
         // 4. Connected wall joints sharing an endpoint (<= 8 scene units) stay unchanged.
@@ -1298,10 +1625,150 @@ mod animation_tests {
             left_wing.op1,
             left_wing.op2,
             (left_wing.x0, left_wing.y0, left_wing.x1, left_wing.y1),
-            left_wing.base_foot,
+            left_wing.foot,
             &[joint_seg],
         );
-        assert_eq!(unchanged_joint, left_wing.base_foot);
+        assert_eq!(unchanged_joint, left_wing.foot);
+    }
+
+    #[test]
+    fn baling_real_map_regions_pass_all_three_historical_depth_cases() {
+        let root = std::path::Path::new("../../data/client");
+        if !root.is_dir() {
+            return;
+        }
+        let files = Files::scan(root);
+        let Some(baling) = map_dir(&files, 53) else {
+            return;
+        };
+
+        // Load actual Ba Lăng Huyện regions covering Tửu Lâu (200/195), Tạp Hóa (#166), and Nha Môn (#589).
+        let mut view = MapView::default();
+        for ry in 96..=99 {
+            for rx in 98..=103 {
+                let path = region_file(&baling, rx, ry);
+                let Ok(bytes) = std::fs::read(&path) else {
+                    continue;
+                };
+                let mut entries = Vec::new();
+                for (ei, bio) in buildin_objects(&bytes).into_iter().enumerate() {
+                    if bio.is_above {
+                        continue;
+                    }
+                    let Some(spr) = files.spr(&bio.name) else {
+                        continue;
+                    };
+                    let idx = if bio.frame < spr.frames.len() { bio.frame } else { 0 };
+                    let Some(f) = spr.frame(idx) else {
+                        continue;
+                    };
+                    let (draw_x, draw_y) = if bio.frame_draw {
+                        (bio.x, bio.y)
+                    } else {
+                        let (cx, cy) = spr.ref_spot();
+                        (bio.x - cx + f.offset_x as i32, bio.y - cy + f.offset_y as i32)
+                    };
+                    let fake_id = ((ry as u32) << 16) | ((rx as u32) << 8) | (ei as u32 + 1);
+                    entries.push(BioSortEntry {
+                        entity: Entity::from_raw_u32(fake_id).unwrap(),
+                        local_x: 0.0,
+                        local_y: 0.0,
+                        is_line: bio.is_line,
+                        is_anim: is_loop_anim(&spr),
+                        x0: draw_x,
+                        y0: draw_y,
+                        x1: draw_x + f.width as i32,
+                        y1: draw_y + f.height as i32,
+                        op1: bio.op1,
+                        op2: bio.op2,
+                        base_foot: bio.foot,
+                        cur_foot: bio.foot,
+                    });
+                }
+                view.region_bios.insert((rx, ry), entries);
+            }
+        }
+
+        // Run multi-pass relaxation across all loaded regions (independent of load order).
+        let keys: Vec<(i32, i32)> = view.region_bios.keys().copied().collect();
+        for _ in 0..4 {
+            for &rk in &keys {
+                let mut cands = Vec::new();
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if let Some(es) = view.region_bios.get(&(rk.0 + dx, rk.1 + dy)) {
+                            for b in es {
+                                cands.push(SortCandidate {
+                                    entity: Some(b.entity),
+                                    is_line: b.is_line,
+                                    op1: b.op1,
+                                    op2: b.op2,
+                                    x0: b.x0,
+                                    y0: b.y0,
+                                    x1: b.x1,
+                                    y1: b.y1,
+                                    foot: b.cur_foot,
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Some(es) = view.region_bios.get_mut(&rk) {
+                    for b in es.iter_mut() {
+                        if b.is_line && !b.is_anim {
+                            b.cur_foot = resolve_line_foot(
+                                Some(b.entity),
+                                b.op1,
+                                b.op2,
+                                (b.x0, b.y0, b.x1, b.y1),
+                                b.cur_foot,
+                                &cands,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Case 1 (Tửu Lâu 200/195): house072\1.spr f=10 (99,97) & f=11 (100,97)
+        let f10 = view.region_bios[&(99, 97)]
+            .iter()
+            .find(|b| b.op1 == (51057, 100036) && b.op2 == (51318, 99802))
+            .expect("Tửu Lâu f=10");
+        let furong = view.region_bios[&(99, 97)]
+            .iter()
+            .find(|b| !b.is_line && b.op1 == (50929, 99998))
+            .expect("芙蓉树\\1.spr");
+        let f11 = view.region_bios[&(100, 97)]
+            .iter()
+            .find(|b| b.op1 == (51318, 99802) && b.op2 == (51552, 99580))
+            .expect("Tửu Lâu f=11");
+        assert!(f10.cur_foot < furong.cur_foot, "Tửu Lâu f=10 ({}) must draw behind Furong tree ({})", f10.cur_foot, furong.cur_foot);
+        assert!(view.entity_depth(51214.0, 99970.0) > depth(f10.cur_foot), "Đệ tử Cái Bang must draw in front of Tửu Lâu f=10");
+        assert!(view.entity_depth(51371.0, 99857.0) > depth(f11.cur_foot), "Chủ Tửu Lâu must draw in front of Tửu Lâu f=11");
+        assert!(view.entity_depth(51520.0, 99630.0) > depth(f11.cur_foot), "Player on upper-right step must draw in front of Tửu Lâu f=11");
+
+        // Case 2 (Tạp Hóa #166): house067_2\3.spr f=2 (100,98) behind 桶.spr (99,98)
+        let grocery_f2 = view.region_bios[&(100, 98)]
+            .iter()
+            .find(|b| b.op1 == (51127, 101254) && b.op2 == (51340, 101458))
+            .expect("grocery f=2");
+        let barrel = view.region_bios[&(99, 98)]
+            .iter()
+            .find(|b| !b.is_line && b.op1 == (51083, 101328))
+            .expect("桶.spr");
+        assert!(grocery_f2.cur_foot < barrel.cur_foot, "grocery wall ({}) must draw behind barrel ({})", grocery_f2.cur_foot, barrel.cur_foot);
+
+        // Case 3 (Cổng Nha Môn #589): house092\a.spr f=4 (102,98) behind 石狮大右.spr (101,98)
+        let yamen_f4 = view.region_bios[&(102, 98)]
+            .iter()
+            .find(|b| b.op1 == (52175, 101369) && b.op2 == (52453, 101625))
+            .expect("Yamen gate f=4");
+        let lion = view.region_bios[&(101, 98)]
+            .iter()
+            .find(|b| b.is_line && b.op1 == (52185, 101433) && b.op2 == (52233, 101385))
+            .expect("石狮大右.spr f=1");
+        assert!(yamen_f4.cur_foot < lion.cur_foot, "Yamen gate ({}) must draw behind stone lion ({})", yamen_f4.cur_foot, lion.cur_foot);
     }
 }
 
