@@ -880,9 +880,21 @@ fn main() {
                 toggle_player_overhead_keys,
                 hud_ui::update_datetime_strip,
                 report,
-                (show_npcs, interpolate_npcs, animate_npcs, sync_map_objs, sync_ground_drops, sync_remote_players, sync_remote_player_name_colors, animate_remote_players).chain(),
+                (
+                    show_npcs,
+                    interpolate_npcs,
+                    animate_npcs,
+                    sync_map_objs,
+                    sync_ground_drops,
+                    sync_remote_players,
+                    sync_remote_player_name_colors,
+                    animate_remote_players,
+                    world::stream,
+                    sync_isometric_depths,
+                )
+                    .chain()
+                    .after(walk),
                 animate_floating_text,
-                world::stream,
                 world::animate_world_sprites,
                 (autologin, shot).chain(),
             ),
@@ -4895,6 +4907,81 @@ fn interpolate_npcs(time: Res<Time>, mut q: Query<(&mut NpcMark, &mut Transform)
             -mark.render_pos.y * 0.5,
             world::depth(mark.render_pos.y * 0.5),
         );
+    }
+}
+
+fn sync_isometric_depths(
+    f: Res<Form>,
+    view: Res<world::MapView>,
+    mut player_q: Query<
+        (&Player, &mut Transform),
+        (
+            Without<NpcMark>,
+            Without<RemotePlayerMark>,
+            Without<MapObjRoot>,
+            Without<GroundDropRoot>,
+        ),
+    >,
+    mut npc_q: Query<
+        (&NpcMark, &mut Transform),
+        (
+            Without<Player>,
+            Without<RemotePlayerMark>,
+            Without<MapObjRoot>,
+            Without<GroundDropRoot>,
+        ),
+    >,
+    mut remote_q: Query<
+        (&RemotePlayerMark, &mut Transform),
+        (
+            Without<Player>,
+            Without<NpcMark>,
+            Without<MapObjRoot>,
+            Without<GroundDropRoot>,
+        ),
+    >,
+    mut obj_q: Query<
+        &mut Transform,
+        (
+            With<MapObjRoot>,
+            Without<Player>,
+            Without<NpcMark>,
+            Without<RemotePlayerMark>,
+            Without<GroundDropRoot>,
+        ),
+    >,
+    mut drop_q: Query<
+        &mut Transform,
+        (
+            With<GroundDropRoot>,
+            Without<Player>,
+            Without<NpcMark>,
+            Without<RemotePlayerMark>,
+            Without<MapObjRoot>,
+        ),
+    >,
+) {
+    if !f.in_game {
+        return;
+    }
+    for (p, mut tf) in &mut player_q {
+        tf.translation.z = view.entity_depth(p.pos.x, p.pos.y) + 0.0001;
+    }
+    for (n, mut tf) in &mut npc_q {
+        tf.translation.z = view.entity_depth(n.render_pos.x, n.render_pos.y);
+    }
+    for (r, mut tf) in &mut remote_q {
+        tf.translation.z = view.entity_depth(r.render_pos.x, r.render_pos.y) + 0.0001;
+    }
+    for mut tf in &mut obj_q {
+        let sx = tf.translation.x;
+        let sy = -tf.translation.y * 2.0;
+        tf.translation.z = view.entity_depth(sx, sy) - 0.0001;
+    }
+    for mut tf in &mut drop_q {
+        let sx = tf.translation.x;
+        let sy = -tf.translation.y * 2.0;
+        tf.translation.z = view.entity_depth(sx, sy) - 0.0002;
     }
 }
 
