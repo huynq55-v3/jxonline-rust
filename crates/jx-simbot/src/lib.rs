@@ -28,5 +28,5 @@ pub use model::{
     ActivityKind, BotProfile, BotRuntime, BotSnapshot, BotStallConfig, GrudgeEntry, LedgerEntry,
     LedgerKind, LodTier,
 };
-pub use schedule::{circadian_target, needs_train_warp, select_train_map};
+pub use schedule::{circadian_target, needs_train_trip, select_train_map};
 pub use store::{utc_day_index, FileSimbotStore, SimbotStore, StoreError};

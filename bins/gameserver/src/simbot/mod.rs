@@ -9,6 +9,7 @@ pub mod client;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
+pub mod travel;
 pub mod walk;
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ use jx_simbot::{
 
 use crate::listen::{Account, Role, World};
 use client::{BotClient, Reply};
+use travel::{band_place, Travel, TravelStep};
 use walk::{WalkStep, Walker};
 use crate::player::{CharacterStats, MoveState};
 
@@ -64,6 +66,7 @@ pub struct SimbotHost {
     pub runtimes: HashMap<u32, BotRuntime>,
     pub last_lod: LodCounts,
     walker: Walker,
+    travel: Travel,
     /// Targets that a bot (`bot_id`) could not walk to, and the tick until which it leaves them.
     no_way: HashMap<(u32, Target), u64>,
     last_save_tick: u64,
@@ -161,6 +164,7 @@ impl SimbotHost {
             runtimes: HashMap::new(),
             last_lod: LodCounts::default(),
             walker: Walker::default(),
+            travel: Travel::default(),
             no_way: HashMap::new(),
             last_save_tick: 0,
             dirty: false,
@@ -396,7 +400,8 @@ impl SimbotHost {
         let mut counts = LodCounts::default();
         let bg_interval = self.config.lod_background_interval_ticks;
         let exp_mult = self.config.exp_rate_multiplier;
-        let bands = &self.config.train_maps;
+        self.travel.prepare(world, &self.config.train_maps);
+        let bands = self.travel.bands().to_vec();
         let archetypes = &self.config.archetypes;
 
         // Collect pending actions without holding `accounts` across brain evaluation.
@@ -424,7 +429,7 @@ impl SimbotHost {
                         bot.level,
                         bot.world,
                         bot.state,
-                        bands,
+                        &bands,
                         arch,
                         &bot.skills,
                     );
@@ -437,7 +442,7 @@ impl SimbotHost {
                         continue;
                     }
                     rt.last_background_tick = now;
-                    let action = plan_background_tick(bot.level, bot.world, bot.state, bands);
+                    let action = plan_background_tick(bot.level, bot.world, bot.state, &bands);
                     if action != jx_simbot::BotAction::None {
                         actions.push((rank, action));
                     }
@@ -488,10 +493,22 @@ impl SimbotHost {
                 };
                 // Every bot reads its queue, also on a map without players: chat goes to all maps.
                 client::read_pending(role, &world.player_tables);
-                if !real_worlds.contains(&bot.world) {
+                if !role.is_simbot || matches!(bot.state, ActivityKind::Trading) {
                     continue;
                 }
-                if !role.is_simbot || matches!(bot.state, ActivityKind::Trading) {
+                // Where the bot has to train. It also travels when no player sees it.
+                let trip = jx_simbot::select_train_map(bot.level, &bands)
+                    .filter(|b| b.world != role.world || self.travel.is_travelling(bot.bot_id))
+                    .map(band_place);
+                if !real_worlds.contains(&bot.world) {
+                    if let (Some(target), false) = (trip, matches!(bot.state, ActivityKind::Stall)) {
+                        let reach = run_reach(role, now);
+                        if let TravelStep::Cmd(cmd) =
+                            self.travel.step(world, &mut self.walker, bot.bot_id, role, reach, target, now)
+                        {
+                            bot_cmds.push(PlannedCommand { rank, key, cmd });
+                        }
+                    }
                     continue;
                 }
                 // Keep 1/3 of bots sitting neatly as Ba Lang Huyen stall vendors.
@@ -621,6 +638,19 @@ impl SimbotHost {
                 let rw = role.world;
                 let rx = role.x;
                 let ry = role.y;
+
+                // 2d. Go to the training map, like a player.
+                if let Some(target) = trip {
+                    let reach = run_reach(role, now);
+                    match self.travel.step(world, &mut self.walker, bot.bot_id, role, reach, target, now) {
+                        TravelStep::Cmd(cmd) => {
+                            bot_cmds.push(PlannedCommand { rank, key, cmd });
+                            continue;
+                        }
+                        TravelStep::Wait => continue,
+                        TravelStep::Arrived | TravelStep::NoRoute => {}
+                    }
+                }
 
                 // 3. Pick up nearby money/items owned by this bot or unowned (within 260 px).
                 let nearest_drop = ground_items
@@ -1297,55 +1327,6 @@ mod tests {
         let real_pct = (real.exp as f64 / real.next_exp.max(1) as f64) * 100.0;
         let bot_pct = (bot.exp as f64 / bot.next_exp.max(1) as f64) * 100.0;
         assert!((bot_pct - real_pct).abs() <= 0.01);
-    }
-
-    #[test]
-    #[cfg_attr(no_server_data, ignore = "cần data/server")]
-    fn auto_warps_when_crossing_train_map_band() {
-        let dir = temp_dir("autowarp");
-        fs::create_dir_all(&dir).unwrap();
-        let cfg_path = dir.join("config.json");
-        fs::write(
-            &cfg_path,
-            format!(
-                r#"{{
-                    "enabled": true,
-                    "data_dir": "{}",
-                    "online_min": 1,
-                    "online_max": 10,
-                    "target_online": 1,
-                    "circadian_waves": false,
-                    "train_maps": [
-                        {{"min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200}},
-                        {{"min_level": 20, "max_level": 49, "world": 78, "x": 1580, "y": 3240}}
-                    ]
-                }}"#,
-                dir.display()
-            ),
-        )
-        .unwrap();
-
-        let host = SimbotHost::from_config_path(cfg_path);
-        let world = test_world(host);
-        tick(&world, 1);
-
-        // Promote bot to level 20 on world 53; next background tick must warp to 78.
-        {
-            let mut guard = world.simbot.lock().unwrap();
-            let h = guard.as_mut().unwrap();
-            h.snapshot.bots[0].level = 20;
-            h.snapshot.bots[0].world = 53;
-        }
-        tick(&world, 100);
-
-        let guard = world.simbot.lock().unwrap();
-        let h = guard.as_ref().unwrap();
-        assert_eq!(h.snapshot.bots[0].world, 78);
-        assert_eq!(h.snapshot.bots[0].x, 1580);
-        assert_eq!(h.snapshot.bots[0].y, 3240);
-        drop(guard);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

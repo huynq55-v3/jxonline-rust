@@ -686,3 +686,27 @@ lua_cb!(cb_npc_idx2pidx, |_ctx, lib, l| {
     1
 });
 
+/// One stop in the menu of a Xa Phu.
+#[cfg(feature = "simbot")]
+pub(crate) struct StationStop {
+    pub name: String,
+    pub price: i32,
+    pub map: i32,
+    /// Scene units.
+    pub x: i32,
+    pub y: i32,
+}
+
+/// The stops that the Xa Phu of station `cur` offers (`GetStation`, `GetPrice2Station`, `GetStationPos`).
+#[cfg(feature = "simbot")]
+pub(crate) fn station_stops(root: &DataRoot, cur: i32) -> Vec<StationStop> {
+    let rows = travel_table(root, "Station.txt");
+    (1..rows.len() as i32)
+        .filter_map(|id| {
+            let price = travel_price(root, "StationPrice.txt", cur, id);
+            let row = &rows[id as usize];
+            let (map, x, y) = parse_travel_sect(row.get(3)?);
+            (price > 0).then(|| StationStop { name: row[1].clone(), price, map, x: x * 32, y: y * 32 })
+        })
+        .collect()
+}

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::simbot::client::{BotClient, ChooseError, DialogState, TalkStep};
+use crate::simbot::travel::{Travel, TravelStep};
 use crate::simbot::walk::{WalkStep, Walker};
 use std::time::{Duration, Instant};
 
@@ -301,4 +302,220 @@ fn hunting_bot_leaves_a_locked_monster_and_walks_round_a_wall() {
     assert!(sc.dummy_hp(behind) < 100_000, "the bot never came to the monster: {at:?}");
     assert_eq!(sc.dummy_hp(locked), 100_000);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Load real maps with their obstacles, exits and talking NPCs. The test region at (1000, 1000) goes away.
+fn load_real_maps(sc: &mut ScenarioWorld, ids: &[i32]) {
+    let w = &mut sc.world;
+    w.obstacles.clear();
+    let root = w.root.get_mut().unwrap();
+    let slots = crate::world::load_worlds(root);
+    let maps: Vec<_> = ids
+        .iter()
+        .map(|id| crate::region::load_map(root, slots.iter().find(|s| s.id == *id).expect("slot")).expect("map"))
+        .collect();
+    let templates = crate::combat::NpcTemplateTable::load(root);
+    let mut npcs = crate::combat::build_npcs(root, &maps, &templates);
+    npcs.retain(|n| n.kind == 3);
+    w.trap_scripts = index_trap_scripts(root);
+    (w.revive_positions, w.default_revive) = load_revive_positions(root);
+    *w.npcs.get_mut().unwrap() = npcs;
+    for m in &maps {
+        w.traps.extend(m.traps.iter().map(|(&(gx, gy), &tid)| ((m.id, gx, gy), tid)));
+        w.obstacles.extend(m.obstacles.iter().map(|(&(rx, ry), g)| ((m.id, rx, ry), g.clone())));
+        w.loaded_worlds.insert(m.id, (m.spawn_x, m.spawn_y));
+    }
+    (w.spawn_x, w.spawn_y) = w.revive_positions[&(53, 19)];
+}
+
+fn band(world: i32, x: i32, y: i32) -> jx_simbot::TrainMapBand {
+    jx_simbot::TrainMapBand { min_level: 1, max_level: 200, world, x, y }
+}
+
+/// Play a trip of `simbot:77` until it ends. Returns the last step and all commands.
+fn play_trip(sc: &ScenarioWorld, target: (i32, i32, i32)) -> (TravelStep, Vec<String>) {
+    let mut travel = Travel::default();
+    travel.prepare(&sc.world, &[]);
+    let mut walker = Walker::default();
+    let bot = BotClient::new(&sc.world, "simbot:77");
+    let mut sent = Vec::new();
+    for now in 1..20_000 {
+        let step = {
+            let accounts = sc.world.accounts.lock().unwrap();
+            let role = accounts["simbot:77"].role.as_ref().unwrap();
+            travel.step(&sc.world, &mut walker, 77, role, role.stats.run_speed * 2, target, now)
+        };
+        match step {
+            TravelStep::Cmd(cmd) => {
+                let reply = bot.send(&cmd);
+                if let Some(failure) = reply.failure() {
+                    walker.refused(77, &cmd, failure);
+                }
+                sent.push(cmd);
+            }
+            TravelStep::Wait => std::thread::sleep(Duration::from_millis(1)),
+            end => return (end, sent),
+        }
+    }
+    panic!("the trip does not end: {:?}", &sent[sent.len().saturating_sub(5)..]);
+}
+
+fn menu_cmds(sent: &[String]) -> Vec<&str> {
+    sent.iter().map(|c| c.split(' ').next().unwrap()).filter(|c| *c != "move").collect()
+}
+
+/// `simbot:77` at the revive point of Ba Lăng huyện, with silver and without a talisman.
+fn traveller(ids: &[i32], level: i32, cash: i32) -> Option<ScenarioWorld> {
+    let mut sc = ScenarioWorld::from_server_data(53)?;
+    load_real_maps(&mut sc, ids);
+    let (x, y) = (sc.world.spawn_x, sc.world.spawn_y);
+    sc.spawn_player(PlayerCfg { x, y, level, ..player_cfg() });
+    sc.with_role_mut("simbot:77", |r| {
+        r.is_simbot = true;
+        r.stats.cash = cash;
+    });
+    Some(sc)
+}
+
+fn cash_of(sc: &ScenarioWorld) -> i32 {
+    sc.world.accounts.lock().unwrap()["simbot:77"].role.as_ref().unwrap().stats.cash
+}
+
+/// The real tick: a bot of level 20 must train on another map, and walks there through the exit.
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn bot_walks_through_an_exit_to_its_training_map() {
+    // Nam Nhạc trấn, where the exit script of Ba Lăng huyện puts a player.
+    let Some(mut sc) = traveller(&[53, 54], 20, 0) else { return };
+    let script = sc.world.root.lock().unwrap().read_text(r"\script\两湖区\巴陵县\trap\巴陵县to南岳镇.lua").unwrap();
+    let args = script.split("NewWorld").nth(1).unwrap().split(['(', ')']).nth(1).unwrap().to_string();
+    let to: Vec<i32> = args.split(',').map(|v| v.trim().parse().unwrap()).collect();
+    assert_eq!(to[0], 54);
+
+    let dir = std::env::temp_dir().join(format!("jx-gs-simbot-exit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("config.json");
+    let json = format!(
+        r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 1,
+            "circadian_waves": false, "save_interval_ticks": 999999,
+            "train_maps": [{{"min_level": 1, "max_level": 19, "world": 53, "x": {}, "y": {}}},
+                           {{"min_level": 20, "max_level": 49, "world": 54, "x": {}, "y": {}}}]}}"#,
+        dir.display(),
+        sc.world.spawn_x / 32,
+        sc.world.spawn_y / 32,
+        to[1],
+        to[2]
+    );
+    std::fs::write(&cfg, json).unwrap();
+    sc.world.simbot = Mutex::new(Some(crate::simbot::SimbotHost::from_config_path(cfg)));
+    crate::simbot::tick(&sc.world, 1);
+    sc.with_role_mut("simbot:1", |r| {
+        r.stats.level = 20;
+        // Without the talisman the only way is the exit.
+        r.stats.bag.clear();
+    });
+    sc.world.simbot.lock().unwrap().as_mut().unwrap().snapshot.bots[0].level = 20;
+
+    let gates: Vec<(i32, i32)> = ["东", "南", "西", "北"]
+        .iter()
+        .flat_map(|side| {
+            let path = format!(r"\script\两湖区\巴陵县\trap\巴陵县{side}门.lua");
+            let text = sc.world.root.lock().unwrap().read_text(&path).unwrap();
+            text.lines().filter_map(parse_set_pos_args).map(|(x, y)| (x * 32, y * 32)).collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(!gates.is_empty());
+    let (mut last, mut ticks) = (place_of(&sc, "simbot:1"), 0);
+    let run = sc.world.accounts.lock().unwrap()["simbot:1"].role.as_ref().unwrap().stats.run_speed;
+    for now in 2..12_000 {
+        crate::simbot::tick(&sc.world, now);
+        let at = place_of(&sc, "simbot:1");
+        if at.0 == 54 {
+            break;
+        }
+        assert_eq!(at.0, 53);
+        let step = crate::combat::scene_dist(last.1, last.2, at.1, at.2);
+        // The gates of the village move every player with `SetPos`.
+        let by_gate = gates.contains(&(at.1, at.2));
+        assert!(by_gate || step <= f64::from(run * 2) + 1.5, "the bot jumped {step}: {last:?} -> {at:?}");
+        (last, ticks) = (at, now);
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    let at = place_of(&sc, "simbot:1");
+    println!("map {} at {},{} after {ticks} ticks", at.0, at.1, at.2);
+    assert_eq!(at.0, 54);
+    let host = sc.world.simbot.lock().unwrap();
+    let saved = &host.as_ref().unwrap().snapshot.bots[0];
+    assert_eq!((saved.world, saved.x, saved.y), at);
+    drop(host);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn bot_pays_the_xa_phu_the_exact_price() {
+    let Some(sc) = ScenarioWorld::from_server_data(53) else { return };
+    // Station 10 is Ba Lăng huyện.
+    let stop = crate::lua_vm::travel_tables::station_stops(&sc.world.root.lock().unwrap(), 10).remove(0);
+    let target = (stop.map, stop.x, stop.y);
+
+    let sc = traveller(&[53, stop.map], 20, stop.price + 7).unwrap();
+    let (end, sent) = play_trip(&sc, target);
+    println!("{} for {} lượng: {} commands, menu {:?}", stop.name, stop.price, sent.len(), menu_cmds(&sent));
+    assert_eq!(end, TravelStep::Arrived);
+    assert_eq!(place_of(&sc, "simbot:77"), target);
+    assert_eq!(cash_of(&sc), 7);
+    assert_eq!(menu_cmds(&sent), ["talk", "choose", "choose"]);
+
+    // Too poor: the bot does not even ask.
+    let sc = traveller(&[53, stop.map], 20, stop.price - 1).unwrap();
+    assert_eq!(play_trip(&sc, target), (TravelStep::NoRoute, vec![]));
+
+    // The Xa Phu of a village refuses a player below level 5. The bot tries once, and pays nothing.
+    let sc = traveller(&[53, stop.map], 4, 1000).unwrap();
+    let (end, sent) = play_trip(&sc, target);
+    assert_eq!(end, TravelStep::NoRoute);
+    assert!(menu_cmds(&sent).len() < 8, "{:?}", menu_cmds(&sent));
+    assert_eq!((place_of(&sc, "simbot:77").0, cash_of(&sc)), (53, 1000));
+    assert!(sc.world.accounts.lock().unwrap()["simbot:77"].role.as_ref().unwrap().dialog.is_none());
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn bot_uses_its_talisman_like_a_player() {
+    // Dương Châu (town menu) and Kiếm Các Tây Nam (training menu, level 20).
+    for (target, level, end) in [
+        ((80, 0, 0), 5, TravelStep::Arrived),
+        ((19, 3102 * 32, 3963 * 32), 20, TravelStep::Arrived),
+        ((19, 3102 * 32, 3963 * 32), 19, TravelStep::NoRoute),
+    ] {
+        let Some(sc) = traveller(&[53, target.0], level, 0) else { return };
+        let target = if target.0 == 80 {
+            let (x, y) = sc.world.revive_positions[&(80, 34)];
+            (80, x, y)
+        } else {
+            target
+        };
+        let bag = crate::simbot::bot_card::make_bot_talismans(&sc.world);
+        sc.with_role_mut("simbot:77", |r| r.stats.bag = bag);
+        let (result, sent) = play_trip(&sc, target);
+        println!("map {}: {:?}", target.0, menu_cmds(&sent));
+        assert_eq!(result, end, "{target:?} level {level}");
+        if end == TravelStep::Arrived {
+            assert_eq!(place_of(&sc, "simbot:77").0, target.0);
+            assert_eq!(menu_cmds(&sent)[0], "useitem");
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn a_training_point_that_nobody_can_reach_is_left_out() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else { return };
+    load_real_maps(&mut sc, &[53]);
+    let (x, y) = (sc.world.spawn_x / 32, sc.world.spawn_y / 32);
+    let good = band(53, x, y);
+    let mut travel = Travel::default();
+    travel.prepare(&sc.world, &[band(53, 1, 1), good.clone(), band(9999, x, y)]);
+    assert_eq!(travel.bands(), [good]);
 }

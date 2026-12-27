@@ -230,7 +230,8 @@ pub struct BlockedOptionRule {
     pub min_value: i32,
 }
 
-/// Level-band mapping to a training map spawn point.
+/// Training area of a level band. `x` and `y` are the coordinates that the scripts give to
+/// `NewWorld` (scene units / 32). The bot travels there like a player.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TrainMapBand {
     pub min_level: u16,

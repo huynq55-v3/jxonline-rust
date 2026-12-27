@@ -11,7 +11,7 @@ use crate::player::PlayerTables;
 use super::adapter;
 
 /// Distance at which the real client stops walking and sends `talk` (`bins/client/src/main.rs`).
-const TALK_REACH: f64 = 220.0;
+pub const TALK_REACH: f64 = 220.0;
 
 /// Commands that a bot may send. All others are refused before they reach the server:
 /// session commands (`login`, `enter`, ...), `addexp`, `warp` and everything of an admin.

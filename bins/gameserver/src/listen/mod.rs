@@ -868,7 +868,7 @@ pub(crate) struct World {
     pub(crate) loaded_worlds: HashMap<i32, (i32, i32)>,
     indoor_worlds: HashSet<i32>,
     /// (world, rev_id) -> (x, y) from `\settings\RevivePos.ini`
-    revive_positions: HashMap<(i32, i32), (i32, i32)>,
+    pub(crate) revive_positions: HashMap<(i32, i32), (i32, i32)>,
     /// world -> first (x, y) entry in `\settings\RevivePos.ini`
     pub(crate) default_revive: HashMap<i32, (i32, i32)>,
     /// Strictly lock `accounts` BEFORE `npcs` BEFORE `ground_items`.
@@ -905,9 +905,9 @@ pub(crate) struct World {
     /// Pending offline unilateral divorces (`offline_spouse_name -> divorcer_name`).
     pub(crate) pending_dismiss_mates: Mutex<HashMap<String, String>>,
     /// (world, cell gx, cell gy) -> trap script ID
-    traps: HashMap<(i32, i32, i32), u32>,
+    pub(crate) traps: HashMap<(i32, i32, i32), u32>,
     /// Pak-style filename hash -> virtual Lua script path
-    trap_scripts: HashMap<u32, String>,
+    pub(crate) trap_scripts: HashMap<u32, String>,
     /// Towns/sects with gate-bounded non-combat safe zones: world_id -> walkable safe cells (gx, gy)
     pub(crate) safe_zones: HashMap<i32, HashSet<(i32, i32)>>,
     /// Trap IDs whose scripts toggle SetFightState(0 <-> 1)

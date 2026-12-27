@@ -1301,6 +1301,12 @@ mod enchase;
 pub use enchase::{describe_item, preview_enchase, run_enchase, EnchaseEnv, EnchaseType, MAX_EXTRA, RESULT_UNKNOWN};
 
 mod api;
+
+/// Travel tables for the map graph of simbots.
+#[cfg(feature = "simbot")]
+pub(crate) mod travel_tables {
+    pub(crate) use super::api::world::station_stops;
+}
 use api::*;
 pub use api::dialog::strip_describe_tags;
 

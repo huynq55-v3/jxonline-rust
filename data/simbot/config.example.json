@@ -25,7 +25,7 @@
     { "min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200 },
     { "min_level": 20, "max_level": 49, "world": 78, "x": 1580, "y": 3240 },
     { "min_level": 50, "max_level": 79, "world": 37, "x": 1700, "y": 3100 },
-    { "min_level": 80, "max_level": 150, "world": 225, "x": 1520, "y": 3300 }
+    { "min_level": 80, "max_level": 150, "world": 224, "x": 1622, "y": 3118 }
   ],
   "stalls": {
     "enabled": true,
