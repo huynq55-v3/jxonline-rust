@@ -13,6 +13,7 @@ use crate::player::{is_trap_skill, CharacterStats, MoveState, PlayerTables, Skil
 
 use super::client::ServerLine;
 use super::client::TALK_REACH;
+use super::quest::Quests;
 use super::shop::{self, Counter, Errand, Shops, Want};
 use super::travel::{band_place, is_open, Travel, TravelStep};
 use super::walk::{WalkStep, Walker};
@@ -144,6 +145,8 @@ struct Mind {
     /// Map where it is at its training place. A town trip sets it to 0.
     settled: i32,
     pause_until: u64,
+    /// The last thing that it earned while it trains, when, and how often it was stuck since then.
+    gain: Option<((i32, i32), u64, u8)>,
 }
 
 /// Living places of the monsters: map -> places in the list of the server.
@@ -181,6 +184,7 @@ impl Herd {
 /// Walking, travel and memory of all bots.
 #[derive(Default)]
 pub struct Life {
+    pub quests: Quests,
     pub walker: Walker,
     pub travel: Travel,
     minds: HashMap<u32, Mind>,
@@ -205,6 +209,7 @@ impl Life {
     pub fn prepare(&mut self, world: &World, train_maps: &[TrainMapBand]) {
         self.travel.prepare(world, train_maps);
         self.shops.get_or_insert_with(|| Shops::build(world));
+        self.quests.prepare(world);
     }
 
     pub fn start_tick(&mut self, scene: &Scene) {
@@ -237,12 +242,15 @@ impl Life {
 
     pub fn forget(&mut self, bot: u32) {
         self.minds.remove(&bot);
+        self.quests.forget(bot);
+        self.travel.stop(bot);
     }
 
     /// The server refused `cmd`.
     pub fn refused(&mut self, bot: u32, cmd: &str, failure: &str, now: u64) {
         self.walker.refused(bot, cmd, failure);
         let mut words = cmd.split_whitespace();
+        self.quests.refused(bot, words.clone().next().unwrap_or(""), failure);
         let (verb, id) = (words.next(), words.next().and_then(|v| v.parse::<u32>().ok()));
         match (verb, id) {
             // For example a full bag.
@@ -272,6 +280,8 @@ impl Life {
             Self::keep_stall,
             Self::pause,
             Self::drink,
+            Self::quest,
+            Self::watch_training,
             Self::go_shopping,
             Self::close_menus,
             Self::rest,
@@ -336,7 +346,7 @@ impl Life {
     }
 
     /// Go to a shop when medicine, bag or gear needs it: sell, repair, buy, and close the shop.
-    fn go_shopping(&mut self, scene: &Scene, me: &mut Me) -> Act {
+    pub fn go_shopping(&mut self, scene: &Scene, me: &mut Me) -> Act {
         let id = me.bot.bot_id;
         let mind = self.minds.entry(id).or_default();
         if mind.errand.is_none() {
@@ -360,8 +370,7 @@ impl Life {
         }
     }
 
-    /// Start a trip for a quest item.
-    #[allow(dead_code)] // The quests are the caller.
+    /// Start a trip to a shop for a quest.
     pub fn start_errand(&mut self, bot: u32, want: Want) {
         let mind = self.minds.entry(bot).or_default();
         mind.errand = Some(Errand::new(want));
@@ -514,21 +523,67 @@ impl Life {
 
     fn travel_to_training(&mut self, scene: &Scene, me: &mut Me) -> Act {
         let id = me.bot.bot_id;
-        let trip = jx_simbot::select_train_map(me.role.stats.level.max(1) as u16, scene.bands)
-            .map(|b| (b, band_place(b)))
-            .filter(|(b, (_, x, y))| {
-                // After a visit to the town part of the same map too.
-                let in_town = me.role.stats.fight_state == 0 && scene_dist(me.role.x, me.role.y, *x, *y) > FAR_FROM_BAND;
-                let settled = self.minds.get(&id).is_some_and(|m| m.settled == me.role.world);
-                b.world != me.role.world || (in_town && !settled) || self.travel.is_travelling(id)
-            });
-        let Some((_, (map, x, y))) = trip else {
+        let quest = self.quests.hunt_at(id);
+        let band = || jx_simbot::select_train_map(me.role.stats.level.max(1) as u16, scene.bands).map(band_place);
+        let trip = quest.or_else(band).filter(|(map, x, y)| {
+            // After a visit to the town part of the same map too.
+            let in_town = me.role.stats.fight_state == 0 && scene_dist(me.role.x, me.role.y, *x, *y) > FAR_FROM_BAND;
+            let settled = self.minds.get(&id).is_some_and(|m| m.settled == me.role.world);
+            *map != me.role.world || (in_town && !settled) || self.travel.is_travelling(id)
+        });
+        let Some((map, x, y)) = trip else {
             self.minds.entry(id).or_default().settled = me.role.world;
             return Act::Pass;
         };
         // Each bot has its own place in the area.
-        let (x, y) = spread_spawn_pos(x, y, id as usize);
-        self.go_to(scene, me, (map, x, y))
+        let (x, y) = if quest.is_some() { (x, y) } else { spread_spawn_pos(x, y, id as usize) };
+        let act = self.go_to(scene, me, (map, x, y));
+        if act == Act::Pass && quest.is_some() && me.role.world != map {
+            self.quests.no_way(id);
+            return Act::Wait;
+        }
+        act
+    }
+
+    pub fn shops(&self) -> &Shops {
+        self.shops.as_ref().expect("prepared")
+    }
+
+    /// Sitting to get life back, or on the way to a shop.
+    pub fn is_busy(&self, bot: u32) -> bool {
+        self.minds.get(&bot).is_some_and(|m| m.resting || m.errand.is_some())
+    }
+
+    /// The bot left its training place.
+    pub fn unsettle(&mut self, bot: u32) {
+        let mind = self.minds.entry(bot).or_default();
+        (mind.settled, mind.prey) = (0, None);
+    }
+
+    /// A place on `map` with monsters that fit the level of the bot.
+    pub fn hunting_ground(&self, scene: &Scene, me: &Me, map: i32) -> Option<(i32, i32, i32)> {
+        let level = me.role.stats.level;
+        let mix = |id: u32| (id ^ me.bot.bot_id).wrapping_mul(2_654_435_761);
+        self.herd
+            .on_map(map, scene.npcs)
+            .filter(|(_, n)| n.elite < 2 && i32::from(n.level) <= level + 10)
+            .min_by_key(|(_, n)| ((i32::from(n.level) - level).abs() / 5, mix(n.id)))
+            .map(|(_, n)| (map, n.x, n.y))
+    }
+
+    /// `Some(n)`: for the `n`-th time in a row `mark` did not change for `limit` ticks.
+    pub fn no_gain(&mut self, bot: u32, mark: (i32, i32), busy: bool, now: u64, limit: u64) -> Option<u8> {
+        let gain = &mut self.minds.entry(bot).or_default().gain;
+        if busy || gain.is_none_or(|g| g.0 != mark) {
+            *gain = Some((mark, now, 0));
+            return None;
+        }
+        let (_, since, times) = gain.as_mut().expect("checked above");
+        if now <= *since + limit {
+            return None;
+        }
+        (*since, *times) = (now, *times + 1);
+        Some(*times)
     }
 
     /// One step of a trip, also to another map. `Pass`: the bot is there, or there is no route.

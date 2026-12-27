@@ -189,7 +189,10 @@ impl Errand {
                     let name = callback.trim_start_matches('#').split('(').next().unwrap_or("").trim();
                     store.lead.contains(name)
                 };
-                match options.iter().position(|(_, callback)| leads(callback)) {
+                // `DailogClass` (the blacksmiths of the cities) hides the name of the function.
+                let hidden = |label: &str| label.trim() == "Giao dịch" && store.lead.contains("yes");
+                let by_name = options.iter().position(|(_, callback)| leads(callback));
+                match by_name.or_else(|| options.iter().position(|(label, _)| hidden(label))) {
                     Some(i) => Counter::Cmd(format!("choose {i}")),
                     None => Counter::Refused,
                 }

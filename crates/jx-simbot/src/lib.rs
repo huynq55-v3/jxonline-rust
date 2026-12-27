@@ -4,6 +4,7 @@
 //! and bot data models isolated from `gameserver` and `goddess`.
 
 pub mod chat;
+pub mod chatter;
 pub mod config;
 pub mod economy;
 pub mod events;
@@ -13,9 +14,10 @@ pub mod schedule;
 pub mod store;
 
 pub use chat::{ChatContext, ChatVars, TemplateChatEngine};
+pub use chatter::{ChatEventsConfig, EventChat, News};
 pub use config::{
-    ActivitiesConfig, ArchetypeConfig, BlockedOptionRule, ConfigError, EconomyConfig,
-    GoldenBossConfig, PldConfig, SimbotConfig, StallAnchor, StallCatalogItem, StallsConfig,
+    ActivitiesConfig, ArchetypeConfig, BlockedOptionRule, ConfigError, DaTauConfig, EconomyConfig,
+    GoldenBossConfig, PldConfig, QuestsConfig, SimbotConfig, StallAnchor, StallCatalogItem, StallsConfig,
     TongKimConfig, TrainMapBand,
 };
 pub use economy::{

@@ -7,9 +7,11 @@ pub mod adapter;
 pub mod birth;
 pub mod bot_card;
 pub mod client;
+mod da_tau;
 pub mod gear;
 pub mod life;
 pub mod observe;
+mod quest;
 mod shop;
 pub mod social;
 pub mod stall;
@@ -23,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jx_simbot::{
     circadian_target, classify_lod, utc_day_index, ActivityKind, BotProfile, BotSnapshot,
-    ChatContext, ChatVars, Event, EventKind, EventLog, FileSimbotStore, LodCounts, LodTier, Reason,
+    ChatContext, ChatVars, Event, EventChat, EventKind, EventLog, FileSimbotStore, LodCounts, LodTier, News, Reason,
     SimbotConfig, SimbotStore, TemplateChatEngine,
 };
 
@@ -72,6 +74,7 @@ pub struct SimbotHost {
     #[cfg(test)]
     trades: Vec<(String, i32)>,
     events: EventLog,
+    chatter: EventChat,
     seen: HashMap<u32, observe::Seen>,
     /// Commands that a test adds to the next tick, as `(rank, command)`.
     #[cfg(test)]
@@ -175,6 +178,7 @@ impl SimbotHost {
             #[cfg(test)]
             trades: Vec::new(),
             events,
+            chatter: EventChat::default(),
             seen: HashMap::new(),
             #[cfg(test)]
             test_cmds: Vec::new(),
@@ -257,11 +261,14 @@ impl SimbotHost {
             self.ensure_profiles(world, desired_online);
         }
 
+        let now_unix = unix_now();
+        let is_ready = |b: &&BotProfile| b.quests.wait_until.get(quest::OFFLINE).is_none_or(|t| now_unix >= *t);
         let desired_keys: HashSet<String> = self
             .snapshot
             .bots
             .iter()
             .take(desired_online)
+            .filter(is_ready)
             .map(|b| format!("{BOT_ACCOUNT_PREFIX}{}", b.bot_id))
             .collect();
 
@@ -276,6 +283,7 @@ impl SimbotHost {
             .bots
             .iter()
             .take(desired_online)
+            .filter(is_ready)
             .filter(|b| {
                 let k = format!("{BOT_ACCOUNT_PREFIX}{}", b.bot_id);
                 !self.spawned_accounts.contains(&k)
@@ -292,15 +300,17 @@ impl SimbotHost {
             self.snapshot.bots.iter_mut().filter(|b| to_remove.contains(&account_of(b))),
         );
         self.dirty = true;
+        let tick = world.frames.load(std::sync::atomic::Ordering::Relaxed);
         let reason = match (self.config.enabled, self.load_limit) {
             (false, _) => Reason::Gm,
             (true, Some(_)) => Reason::Overload,
             (true, None) => Reason::Schedule,
         };
         for bot in self.snapshot.bots.iter().filter(|b| to_remove.contains(&account_of(b))) {
+            let reason = if is_ready(&bot) { reason } else { Reason::StuckAgain };
             self.seen.remove(&bot.bot_id);
             self.life.forget(bot.bot_id);
-            self.events.push(event_of(bot, world, EventKind::Offline, Some(reason), String::new()));
+            self.events.push(event_of(bot, tick, EventKind::Offline, Some(reason), String::new()));
         }
         let mut removed_broadcasts = Vec::new();
         let mut accounts = world.accounts.lock().expect("accounts");
@@ -422,15 +432,28 @@ impl SimbotHost {
     }
 
     /// Compare each online bot with its last look, and log the news.
-    fn observe(&mut self, world: &World) {
+    fn observe(&mut self, world: &World, now: u64) {
         let accounts = world.accounts.lock().expect("accounts");
         for bot in &mut self.snapshot.bots {
             let Some(role) = accounts.get(&account_of(bot)).and_then(|a| a.role.as_ref()) else { continue };
             bot.level = role.stats.level.max(1) as u16;
             (bot.world, bot.x, bot.y) = (role.world, role.x, role.y);
             for (kind, detail) in self.seen.entry(bot.bot_id).or_default().look(role) {
-                self.events.push(event_of(bot, world, kind, None, detail));
+                let news = News { level: bot.level, cash: role.stats.cash, what: detail.clone(), reason: None };
+                self.events.push(event_of(bot, now, kind, None, detail));
+                self.chatter.push(bot.bot_id, kind, news, now);
             }
+        }
+    }
+
+    /// Log the news about quests. Some of it goes to the world channel.
+    fn tell_quests(&mut self, now: u64) {
+        for event in std::mem::take(&mut self.life.quests.news) {
+            let cash = self.snapshot.bots.iter().find(|b| b.bot_id == event.bot).map_or(0, |b| b.cash);
+            let what = event.quest.as_deref().map_or("luyện cấp", quest::title).to_string();
+            let news = News { level: event.level, cash, what, reason: event.reason };
+            self.chatter.push(event.bot, event.event, news, now);
+            self.events.push(event);
         }
     }
 
@@ -476,6 +499,7 @@ impl SimbotHost {
             let teams = accounts.iter().filter_map(|(k, a)| Some((k.clone(), a.role.as_ref()?.team_id))).filter(|t| t.1 != 0).collect();
             let scene = Scene { world, now, cfg: &self.config, bands: &bands, teams: &teams, npcs: &npcs, ground: &ground };
             self.life.start_tick(&scene);
+            self.life.quests.start_tick(self.snapshot.bots.iter().filter(|b| b.quests.active.is_some()).count());
             for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
                 let tier = classify_lod(bot.world, rank, desired_online, &real_worlds);
                 counts.record(tier);
@@ -501,6 +525,13 @@ impl SimbotHost {
             }
         }
         self.last_lod = counts;
+        self.tell_quests(now);
+        if let Some((id, line)) = self.chatter.next(&self.config.chat_events, now) {
+            let who = self.snapshot.bots.iter().enumerate().find(|(_, b)| b.bot_id == id);
+            if let Some((rank, key)) = who.map(|(rank, b)| (rank, account_of(b))).filter(|w| self.spawned_accounts.contains(&w.1)) {
+                bot_cmds.push(PlannedCommand { rank, key, cmd: format!("say all {line}") });
+            }
+        }
         #[cfg(test)]
         for (rank, cmd) in self.test_cmds.drain(..) {
             let key = format!("{BOT_ACCOUNT_PREFIX}{}", self.snapshot.bots[rank].bot_id);
@@ -570,7 +601,7 @@ impl SimbotHost {
             }
         }
 
-        self.observe(world);
+        self.observe(world, now);
         self.autosave(world, now);
     }
 }
@@ -580,11 +611,11 @@ fn unix_now() -> u64 {
 }
 
 /// A log line about `bot`, at the place where it is now.
-fn event_of(bot: &BotProfile, world: &World, event: EventKind, reason: Option<Reason>, detail: String) -> Event {
+fn event_of(bot: &BotProfile, tick: u64, event: EventKind, reason: Option<Reason>, detail: String) -> Event {
     let quest = bot.quests.active.as_ref();
     Event {
         ts: unix_now(),
-        tick: world.frames.load(std::sync::atomic::Ordering::Relaxed),
+        tick,
         bot: bot.bot_id,
         name: bot.name.clone(),
         level: bot.level,
@@ -695,6 +726,61 @@ pub fn emit_random_global_chat(
         }
     }
     format!("ok simbot say delivered={delivered} line=\"{line}\"")
+}
+
+/// `simbot quest ...`: show, start and stop quests. A started quest skips the rules of the config
+/// and the waiting time, never those of the script.
+fn quest_command(host: &mut SimbotHost, words: &[&str]) -> String {
+    const USAGE: &str = "fail usage: simbot quest status | log <bot> | <bot> <quest> | <bot> stop";
+    let now = unix_now();
+    let find = |bots: &[BotProfile], name: &str| {
+        bots.iter().position(|b| b.name.eq_ignore_ascii_case(name) || b.bot_id.to_string() == name)
+    };
+    match *words {
+        [] | ["status"] => {
+            let mut out = String::new();
+            let mut active = 0;
+            for bot in &host.snapshot.bots {
+                if let Some(q) = &bot.quests.active {
+                    active += 1;
+                    let minutes = now.saturating_sub(q.started_unix) / 60;
+                    out += &format!("\nmsg {} {} bước {} {minutes} phút", bot.name, q.id, q.step);
+                }
+            }
+            let waiting = host.snapshot.bots.iter().filter(|b| b.quests.wait_until.values().any(|t| *t > now)).count();
+            let done: u32 = host.snapshot.bots.iter().flat_map(|b| b.quests.today.values()).sum();
+            format!("ok simbot quest active={active} max={} waiting={waiting} today={done}{out}", host.config.quests.max_concurrent)
+        }
+        ["log", name] => {
+            let Some(i) = find(&host.snapshot.bots, name) else { return format!("fail bot_not_found {name}") };
+            let bot = &host.snapshot.bots[i];
+            let lines: Vec<_> = host.events.recent(bot.bot_id).filter_map(|e| serde_json::to_string(e).ok()).map(|l| format!("\nmsg {l}")).collect();
+            format!("ok simbot quest log {} lines={}{}", bot.name, lines.len(), lines.concat())
+        }
+        [name, action] => {
+            let Some(i) = find(&host.snapshot.bots, name) else { return format!("fail bot_not_found {name}") };
+            let bot = &mut host.snapshot.bots[i];
+            if !host.spawned_accounts.contains(&account_of(bot)) {
+                return format!("fail bot_offline {}", bot.name);
+            }
+            if action == "stop" {
+                let Some(quest) = bot.quests.active.as_ref().map(|q| q.id.clone()) else { return format!("fail no_quest {}", bot.name) };
+                let event = Event { reason: Some(Reason::Gm), ..event_of(bot, 0, EventKind::QuestCancel, None, String::new()) };
+                host.events.push(event);
+                host.life.force_quest(bot, None);
+                bot.quests.wait_until.insert(quest.clone(), now + host.config.quests.wait_hours * 3600);
+                host.dirty = true;
+                return format!("ok simbot quest stop {} {quest}", bot.name);
+            }
+            if !host.life.quests.exists(action) {
+                return format!("fail unknown_quest {action}");
+            }
+            host.life.force_quest(bot, Some(action));
+            host.dirty = true;
+            format!("ok simbot quest start {} {action}", bot.name)
+        }
+        _ => USAGE.to_string(),
+    }
 }
 
 /// Handle a GM `simbot <subcmd>` command (also exposed via the Unix admin socket).
@@ -958,6 +1044,7 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
                 bot.name, outcome.decision, outcome.chat_line
             )
         }
+        "quest" => quest_command(host, &parts.collect::<Vec<_>>()),
         "reset-db" => {
             host.despawn_all(world);
             host.snapshot = BotSnapshot::default();
@@ -970,7 +1057,7 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
             format!("ok simbot reset-db {}", host.status_line())
         }
         "help" => {
-            "ok simbot cmds: status reload count <N> on off say [ctx] gather [N] scatter where inspect <name> ledger scam-test <player> reset-db help".to_string()
+            "ok simbot cmds: status reload count <N> on off say [ctx] gather [N] scatter where inspect <name> ledger scam-test <player> reset-db quest [status | log <bot> | <bot> <quest> | <bot> stop] help".to_string()
         }
         other => format!("fail unknown_simbot_cmd {other}"),
     }
@@ -978,6 +1065,8 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
 
 #[cfg(test)]
 mod tests {
+    mod quests;
+
     use super::*;
     use std::fs;
 
@@ -1105,6 +1194,7 @@ mod tests {
             overload_ms: 0.0,
             train_maps,
             stalls: jx_simbot::StallsConfig { enabled: false, ..Default::default() },
+            quests: jx_simbot::QuestsConfig { enabled: false, ..Default::default() },
             ..Default::default()
         };
         let path = dir.join("config.json");
@@ -1747,11 +1837,13 @@ mod tests {
         });
         let cash = with_bot(&world, 1, |r| r.stats.cash);
         let sent = |world: &World| world.simbot.lock().unwrap().as_ref().unwrap().tally.clone();
-        let before = sent(&world);
+        // It may talk.
+        let quiet = |world: &World| sent(world).into_iter().filter(|(cmd, _)| cmd != "say").collect::<Vec<_>>();
+        let before = quiet(&world);
         for _ in 0..18 * 7 {
             play(&world, &mut fx);
         }
-        assert_eq!(sent(&world), before, "a dead bot sends nothing");
+        assert_eq!(quiet(&world), before, "a dead bot sends nothing");
         let alive = play_until(&world, 10, || with_bot(&world, 1, |r| !r.stats.is_dead()));
         assert!(alive.is_some());
         assert_ne!(with_bot(&world, 1, |r| r.world), 224);
@@ -1794,7 +1886,7 @@ mod tests {
         for file in fs::read_dir(folder).unwrap() {
             let path = file.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
-            if name == "birth.rs" {
+            if name == "birth.rs" || path.is_dir() {
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap();

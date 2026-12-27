@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::chatter::ChatEventsConfig;
 use crate::events::EventLogConfig;
 
 /// Validation or I/O error returned when loading or validating simbot configuration.
@@ -60,6 +61,8 @@ pub struct SimbotConfig {
     /// A bot in a PK mode may attack a monster that fights another player.
     pub allow_ks_in_pk: bool,
     pub event_log: EventLogConfig,
+    pub chat_events: ChatEventsConfig,
+    pub quests: QuestsConfig,
     pub economy: EconomyConfig,
     pub train_maps: Vec<TrainMapBand>,
     pub stalls: StallsConfig,
@@ -82,6 +85,8 @@ impl Default for SimbotConfig {
             overload_ms: 25.0,
             allow_ks_in_pk: false,
             event_log: EventLogConfig::default(),
+            chat_events: ChatEventsConfig::default(),
+            quests: QuestsConfig::default(),
             economy: EconomyConfig::default(),
             train_maps: Vec::new(),
             stalls: StallsConfig::default(),
@@ -151,12 +156,58 @@ impl SimbotConfig {
                 self.overload_ms
             )));
         }
+        if self.quests.stuck_minutes == 0 || self.quests.da_tau.types.iter().any(|t| !(1..=6).contains(t)) {
+            return Err(ConfigError::Invalid("quests.stuck_minutes must be > 0 and quests.da_tau.types within 1..=6".to_string()));
+        }
         self.economy.validate()?;
         for band in &self.train_maps {
             band.validate()?;
         }
         self.stalls.validate()?;
         Ok(())
+    }
+}
+
+/// Real quests that bots do by themselves. The Lua scripts still decide who may take a quest.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct QuestsConfig {
+    pub enabled: bool,
+    /// Bots with a quest at the same time.
+    pub max_concurrent: usize,
+    /// A bot without progress for this time is stuck.
+    pub stuck_minutes: u64,
+    /// A stuck bot leaves the quest alone for this time.
+    pub wait_hours: u64,
+    /// A bot that is stuck again while it trains is offline for this time.
+    pub offline_minutes: u64,
+    pub da_tau: DaTauConfig,
+}
+
+impl Default for QuestsConfig {
+    fn default() -> Self {
+        Self { enabled: true, max_concurrent: 30, stuck_minutes: 10, wait_hours: 6, offline_minutes: 60, da_tau: DaTauConfig::default() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DaTauConfig {
+    pub enabled: bool,
+    pub min_level: u16,
+    /// Silver that a bot needs to start.
+    pub min_cash: i32,
+    /// Tasks of one bot on one day, with those that it gave back.
+    pub daily_max: u32,
+    /// A bot gives a task back after this time.
+    pub limit_minutes: u64,
+    /// 1 buy, 2 find, 3 show an item, 4 maps, 5 EXP, 6 fragments. Other types are given back.
+    pub types: Vec<u8>,
+}
+
+impl Default for DaTauConfig {
+    fn default() -> Self {
+        Self { enabled: true, min_level: 20, min_cash: 5000, daily_max: 20, limit_minutes: 45, types: vec![1, 2, 3, 4, 5, 6] }
     }
 }
 
