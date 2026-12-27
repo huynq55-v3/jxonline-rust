@@ -9,6 +9,7 @@
   "background_decision_ticks": 9,
   "save_interval_ticks": 5400,
   "overload_ms": 25.0,
+  "allow_ks_in_pk": false,
   "event_log": { "enabled": true, "max_bytes": 52428800, "keep_files": 5 },
   "economy": {
     "scam_confirm_chance": 0.05,

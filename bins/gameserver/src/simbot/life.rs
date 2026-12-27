@@ -48,6 +48,8 @@ pub struct Scene<'a> {
     pub cfg: &'a SimbotConfig,
     /// Training areas that can be reached.
     pub bands: &'a [TrainMapBand],
+    /// Account -> team, for all people in a team.
+    pub teams: &'a HashMap<String, u32>,
     pub npcs: &'a [NpcInstance],
     pub ground: &'a [GroundItem],
 }
@@ -180,6 +182,11 @@ impl Life {
     pub fn start_tick(&mut self, scene: &Scene) {
         self.no_way.retain(|_, until| *until > scene.now);
         self.herd.refresh(scene.npcs, scene.now);
+    }
+
+    #[cfg(test)]
+    pub fn prey_of(&self, bot: u32) -> Option<u32> {
+        self.minds.get(&bot)?.prey.map(|p| p.id)
     }
 
     /// What the bots do now, for the load test.
@@ -397,7 +404,7 @@ impl Life {
         let mind = self.minds.entry(id).or_default();
         let prey = mind.prey.take().filter(|p| {
             let same = scene.npcs.get(p.index).filter(|n| n.id == p.id && n.world == me.role.world);
-            same.is_some_and(is_alive) && !self.no_way.contains_key(&(id, Target::Npc(p.id)))
+            same.is_some_and(|n| is_alive(n) && may_attack(scene, me, n)) && !self.no_way.contains_key(&(id, Target::Npc(p.id)))
         });
         let Some(mut prey) = prey.or_else(|| self.choose_prey(scene, me)) else { return Act::Pass };
         let foe = &scene.npcs[prey.index];
@@ -441,7 +448,7 @@ impl Life {
         self.herd
             .on_map(map, scene.npcs)
             // Alone, a player leaves Hoàng Kim bosses.
-            .filter(|(_, n)| n.elite < 2)
+            .filter(|(_, n)| n.elite < 2 && may_attack(scene, me, n))
             .filter(|(_, n)| self.herd.claims.get(&n.id).is_none_or(|c| c.0 == id || c.1 <= scene.now))
             .map(|(i, n)| (score(n), i, n))
             .filter(|(_, _, n)| !self.no_way.contains_key(&(id, Target::Npc(n.id))))
@@ -464,6 +471,14 @@ impl Life {
         let y = (me.role.y + (14.0 * angle.sin()) as i32).clamp(ay - 96, ay + 96);
         Act::Cmd(format!("move {x} {y} walk"))
     }
+}
+
+/// A monster that fights somebody else belongs to them, unless they are in the team of the bot.
+fn may_attack(scene: &Scene, me: &Me, foe: &NpcInstance) -> bool {
+    let Some(owner) = foe.aggro.as_deref().filter(|o| *o != me.key) else { return true };
+    let team = me.role.team_id;
+    let mate = team != 0 && scene.teams.get(owner) == Some(&team);
+    mate || (scene.cfg.allow_ks_in_pk && me.role.stats.pk_mode != 0)
 }
 
 fn near_enough(me: &Me, foe: &NpcInstance, range: f64) -> bool {

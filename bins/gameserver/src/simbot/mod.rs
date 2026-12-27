@@ -467,7 +467,8 @@ impl SimbotHost {
             let mut accounts = world.accounts.lock().expect("accounts");
             let npcs = world.npcs.lock().expect("npcs");
             let ground = world.ground_items.lock().expect("ground_items");
-            let scene = Scene { world, now, cfg: &self.config, bands: &bands, npcs: &npcs, ground: &ground };
+            let teams = accounts.iter().filter_map(|(k, a)| Some((k.clone(), a.role.as_ref()?.team_id))).filter(|t| t.1 != 0).collect();
+            let scene = Scene { world, now, cfg: &self.config, bands: &bands, teams: &teams, npcs: &npcs, ground: &ground };
             self.life.start_tick(&scene);
             for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
                 let tier = classify_lod(bot.world, rank, desired_online, &real_worlds);
@@ -1578,6 +1579,59 @@ mod tests {
             assert!(fit.count() >= 50, "map {} has few monsters for level {}", band.world, band.min_level);
         }
         drop(npcs);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Bots leave the monsters that fight other people (#629).
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn a_bot_alone_leaves_the_monster_of_another_player() {
+        let (world, dir) = training_world("ks", 1, &[(20, 49, 78, 1580, 3240)], &[78]);
+        tick(&world, 0);
+        let mut fx = crate::listen::NpcFx::default();
+        // Three equal monsters at 100, 150 and 200 units, and the choice of the bot between them.
+        let setup = |owner: &str, team: u32, pk: u8, allow: bool| -> Option<u32> {
+            let mut other = build_role(&world, &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()), None);
+            (other.is_simbot, other.team_id, other.world) = (false, 7, 78);
+            let at = {
+                let mut accounts = world.accounts.lock().unwrap();
+                accounts.insert("real_acc".into(), Account { password: "x".into(), role: Some(other), active_session: Some(1) });
+                let r = accounts.get_mut("simbot:1").unwrap().role.as_mut().unwrap();
+                (r.team_id, r.stats.pk_mode) = (team, pk);
+                (r.x, r.y)
+            };
+            {
+                let mut npcs = world.npcs.lock().unwrap();
+                let model = npcs.iter().find(|n| n.kind == 0 && n.world == 78).unwrap().clone();
+                npcs.retain(|n| n.kind != 0);
+                for (id, dx) in [(501, 100), (502, 150), (503, 200)] {
+                    let mut n = model.clone();
+                    (n.id, n.x, n.y, n.world, n.aggro, n.elite, n.level) = (id, at.0 + dx, at.1, 78, None, 0, 20);
+                    if id == 501 {
+                        n.aggro = (!owner.is_empty()).then(|| owner.to_string());
+                    }
+                    npcs.push(n);
+                }
+            }
+            let mut guard = world.simbot.lock().unwrap();
+            let host = guard.as_mut().unwrap();
+            host.config.allow_ks_in_pk = allow;
+            host.life = Life::default();
+            drop(guard);
+            let now = world.frames.fetch_add(2, std::sync::atomic::Ordering::Relaxed) + 2;
+            tick(&world, now - now % 2 + 1);
+            let guard = world.simbot.lock().unwrap();
+            guard.as_ref().unwrap().life.prey_of(1)
+        };
+        assert_eq!(setup("", 0, 0, false), Some(501), "free: the nearest one");
+        assert_eq!(setup("simbot:1", 0, 0, false), Some(501), "its own monster");
+        assert_eq!(setup("real_acc", 0, 0, false), Some(502), "the next one");
+        assert_eq!(setup("real_acc", 8, 0, false), Some(502), "another team");
+        assert_eq!(setup("real_acc", 7, 0, false), Some(501), "the same team");
+        assert_eq!(setup("real_acc", 0, 1, false), Some(502));
+        assert_eq!(setup("real_acc", 0, 0, true), Some(502), "only in a PK mode");
+        assert_eq!(setup("real_acc", 0, 1, true), Some(501));
+        play(&world, &mut fx);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -57,6 +57,8 @@ pub struct SimbotConfig {
     pub save_interval_ticks: u64,
     /// When the bots need more milliseconds per tick than this, some go offline. 0 = no limit.
     pub overload_ms: f64,
+    /// A bot in a PK mode may attack a monster that fights another player.
+    pub allow_ks_in_pk: bool,
     pub event_log: EventLogConfig,
     pub economy: EconomyConfig,
     pub train_maps: Vec<TrainMapBand>,
@@ -78,6 +80,7 @@ impl Default for SimbotConfig {
             background_decision_ticks: 9,
             save_interval_ticks: 5400,
             overload_ms: 25.0,
+            allow_ks_in_pk: false,
             event_log: EventLogConfig::default(),
             economy: EconomyConfig::default(),
             train_maps: Vec::new(),
