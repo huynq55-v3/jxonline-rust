@@ -406,7 +406,7 @@ mod tests {
         .unwrap();
         let world = new_simbot_test_world(SimbotHost::from_config_path(cfg));
         for (n, acct) in ["gm", "player1"].into_iter().enumerate() {
-            let mut role = SimbotHost::build_role(
+            let mut role = crate::simbot::birth::build_role(
                 &world,
                 &jx_simbot::BotProfile::new(900 + n as u32, acct.into(), "d".into(), "wudang".into()),
             );
@@ -569,7 +569,7 @@ mod tests {
         for n in 0..20 {
             let mut role = world.accounts.lock().unwrap().get_mut("player1").unwrap().role.take().unwrap();
             role.world = 78;
-            let clone = SimbotHost::build_role(
+            let clone = crate::simbot::birth::build_role(
                 &world,
                 &jx_simbot::BotProfile::new(950 + n, format!("p{n}"), "d".into(), "wudang".into()),
             );

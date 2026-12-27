@@ -1,7 +1,9 @@
 //! Core persistent and runtime data models for simbots.
 //! Reuses `ItemData` and `SkillData` directly from `jx-role`.
 
-use jx_role::{ItemData, SkillData};
+use std::collections::BTreeMap;
+
+use jx_role::{RoleData, SkillData};
 use serde::{Deserialize, Serialize};
 
 /// Simulation fidelity tier assigned per bot based on real-player presence.
@@ -55,6 +57,30 @@ pub struct BotStallConfig {
     pub greeting: String,
 }
 
+fn first_level() -> u16 {
+    1
+}
+
+/// The quest that a bot does now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActiveQuest {
+    pub id: String,
+    #[serde(default)]
+    pub step: String,
+    pub started_unix: u64,
+}
+
+/// Quest plans of a bot. The quest variables themselves are in `RoleData::tasks`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct BotQuests {
+    pub active: Option<ActiveQuest>,
+    /// Quest ID -> Unix time until which the bot leaves it alone.
+    pub wait_until: BTreeMap<String, u64>,
+    /// Counters of today, for example `da_tau.done`.
+    pub today: BTreeMap<String, u32>,
+}
+
 /// Persistent bot record stored inside `data/simbot/bots.json`.
 /// Completely isolated from `goddess`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -62,19 +88,29 @@ pub struct BotProfile {
     pub bot_id: u32,
     pub name: String,
     pub archetype: String,
-    pub level: u16,
-    pub exp: u64,
+    /// Faction that the bot gets when its character is created.
     pub faction: String,
+    /// The whole character, in the save format of a player. `None` until it is created.
+    #[serde(default)]
+    pub role: Option<Box<RoleData>>,
+    #[serde(default)]
+    pub quests: BotQuests,
+    // Copies of the live character for decisions and GM commands. Files of version 1 have only
+    // these; version 2 does not write them.
+    #[serde(default = "first_level", skip_serializing)]
+    pub level: u16,
+    #[serde(default, skip_serializing)]
+    pub exp: u64,
+    #[serde(default, skip_serializing)]
     pub cash: i32,
+    #[serde(default, skip_serializing)]
     pub world: i32,
+    #[serde(default, skip_serializing)]
     pub x: i32,
+    #[serde(default, skip_serializing)]
     pub y: i32,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub skills: Vec<SkillData>,
-    #[serde(default)]
-    pub equip: Vec<ItemData>,
-    #[serde(default)]
-    pub bag: Vec<ItemData>,
     #[serde(default)]
     pub home_stall: Option<BotStallConfig>,
     #[serde(default)]
@@ -94,22 +130,38 @@ impl BotProfile {
             bot_id,
             name,
             archetype,
+            faction,
+            role: None,
+            quests: BotQuests::default(),
             level: 1,
             exp: 0,
-            faction,
             cash: 0,
             world: 53,
             x: 1600,
             y: 3200,
             skills: Vec::new(),
-            equip: Vec::new(),
-            bag: Vec::new(),
             home_stall: None,
             state: ActivityKind::IdleTown,
             grudges: Vec::new(),
             daily_silver_out: 0,
             daily_reset_day: 0,
         }
+    }
+
+    /// Save the character and refresh the copies.
+    pub fn set_role(&mut self, role: RoleData) {
+        self.role = Some(Box::new(role));
+        self.read_role();
+    }
+
+    /// Fill the copies from the saved character.
+    pub fn read_role(&mut self) {
+        let Some(r) = &self.role else { return };
+        self.level = r.level.max(1) as u16;
+        self.exp = r.exp.max(0) as u64;
+        self.cash = r.cash;
+        (self.world, self.x, self.y) = (r.world, r.x, r.y);
+        self.skills = r.skills.clone();
     }
 
     /// Drop expired grudges and return whether `player_name` is currently blocked.
@@ -138,6 +190,7 @@ impl BotProfile {
     pub fn reset_daily_if_needed(&mut self, today_day: u32) -> bool {
         if self.daily_reset_day != today_day {
             self.daily_silver_out = 0;
+            self.quests.today.clear();
             self.daily_reset_day = today_day;
             return true;
         }
@@ -177,9 +230,9 @@ pub enum LedgerKind {
 }
 
 /// Root snapshot stored in `data/simbot/bots.json`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BotSnapshot {
-    #[serde(default = "default_schema_version")]
+    #[serde(default = "first_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
     pub daily_reset_day: u32,
@@ -189,8 +242,22 @@ pub struct BotSnapshot {
     pub bots: Vec<BotProfile>,
 }
 
-fn default_schema_version() -> u32 {
+/// Version of `bots.json`. Version 2 saves a whole character for each bot.
+pub const BOTS_SCHEMA_VERSION: u32 = 2;
+
+fn first_schema_version() -> u32 {
     1
+}
+
+impl Default for BotSnapshot {
+    fn default() -> Self {
+        Self {
+            schema_version: BOTS_SCHEMA_VERSION,
+            daily_reset_day: 0,
+            global_daily_silver_out: 0,
+            bots: Vec::new(),
+        }
+    }
 }
 
 impl BotSnapshot {

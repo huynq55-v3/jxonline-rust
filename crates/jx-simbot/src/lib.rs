@@ -25,8 +25,8 @@ pub use economy::{
 };
 pub use lod::{classify_lod, should_run_active_slot, should_run_background_tick, LodCounts};
 pub use model::{
-    ActivityKind, BotProfile, BotRuntime, BotSnapshot, BotStallConfig, GrudgeEntry, LedgerEntry,
-    LedgerKind, LodTier,
+    ActiveQuest, ActivityKind, BotProfile, BotQuests, BotRuntime, BotSnapshot, BotStallConfig, GrudgeEntry, LedgerEntry,
+    LedgerKind, LodTier, BOTS_SCHEMA_VERSION,
 };
 pub use schedule::{circadian_target, needs_train_trip, select_train_map};
 pub use store::{utc_day_index, FileSimbotStore, SimbotStore, StoreError};

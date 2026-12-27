@@ -919,6 +919,26 @@ pub(crate) struct World {
     pub(crate) simbot: Mutex<Option<crate::simbot::SimbotHost>>,
 }
 
+/// Receives what the server would save in `goddess`.
+#[cfg(all(test, feature = "simbot"))]
+pub(crate) struct TestSaves(mpsc::Receiver<SaveJob>);
+
+#[cfg(all(test, feature = "simbot"))]
+impl TestSaves {
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.0.try_iter().map(|j| j.data.name).collect()
+    }
+}
+
+#[cfg(all(test, feature = "simbot"))]
+impl World {
+    pub(crate) fn watch_saves(&mut self) -> TestSaves {
+        let (tx, rx) = mpsc::channel();
+        self.save_tx = Some(tx);
+        TestSaves(rx)
+    }
+}
+
 #[cfg(all(test, feature = "simbot"))]
 pub(crate) fn new_simbot_test_world(host: crate::simbot::SimbotHost) -> World {
     let mut root = DataRoot::open(
@@ -1447,6 +1467,12 @@ fn save_account_snapshot(world: &World, acct_name: &str) {
     }
 }
 
+
+/// Items of `acct` that lie in an open trade, in the save format.
+#[cfg(feature = "simbot")]
+pub(crate) fn escrowed_data(world: &World, acct: &str) -> Vec<ItemData> {
+    crate::trade::escrowed_items_for(world, acct).iter().map(item_to_data).collect()
+}
 
 fn disconnect_session(world: &World, account: Option<&str>, session_id: u64) {
     world.push_txs.lock().expect("push_txs").remove(&session_id);

@@ -747,6 +747,21 @@ fn set_level(role: &mut Role, world: &World, level: i32) -> (String, bool) {
     (out, true)
 }
 
+/// Give a new simbot of a high level the faction and the skills that a player has at that level.
+#[cfg(feature = "simbot")]
+pub(crate) fn join_faction(role: &mut Role, world: &World, faction_idx: usize) {
+    switch_faction(role, world, faction_idx);
+    if role.stats.level >= 90 {
+        learn(role, world, false, false);
+    }
+}
+
+/// Five-element series of a faction.
+#[cfg(feature = "simbot")]
+pub(crate) fn faction_series(faction_idx: usize) -> Option<u8> {
+    FACTIONS.get(faction_idx).map(|f| f.0)
+}
+
 fn switch_faction(role: &mut Role, world: &World, faction_idx: usize) -> (String, bool) {
     let Some(&(series, faction, camp, label)) = FACTIONS.get(faction_idx) else {
         return ("dlg_close\nmsg Môn phái không hợp lệ.\n".into(), false);

@@ -4,6 +4,7 @@
 //! `Role.is_simbot == true` and the `simbot:` account prefix.
 
 pub mod adapter;
+pub mod birth;
 pub mod bot_card;
 pub mod client;
 pub mod gear;
@@ -28,7 +29,8 @@ use crate::listen::{Account, Role, World};
 use client::{BotClient, Reply};
 use travel::{band_place, Travel, TravelStep};
 use walk::{WalkStep, Walker};
-use crate::player::{CharacterStats, MoveState};
+use birth::{account_of, build_role, save_roles};
+use crate::player::MoveState;
 
 pub const BOT_ACCOUNT_PREFIX: &str = "simbot:";
 
@@ -73,7 +75,12 @@ pub struct SimbotHost {
     /// Targets that a bot (`bot_id`) could not walk to, and the tick until which it leaves them.
     no_way: HashMap<(u32, Target), u64>,
     last_save_tick: u64,
+    /// Bots changed since the last save.
     dirty: bool,
+    /// `bots.json` was read (or is absent). Before that nothing may be saved over it.
+    loaded: bool,
+    /// The save that runs now.
+    saving: Option<std::thread::JoinHandle<()>>,
     /// Commands that a test adds to the next tick, as `(rank, command)`.
     #[cfg(test)]
     test_cmds: Vec<(usize, String)>,
@@ -142,27 +149,11 @@ impl SimbotHost {
             }
         }
         let store = FileSimbotStore::new(config.data_dir.clone());
-        let snapshot = if config.enabled {
-            store.load_snapshot().unwrap_or_else(|err| {
-                eprintln!("simbot: failed to load bots.json: {err}");
-                BotSnapshot::default()
-            })
-        } else {
-            BotSnapshot::default()
-        };
-        if config.enabled {
-            println!(
-                "simbot: enabled (target_online={}, loaded_bots={}, dir={})",
-                config.target_online,
-                snapshot.bots.len(),
-                config.data_dir.display()
-            );
-        }
-        Self {
+        let mut host = Self {
             config_path,
             config,
             store,
-            snapshot,
+            snapshot: BotSnapshot::default(),
             spawned_accounts: HashSet::new(),
             runtimes: HashMap::new(),
             last_lod: LodCounts::default(),
@@ -172,9 +163,34 @@ impl SimbotHost {
             no_way: HashMap::new(),
             last_save_tick: 0,
             dirty: false,
+            loaded: false,
+            saving: None,
             #[cfg(test)]
             test_cmds: Vec::new(),
+        };
+        if host.config.enabled {
+            if let Err(err) = host.load_bots() {
+                eprintln!("simbot: {err} (starting disabled)");
+                host.config.enabled = false;
+            } else {
+                println!(
+                    "simbot: enabled (target_online={}, loaded_bots={}, dir={})",
+                    host.config.target_online,
+                    host.snapshot.bots.len(),
+                    host.config.data_dir.display()
+                );
+            }
         }
+        host
+    }
+
+    /// Read `bots.json` once. An unreadable file stays as it is, and no bot starts.
+    fn load_bots(&mut self) -> Result<(), String> {
+        if !self.loaded {
+            self.snapshot = self.store.load_snapshot().map_err(|err| format!("cannot read bots.json: {err}"))?;
+            self.loaded = true;
+        }
+        Ok(())
     }
 
     /// Ensure `snapshot.bots` has at least `target` profiles (created deterministically).
@@ -203,67 +219,6 @@ impl SimbotHost {
             profile.y = sy;
             self.snapshot.bots.push(profile);
             self.dirty = true;
-        }
-    }
-
-    fn build_role(world: &World, profile: &BotProfile) -> Role {
-        let mut stats = CharacterStats::new_wood(&world.player_tables);
-        stats.series = ((profile.bot_id as usize) % 5) as u8;
-        stats.sex = ((profile.bot_id as usize) % 2) as i32;
-        stats.level = profile.level.max(1) as i32;
-        stats.exp = profile.exp.min(i32::MAX as u64) as i32;
-        stats.cash = profile.cash;
-        stats.faction = profile.faction.clone();
-        stats.move_state = MoveState::Stand;
-        stats.recalc_equip_bonuses(&world.player_tables);
-        // Equip non-sellable Tho Dia Phu & Than Hanh Phu so bots can warp to players.
-        stats.bag.extend(bot_card::make_bot_talismans(world));
-
-        // The old free teleport saved script coordinates as scene units, outside the map. A bot
-        // that cannot stand at its saved place starts in the village again.
-        let use_spread = (profile.x == 0 && profile.y == 0)
-            || (!world.obstacles.is_empty() && !travel::is_open(world, profile.world, profile.x, profile.y))
-            || (profile.world == world.spawn_world && profile.x == 1600 && profile.y == 3200);
-        let (rx, ry) = if use_spread {
-            spread_spawn_pos(world.spawn_x, world.spawn_y, profile.bot_id.saturating_sub(1) as usize)
-        } else {
-            (profile.x, profile.y)
-        };
-
-        Role {
-            name: profile.name.clone(),
-            world: if profile.world != 0 && !use_spread {
-                profile.world
-            } else {
-                world.spawn_world
-            },
-            x: rx,
-            y: ry,
-            stats,
-            stat_dirty: false,
-            inv_dirty: false,
-            last_combat_tick: 0,
-            last_trap_id: 0,
-            dialog: None,
-            pending_events: Vec::new(),
-            pending_msgs: Vec::new(),
-            pending_warp: None,
-            open_box_at: None,
-            open_shop_at: None,
-            open_shop_id: 0,
-            open_ktc: false,
-            active_aura: None,
-            status: crate::combat::CombatStatus::default(),
-            last_move_at: None,
-            action_ready_frame: 0,
-            skill_next_cast_frame: Default::default(),
-            last_chat_tick: None,
-            pk_switch_at: None,
-            revenge: None,
-            dir: 0,
-            last_pushed_sflags: 0,
-            team_id: 0,
-            is_simbot: true,
         }
     }
 
@@ -303,6 +258,11 @@ impl SimbotHost {
             return;
         }
 
+        save_roles(
+            world,
+            self.snapshot.bots.iter_mut().filter(|b| to_remove.contains(&account_of(b))),
+        );
+        self.dirty = true;
         let mut removed_broadcasts = Vec::new();
         let mut accounts = world.accounts.lock().expect("accounts");
         for key in to_remove {
@@ -319,11 +279,11 @@ impl SimbotHost {
             self.spawned_accounts.remove(&key);
         }
         for profile in to_add {
-            let key = format!("{BOT_ACCOUNT_PREFIX}{}", profile.bot_id);
+            let key = account_of(&profile);
             if accounts.contains_key(&key) {
                 continue;
             }
-            let role = Self::build_role(world, &profile);
+            let role = build_role(world, &profile);
             accounts.insert(
                 key.clone(),
                 Account {
@@ -349,13 +309,39 @@ impl SimbotHost {
         }
     }
 
-    /// Persist `snapshot` to the separate `data/simbot/bots.json` store.
+    /// Write `snapshot` to `data/simbot/bots.json` and wait for it.
     pub fn flush(&mut self) -> Result<(), String> {
+        if !self.loaded {
+            return Ok(());
+        }
+        if let Some(running) = self.saving.take() {
+            let _ = running.join();
+        }
         self.store
             .save_snapshot(&self.snapshot)
             .map_err(|e| e.to_string())?;
         self.dirty = false;
         Ok(())
+    }
+
+    /// Save on another thread, so the tick does not wait for the disk.
+    fn autosave(&mut self, world: &World, now: u64) {
+        let due = now.saturating_sub(self.last_save_tick) >= self.config.save_interval_ticks;
+        if !self.loaded || !due || self.saving.as_ref().is_some_and(|t| !t.is_finished()) {
+            return;
+        }
+        self.last_save_tick = now;
+        if self.spawned_accounts.is_empty() && !self.dirty {
+            return;
+        }
+        save_roles(world, self.snapshot.bots.iter_mut());
+        self.dirty = false;
+        let (store, snapshot) = (self.store.clone(), self.snapshot.clone());
+        self.saving = Some(std::thread::spawn(move || {
+            if let Err(err) = store.save_snapshot(&snapshot) {
+                eprintln!("simbot: autosave failed: {err}");
+            }
+        }));
     }
 
     pub fn status_line(&self) -> String {
@@ -808,6 +794,7 @@ impl SimbotHost {
                 if let Some(failure) = reply.failure() {
                     self.walker.refused(profile.bot_id, cmd, failure);
                 }
+                self.dirty = true;
                 profile.world = role.world;
                 profile.x = role.x;
                 profile.y = role.y;
@@ -827,14 +814,7 @@ impl SimbotHost {
             }
         }
 
-        if self.dirty
-            && now.saturating_sub(self.last_save_tick) >= self.config.save_interval_ticks
-        {
-            if let Err(err) = self.flush() {
-                eprintln!("simbot: autosave failed: {err}");
-            }
-            self.last_save_tick = now;
-        }
+        self.autosave(world, now);
     }
 }
 
@@ -953,6 +933,12 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
         "reload" => match host.config.reload_from_path(&host.config_path) {
             Ok(()) => {
                 host.store = FileSimbotStore::new(host.config.data_dir.clone());
+                if host.config.enabled {
+                    if let Err(err) = host.load_bots() {
+                        host.config.enabled = false;
+                        return format!("fail simbot {err}");
+                    }
+                }
                 let target = if host.config.enabled {
                     host.config.target_online
                 } else {
@@ -983,6 +969,9 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
             host.status_line()
         }
         "on" => {
+            if let Err(err) = host.load_bots() {
+                return format!("fail simbot {err}");
+            }
             host.config.enabled = true;
             host.reconcile_online(world, host.config.target_online);
             host.status_line()
@@ -1266,7 +1255,7 @@ mod tests {
         {
             let mut accounts = world.accounts.lock().unwrap();
             let mut real_role =
-                SimbotHost::build_role(&world, &BotProfile::new(999, "RealPlayer".into(), "d".into(), "wudang".into()));
+                build_role(&world, &BotProfile::new(999, "RealPlayer".into(), "d".into(), "wudang".into()));
             real_role.is_simbot = false;
             accounts.insert(
                 "real_acc".into(),
@@ -1313,12 +1302,12 @@ mod tests {
         let host = SimbotHost::from_config_path(dir.join("config.json"));
         let world = test_world(host);
 
-        let mut real = CharacterStats::new_wood(&world.player_tables);
+        let mut real = crate::player::CharacterStats::new_wood(&world.player_tables);
         real.level = 15;
         real.next_exp = world.player_tables.next_exp(15);
         real.fight_state = 1;
 
-        let mut bot = CharacterStats::new_wood(&world.player_tables);
+        let mut bot = crate::player::CharacterStats::new_wood(&world.player_tables);
         bot.level = 15;
         bot.next_exp = world.player_tables.next_exp(15);
         bot.fight_state = 1;
@@ -1370,7 +1359,7 @@ mod tests {
         // One real player on world 53 -> bots on 53 are Active, bots on 78 are Background.
         {
             let mut accounts = world.accounts.lock().unwrap();
-            let mut real_role = SimbotHost::build_role(
+            let mut real_role = build_role(
                 &world,
                 &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()),
             );
@@ -1458,7 +1447,7 @@ mod tests {
         // Real player on map 53 makes bots Active.
         {
             let mut accounts = world.accounts.lock().unwrap();
-            let mut real_role = SimbotHost::build_role(
+            let mut real_role = build_role(
                 &world,
                 &BotProfile::new(9999, "RealPlayer".into(), "d".into(), "wudang".into()),
             );
@@ -1621,6 +1610,85 @@ mod tests {
             assert!([888, 891].iter().all(|u| bot.stats.bag.iter().any(|i| i.uid == *u)));
         }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Everything that a quest needs survives a restart, and nothing goes to `goddess`.
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn a_restart_keeps_the_whole_character() {
+        let dir = temp_dir("restart");
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.json");
+        fs::write(&cfg, format!(
+            r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 1, "circadian_waves": false}}"#,
+            dir.display()
+        )).unwrap();
+        let mut world = test_world(SimbotHost::from_config_path(cfg.clone()));
+        let saves = world.watch_saves();
+        tick(&world, 1);
+        let before = {
+            let mut accounts = world.accounts.lock().unwrap();
+            let r = accounts.get_mut("simbot:1").unwrap().role.as_mut().unwrap();
+            r.stats.set_level(30, &world.player_tables);
+            r.stats.cash = 4321;
+            r.stats.tasks.insert(1021, 77);
+            r.stats.learn_magic(80, 4);
+            r.stats.vitality += 3;
+            r.to_role_data("simbot:1")
+        };
+        for cmd in ["dropitem 1", "addstat vit 1", "addstat vit 1"] {
+            client::BotClient::new(&world, "simbot:1").send(cmd);
+        }
+        let changed = world.accounts.lock().unwrap()["simbot:1"].role.as_ref().unwrap().to_role_data("simbot:1");
+        assert_eq!(changed.vitality, before.vitality + 2);
+        let off = handle_gm_command(&world, "off");
+        assert!(off.contains("online=0"), "{off}");
+        assert_eq!(saves.names(), [""; 0], "a bot was sent to goddess");
+
+        let world = test_world(SimbotHost::from_config_path(cfg));
+        tick(&world, 1);
+        let after = world.accounts.lock().unwrap()["simbot:1"].role.as_ref().unwrap().to_role_data("simbot:1");
+        assert_eq!((after.level, after.cash, after.vitality), (30, 4321, changed.vitality));
+        assert_eq!(after.tasks, changed.tasks);
+        assert_eq!(after.skills, changed.skills);
+        assert_eq!(after.bag, changed.bag);
+        assert_eq!(after.life_max, changed.life_max);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `simbot on` after a start with the config off must not lose the bots of the file.
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn an_existing_or_broken_file_is_never_overwritten() {
+        let dir = temp_dir("keep");
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.json");
+        fs::write(&cfg, format!(
+            r#"{{"enabled": false, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 1}}"#,
+            dir.display()
+        )).unwrap();
+        let bots = dir.join("bots.json");
+        let old = r#"{"bots": [{"bot_id": 1, "name": "CuNhan", "archetype": "d", "level": 34, "exp": 5, "faction": "emei", "cash": 900, "world": 53, "x": 1, "y": 1}]}"#;
+        fs::write(&bots, old).unwrap();
+        let world = test_world(SimbotHost::from_config_path(cfg.clone()));
+        handle_gm_command(&world, "on");
+        {
+            let accounts = world.accounts.lock().unwrap();
+            let r = accounts["simbot:1"].role.as_ref().unwrap();
+            assert_eq!((r.name.as_str(), r.stats.level, r.stats.cash), ("CuNhan", 34, 900));
+            assert_eq!((r.stats.faction.as_str(), r.stats.series), ("emei", 2));
+            // A level 34 character, not a level 1 character with another number.
+            assert_eq!((r.stats.attr_points, r.stats.skill_points), (33 * 5, 33));
+        }
+        handle_gm_command(&world, "off");
+        assert_eq!(fs::read_to_string(dir.join("bots.v1.bak.json")).unwrap(), old);
+
+        fs::write(&bots, "{broken").unwrap();
+        let world = test_world(SimbotHost::from_config_path(cfg));
+        assert!(handle_gm_command(&world, "on").starts_with("fail simbot"));
+        handle_gm_command(&world, "off");
+        assert_eq!(fs::read_to_string(&bots).unwrap(), "{broken");
         let _ = fs::remove_dir_all(&dir);
     }
 }
