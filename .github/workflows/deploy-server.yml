@@ -71,7 +71,9 @@ jobs:
           cp target/release/goddess target/release/bishop target/release/gameserver bundle/bin/
           cp scripts/start-container.sh scripts/container-healthcheck.sh bundle/bin/
           chmod 755 bundle/bin/*
-          tar -C bundle -czf jx-server-linux-x86_64.tar.gz bin
+          # Simbot config for a VPS that has none yet, with the bots on.
+          jq '.enabled = true' data/simbot/config.example.json > bundle/simbot-config.json
+          tar -C bundle -czf jx-server-linux-x86_64.tar.gz bin simbot-config.json
 
       - name: Upload server bundle
         uses: actions/upload-artifact@v4
@@ -136,6 +138,13 @@ jobs:
           mkdir -p "$DEPLOY_DIR/staging/extract"
           tar -xzf "$DEPLOY_DIR/staging/jx-server-linux-x86_64.tar.gz" -C "$DEPLOY_DIR/staging/extract"
           chmod 755 "$DEPLOY_DIR/staging/extract/bin/"*
+          # First deploy with bots only: a config that is already on the VPS is never changed.
+          SIMBOT_CONFIG="$DEPLOY_DIR/data/simbot/config.json"
+          if [ ! -e "$SIMBOT_CONFIG" ]; then
+            mkdir -p "$DEPLOY_DIR/data/simbot"
+            cp "$DEPLOY_DIR/staging/extract/simbot-config.json" "$SIMBOT_CONFIG"
+            echo "Đã tạo $SIMBOT_CONFIG với bot được bật."
+          fi
           for f in goddess bishop gameserver start-container.sh container-healthcheck.sh; do
             mv -f "$DEPLOY_DIR/staging/extract/bin/$f" "$DEPLOY_DIR/bin/$f"
           done

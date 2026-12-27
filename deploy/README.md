@@ -4,7 +4,10 @@ Workflow `.github/workflows/deploy-server.yml` tự động chạy mỗi khi có
 
 1. Build release 3 binary: `goddess`, `bishop`, `gameserver` (trên `ubuntu-22.04` để tương thích glibc với Ubuntu 22.04/24.04 và Debian 12).
 2. Copy gói binary lên VPS vào `/opt/jxonline/bin/` (swap nguyên tử bằng `mv -f`, **không** đụng vào `data/` hay `data/roledb/`).
-3. Tự động chạy `systemctl restart jxonline-server`.
+3. Nếu VPS chưa có `/opt/jxonline/data/simbot/config.json` thì tạo từ `data/simbot/config.example.json` với bot được bật. File đã có thì giữ nguyên.
+4. Tự động chạy `systemctl restart jxonline-server`.
+
+Muốn tắt bot hoặc đổi số bot, sửa `enabled`, `target_online`, `online_min` và `online_max` trong file đó rồi khởi động lại dịch vụ.
 
 ---
 
