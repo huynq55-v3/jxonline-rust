@@ -1757,6 +1757,7 @@ dependencies = [
  "jx-role",
  "jx-spr",
  "libloading",
+ "lua-src",
  "symphonia",
  "wayland-sys",
 ]
