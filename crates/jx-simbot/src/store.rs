@@ -7,7 +7,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use crate::model::{BotSnapshot, LedgerEntry};
+use crate::model::BotProfile;
+use crate::model::{BotSnapshot, LedgerEntry, BOTS_SCHEMA_VERSION};
 
 /// Error returned by `SimbotStore` operations.
 #[derive(Debug)]
@@ -82,8 +83,17 @@ impl SimbotStore for FileSimbotStore {
         if !path.exists() {
             return Ok(BotSnapshot::default());
         }
-        let raw = fs::read_to_string(path)?;
-        let snapshot = serde_json::from_str(&raw)?;
+        let raw = fs::read_to_string(&path)?;
+        let mut snapshot: BotSnapshot = serde_json::from_str(&raw)?;
+        if snapshot.schema_version < BOTS_SCHEMA_VERSION {
+            // Keep the first copy: a second conversion must not write over it.
+            let backup = self.dir.join(format!("bots.v{}.bak.json", snapshot.schema_version));
+            if !backup.exists() {
+                fs::copy(&path, &backup)?;
+            }
+            snapshot.schema_version = BOTS_SCHEMA_VERSION;
+        }
+        snapshot.bots.iter_mut().for_each(BotProfile::read_role);
         Ok(snapshot)
     }
 
@@ -91,7 +101,7 @@ impl SimbotStore for FileSimbotStore {
         self.ensure_dir()?;
         let path = self.bots_path();
         let tmp_path = self.dir.join("bots.json.tmp");
-        let json = serde_json::to_string_pretty(snapshot)?;
+        let json = serde_json::to_string(snapshot)?;
         {
             let mut f = fs::File::create(&tmp_path)?;
             f.write_all(json.as_bytes())?;
@@ -139,7 +149,7 @@ pub fn utc_day_index(unix_secs: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ActivityKind, BotProfile, BotStallConfig, LedgerKind};
+    use crate::model::{ActiveQuest, ActivityKind, BotStallConfig, LedgerKind};
     use jx_role::SkillData;
 
     fn temp_store_dir(tag: &str) -> PathBuf {
@@ -165,15 +175,15 @@ mod tests {
         assert!(!dir.exists());
 
         let mut bot = BotProfile::new(7, "TieuLong".into(), "nga_mi_buff".into(), "emei".into());
-        bot.level = 85;
-        bot.exp = 123_456;
-        bot.cash = 999_000;
         bot.state = ActivityKind::Stall;
-        bot.skills.push(SkillData {
-            id: 80,
-            level: 20,
-            exp: 0,
-        });
+        let mut role = jx_role::starter_role_data("simbot:7", "TieuLong", 2, 1, 53);
+        (role.level, role.exp, role.cash, role.x, role.y) = (85, 123_456, 999_000, 51_000, 101_000);
+        role.skills.push(SkillData { id: 80, level: 20, exp: 0 });
+        role.tasks.insert(1021, 7);
+        bot.set_role(role);
+        bot.quests.active = Some(ActiveQuest { id: "da_tau".into(), step: "buy".into(), started_unix: 5 });
+        bot.quests.wait_until.insert("da_tau".into(), 99);
+        bot.quests.today.insert("da_tau.done".into(), 3);
         bot.home_stall = Some(BotStallConfig {
             world: 53,
             x: 1620,
@@ -183,7 +193,7 @@ mod tests {
         bot.add_grudge("Acc1".into(), 9999);
 
         let snap = BotSnapshot {
-            schema_version: 1,
+            schema_version: BOTS_SCHEMA_VERSION,
             daily_reset_day: 20_000,
             global_daily_silver_out: 500_000,
             bots: vec![bot],
@@ -194,7 +204,34 @@ mod tests {
 
         let loaded = store.load_snapshot().unwrap();
         assert_eq!(loaded, snap);
+        assert_eq!((loaded.bots[0].level, loaded.bots[0].cash), (85, 999_000));
+        assert!(!dir.join("bots.v2.bak.json").exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn version_1_is_read_and_backed_up_once() {
+        let dir = temp_store_dir("v1");
+        fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"daily_reset_day": 5, "bots": [{"bot_id": 1, "name": "Old", "archetype": "d", "level": 34,
+            "exp": 77, "faction": "emei", "cash": 1234, "world": 78, "x": 50000, "y": 103000,
+            "skills": [{"id": 80, "level": 3, "exp": 0}], "equip": [], "bag": []}]}"#;
+        let store = FileSimbotStore::new(&dir);
+        fs::write(store.bots_path(), old).unwrap();
+
+        let snap = store.load_snapshot().unwrap();
+        assert_eq!(snap.schema_version, BOTS_SCHEMA_VERSION);
+        let b = &snap.bots[0];
+        assert_eq!((b.level, b.exp, b.cash, b.world, b.x, b.y), (34, 77, 1234, 78, 50_000, 103_000));
+        assert_eq!((b.skills[0].id, b.skills[0].level), (80, 3));
+        assert!(b.role.is_none());
+        let backup = dir.join("bots.v1.bak.json");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+
+        fs::write(store.bots_path(), r#"{"bots": []}"#).unwrap();
+        store.load_snapshot().unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), old);
         let _ = fs::remove_dir_all(&dir);
     }
 

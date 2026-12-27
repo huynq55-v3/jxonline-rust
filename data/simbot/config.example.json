@@ -5,9 +5,21 @@
   "online_min": 40,
   "online_max": 300,
   "circadian_waves": true,
-  "lod_background_interval_ticks": 90,
+  "active_decision_ticks": 2,
+  "background_decision_ticks": 9,
   "save_interval_ticks": 5400,
-  "exp_rate_multiplier": 1.0,
+  "overload_ms": 25.0,
+  "allow_ks_in_pk": false,
+  "event_log": { "enabled": true, "max_bytes": 52428800, "keep_files": 5 },
+  "chat_events": { "enabled": true, "bot_secs": 120, "server_secs": 10, "expire_secs": 60 },
+  "quests": {
+    "enabled": true,
+    "max_concurrent": 30,
+    "stuck_minutes": 10,
+    "wait_hours": 6,
+    "offline_minutes": 60,
+    "da_tau": { "enabled": true, "min_level": 20, "min_cash": 5000, "daily_max": 20, "limit_minutes": 45, "types": [1, 2, 3, 4, 5, 6] }
+  },
   "economy": {
     "scam_confirm_chance": 0.05,
     "scam_max_discount_ratio": 0.90,
@@ -22,9 +34,14 @@
     ]
   },
   "train_maps": [
-    { "min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200 },
-    { "min_level": 20, "max_level": 49, "world": 78, "x": 1580, "y": 3240 },
-    { "min_level": 50, "max_level": 79, "world": 37, "x": 1700, "y": 3100 },
+    { "min_level": 1, "max_level": 9, "world": 53, "x": 1600, "y": 3200 },
+    { "min_level": 10, "max_level": 19, "world": 78, "x": 1580, "y": 3240 },
+    { "min_level": 20, "max_level": 29, "world": 19, "x": 3102, "y": 3963 },
+    { "min_level": 30, "max_level": 39, "world": 193, "x": 1938, "y": 2845 },
+    { "min_level": 40, "max_level": 49, "world": 167, "x": 1575, "y": 3239 },
+    { "min_level": 50, "max_level": 59, "world": 182, "x": 1777, "y": 2982 },
+    { "min_level": 60, "max_level": 69, "world": 166, "x": 1649, "y": 3231 },
+    { "min_level": 70, "max_level": 79, "world": 319, "x": 1630, "y": 3587 },
     { "min_level": 80, "max_level": 150, "world": 224, "x": 1622, "y": 3118 }
   ],
   "stalls": {

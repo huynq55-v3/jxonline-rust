@@ -149,6 +149,15 @@ G_ACTIVITY = { OnMessage = function() end }
 GetLocalDate = function(fmt) return os.date(fmt or "%Y%m%d%H%M") end
 GetExtPoint = function() return 0 end
 GetServerName = function() return "jxonline" end
+-- `LuaGetProductRegion` (`0x08117c70`): name and number of `ProductRegion=4`.
+GetProductRegion = function() return "vn", 4 end
+-- `LuaDynamicExecuteByPlayer` (`0x0813df60`) runs a function of another script for a player. Only the
+-- later-era activity points (`huoyuedu`) use it in SHXT scripts, so those calls do nothing.
+DynamicExecuteByPlayer = function(_, path)
+    if not strfind(strlower(path or ""), "huoyuedu", 1, true) then
+        error("DynamicExecuteByPlayer: " .. tostring(path))
+    end
+end
 GetAccount = function() return "" end
 GetTongName = function() return "", 0 end
 WriteLog = function() end

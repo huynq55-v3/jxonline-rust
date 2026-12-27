@@ -397,7 +397,7 @@ fn bot_walks_through_an_exit_to_its_training_map() {
     let cfg = dir.join("config.json");
     let json = format!(
         r#"{{"enabled": true, "data_dir": "{}", "online_min": 1, "online_max": 5, "target_online": 2,
-            "circadian_waves": false, "save_interval_ticks": 999999,
+            "circadian_waves": false, "save_interval_ticks": 999999, "stalls": {{"enabled": false}},
             "train_maps": [{{"min_level": 1, "max_level": 19, "world": 53, "x": {}, "y": {}}},
                            {{"min_level": 20, "max_level": 49, "world": 54, "x": {}, "y": {}}}]}}"#,
         dir.display(),
@@ -439,7 +439,7 @@ fn bot_walks_through_an_exit_to_its_training_map() {
         let step = crate::combat::scene_dist(last.1, last.2, at.1, at.2);
         // The gates of the village move every player with `SetPos`.
         let by_gate = gates.contains(&(at.1, at.2));
-        assert!(by_gate || step <= f64::from(run * 2) + 1.5, "the bot jumped {step}: {last:?} -> {at:?}");
+        assert!(by_gate || step <= f64::from(run * 9) + 1.5, "the bot jumped {step}: {last:?} -> {at:?}");
         (last, ticks) = (at, now);
         std::thread::sleep(Duration::from_micros(200));
     }

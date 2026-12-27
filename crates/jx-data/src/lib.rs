@@ -5,11 +5,13 @@
 
 mod ini;
 mod obstacle;
+mod skill_names;
 mod tab;
 mod text;
 mod vfs;
 
 pub use ini::IniFile;
+pub use skill_names::skill_vi_name;
 pub use obstacle::{
     is_blocked, is_blocked_at, is_half_diagonal_type, locate, locate_with_offset, obstacle_kind,
     obstacle_kind_at, obstacle_raw, obstacle_type, obstacles_of, raw_obstacle_kind,

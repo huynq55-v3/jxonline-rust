@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::chatter::ChatEventsConfig;
+use crate::events::EventLogConfig;
+
 /// Validation or I/O error returned when loading or validating simbot configuration.
 #[derive(Debug)]
 pub enum ConfigError {
@@ -48,9 +51,18 @@ pub struct SimbotConfig {
     pub online_min: usize,
     pub online_max: usize,
     pub circadian_waves: bool,
-    pub lod_background_interval_ticks: u64,
+    /// Ticks between two decisions of a bot on a map with a player.
+    pub active_decision_ticks: u64,
+    /// The same on a map without players.
+    pub background_decision_ticks: u64,
     pub save_interval_ticks: u64,
-    pub exp_rate_multiplier: f64,
+    /// When the bots need more milliseconds per tick than this, some go offline. 0 = no limit.
+    pub overload_ms: f64,
+    /// A bot in a PK mode may attack a monster that fights another player.
+    pub allow_ks_in_pk: bool,
+    pub event_log: EventLogConfig,
+    pub chat_events: ChatEventsConfig,
+    pub quests: QuestsConfig,
     pub economy: EconomyConfig,
     pub train_maps: Vec<TrainMapBand>,
     pub stalls: StallsConfig,
@@ -67,9 +79,14 @@ impl Default for SimbotConfig {
             online_min: 40,
             online_max: 300,
             circadian_waves: true,
-            lod_background_interval_ticks: 90,
+            active_decision_ticks: 2,
+            background_decision_ticks: 9,
             save_interval_ticks: 5400,
-            exp_rate_multiplier: 1.0,
+            overload_ms: 25.0,
+            allow_ks_in_pk: false,
+            event_log: EventLogConfig::default(),
+            chat_events: ChatEventsConfig::default(),
+            quests: QuestsConfig::default(),
             economy: EconomyConfig::default(),
             train_maps: Vec::new(),
             stalls: StallsConfig::default(),
@@ -123,9 +140,9 @@ impl SimbotConfig {
                 self.target_online, self.online_min, self.online_max
             )));
         }
-        if self.lod_background_interval_ticks == 0 {
+        if self.active_decision_ticks == 0 || self.background_decision_ticks == 0 {
             return Err(ConfigError::Invalid(
-                "lod_background_interval_ticks must be > 0".to_string(),
+                "active_decision_ticks and background_decision_ticks must be > 0".to_string(),
             ));
         }
         if self.save_interval_ticks == 0 {
@@ -133,11 +150,14 @@ impl SimbotConfig {
                 "save_interval_ticks must be > 0".to_string(),
             ));
         }
-        if !self.exp_rate_multiplier.is_finite() || self.exp_rate_multiplier < 0.0 {
+        if !self.overload_ms.is_finite() || self.overload_ms < 0.0 {
             return Err(ConfigError::Invalid(format!(
-                "exp_rate_multiplier ({}) must be finite and >= 0",
-                self.exp_rate_multiplier
+                "overload_ms ({}) must be finite and >= 0",
+                self.overload_ms
             )));
+        }
+        if self.quests.stuck_minutes == 0 || self.quests.da_tau.types.iter().any(|t| !(1..=6).contains(t)) {
+            return Err(ConfigError::Invalid("quests.stuck_minutes must be > 0 and quests.da_tau.types within 1..=6".to_string()));
         }
         self.economy.validate()?;
         for band in &self.train_maps {
@@ -145,6 +165,49 @@ impl SimbotConfig {
         }
         self.stalls.validate()?;
         Ok(())
+    }
+}
+
+/// Real quests that bots do by themselves. The Lua scripts still decide who may take a quest.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct QuestsConfig {
+    pub enabled: bool,
+    /// Bots with a quest at the same time.
+    pub max_concurrent: usize,
+    /// A bot without progress for this time is stuck.
+    pub stuck_minutes: u64,
+    /// A stuck bot leaves the quest alone for this time.
+    pub wait_hours: u64,
+    /// A bot that is stuck again while it trains is offline for this time.
+    pub offline_minutes: u64,
+    pub da_tau: DaTauConfig,
+}
+
+impl Default for QuestsConfig {
+    fn default() -> Self {
+        Self { enabled: true, max_concurrent: 30, stuck_minutes: 10, wait_hours: 6, offline_minutes: 60, da_tau: DaTauConfig::default() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DaTauConfig {
+    pub enabled: bool,
+    pub min_level: u16,
+    /// Silver that a bot needs to start.
+    pub min_cash: i32,
+    /// Tasks of one bot on one day, with those that it gave back.
+    pub daily_max: u32,
+    /// A bot gives a task back after this time.
+    pub limit_minutes: u64,
+    /// 1 buy, 2 find, 3 show an item, 4 maps, 5 EXP, 6 fragments. Other types are given back.
+    pub types: Vec<u8>,
+}
+
+impl Default for DaTauConfig {
+    fn default() -> Self {
+        Self { enabled: true, min_level: 20, min_cash: 5000, daily_max: 20, limit_minutes: 45, types: vec![1, 2, 3, 4, 5, 6] }
     }
 }
 
@@ -412,7 +475,7 @@ mod tests {
         assert_eq!(cfg.online_max, 300);
         assert_eq!(cfg.economy.scam_confirm_chance, 0.05);
         assert_eq!(cfg.economy.daily_global_silver_outflow_cap, 50_000_000);
-        assert_eq!(cfg.lod_background_interval_ticks, 90);
+        assert_eq!((cfg.active_decision_ticks, cfg.background_decision_ticks), (2, 9));
     }
 
     #[test]
@@ -446,7 +509,7 @@ mod tests {
         let out_of_range = r#"{"online_min": 10, "online_max": 20, "target_online": 30}"#;
         assert!(SimbotConfig::from_json_str(out_of_range).is_err());
 
-        let zero_lod = r#"{"lod_background_interval_ticks": 0}"#;
+        let zero_lod = r#"{"background_decision_ticks": 0}"#;
         assert!(SimbotConfig::from_json_str(zero_lod).is_err());
     }
 
@@ -464,7 +527,7 @@ mod tests {
         let cfg = SimbotConfig::load_from_path(&path).unwrap();
         assert!(!cfg.enabled);
         assert_eq!(cfg.economy.scam_confirm_chance, 0.05);
-        assert_eq!(cfg.train_maps.len(), 4);
+        assert_eq!(cfg.train_maps.len(), 9);
     }
 
     #[test]

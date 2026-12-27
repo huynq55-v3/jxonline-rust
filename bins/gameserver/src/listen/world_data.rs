@@ -365,7 +365,7 @@ pub(super) fn build_safe_zones(
     (safe_zones, toggle_gate_tids)
 }
 
-pub(super) fn sync_zone_fight_state(
+pub(crate) fn sync_zone_fight_state(
     safe_zones: &HashMap<i32, HashSet<(i32, i32)>>,
     role: &mut Role,
 ) -> Option<&'static str> {

@@ -389,7 +389,8 @@ mod tests {
             tick(&world, now);
             longest = longest.max(with_bot(&world, |r| r.pending_events.len()));
         }
-        assert!(longest <= 4, "{longest} lines wait");
+        // Two lines come in each tick, and a bot without an audience reads every 9 ticks.
+        assert!(longest <= 18, "{longest} lines wait");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
