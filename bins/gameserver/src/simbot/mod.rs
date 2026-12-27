@@ -821,13 +821,13 @@ pub fn emit_random_global_chat(
             _ => ChatContext::Bargain,
         },
     };
-    let items = ["Nhan Khang", "Ao Kim Phong", "Kiem Bach Ngoc", "Tiem Nang", "Lenh Bai"];
+    let items = ["Nhẫn Kháng", "Áo Kim Phong", "Kiếm Bạch Ngọc", "Tiềm Năng", "Lệnh Bài"];
     let prices = ["50000", "120000", "300000", "800000"];
-    let maps = ["Ba Lang Huyen", "Bien Kinh", "Lam An", "Thanh Do"];
+    let maps = ["Ba Lăng Huyện", "Biện Kinh", "Lâm An", "Thành Đô"];
     let vars = ChatVars {
         item: items[(seed as usize) % items.len()],
         price: prices[(seed as usize) % prices.len()],
-        player: "DaiHiep",
+        player: "Đại Hiệp",
         map: maps[(seed as usize) % maps.len()],
     };
     let engine = TemplateChatEngine::default();
