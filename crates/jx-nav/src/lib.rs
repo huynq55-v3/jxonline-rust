@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+pub use glam;
 use glam::Vec2;
 
 const SCENE_CELL: f32 = 32.0;

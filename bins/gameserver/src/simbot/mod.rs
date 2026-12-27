@@ -9,6 +9,7 @@ pub mod client;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
+pub mod walk;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -22,7 +23,8 @@ use jx_simbot::{
 };
 
 use crate::listen::{Account, Role, World};
-use client::BotClient;
+use client::{BotClient, Reply};
+use walk::{WalkStep, Walker};
 use crate::player::{CharacterStats, MoveState};
 
 pub const BOT_ACCOUNT_PREFIX: &str = "simbot:";
@@ -36,6 +38,22 @@ struct PlannedCommand {
     cmd: String,
 }
 
+/// Something on the map that a bot walks to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target {
+    Npc(u32),
+    Drop(u32),
+}
+
+/// A bot leaves a target without a path alone for 30 seconds.
+const NO_WAY_TICKS: u64 = 18 * 30;
+
+/// How far the bot runs in the 2 ticks until its next decision, at its real speed.
+fn run_reach(role: &Role, now: u64) -> i32 {
+    let slow = role.status.curse_walk_speed_p(now);
+    (role.stats.run_speed * (100 + slow).clamp(10, 300) / 100).max(1) * 2
+}
+
 /// Runtime host stored inside `World::simbot`.
 pub struct SimbotHost {
     config_path: PathBuf,
@@ -45,8 +63,9 @@ pub struct SimbotHost {
     pub spawned_accounts: HashSet<String>,
     pub runtimes: HashMap<u32, BotRuntime>,
     pub last_lod: LodCounts,
-    /// `(last_x, last_y, stuck_steps)` for obstacle sliding / unstuck fallback.
-    stuck_state: HashMap<u32, (i32, i32, u8)>,
+    walker: Walker,
+    /// Targets that a bot (`bot_id`) could not walk to, and the tick until which it leaves them.
+    no_way: HashMap<(u32, Target), u64>,
     last_save_tick: u64,
     dirty: bool,
     /// Commands that a test adds to the next tick, as `(rank, command)`.
@@ -141,7 +160,8 @@ impl SimbotHost {
             spawned_accounts: HashSet::new(),
             runtimes: HashMap::new(),
             last_lod: LodCounts::default(),
-            stuck_state: HashMap::new(),
+            walker: Walker::default(),
+            no_way: HashMap::new(),
             last_save_tick: 0,
             dirty: false,
             #[cfg(test)]
@@ -438,6 +458,7 @@ impl SimbotHost {
         // `pickup` / `equip` / `addskill`) so damage, AR, defense, resists, MP cost, cooldowns,
         // drops, EXP%, and VFX match real players 100% with zero custom combat formulas.
         let mut bot_cmds: Vec<PlannedCommand> = Vec::new();
+        self.no_way.retain(|_, until| *until > now);
         // Pre-index living combat monsters ONCE per tick for active maps only.
         // Avoids scanning all 74k global NPCs per bot (250x+ speedup on large servers).
         let mut active_npcs_by_world: HashMap<i32, Vec<(u32, i32, i32)>> = HashMap::new();
@@ -606,6 +627,7 @@ impl SimbotHost {
                     .iter()
                     .filter(|g| {
                         g.world == rw
+                            && !self.no_way.contains_key(&(bot.bot_id, Target::Drop(g.id)))
                             && (g.owner.is_none()
                                 || g.owner.as_deref() == Some(key.as_str())
                                 || now >= g.belong_until)
@@ -625,11 +647,16 @@ impl SimbotHost {
                     if dist <= 140.0 {
                         bot_cmds.push(PlannedCommand { rank, key, cmd: format!("pickup {drop_id}") });
                     } else {
-                        let rs = role.stats.run_speed.max(10);
-                        let step = ((rs * 2) as f64).min(dist).max(1.0);
-                        let nx = rx + (dx / dist * step).round() as i32;
-                        let ny = ry + (dy / dist * step).round() as i32;
-                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {nx} {ny} run") });
+                        let at = (rw, rx, ry);
+                        match self.walker.step(world, bot.bot_id, at, (gx, gy), run_reach(role, now)) {
+                            WalkStep::Move { x, y } => {
+                                bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {x} {y} run") });
+                            }
+                            WalkStep::Searching => {}
+                            WalkStep::Arrived | WalkStep::PathNotFound => {
+                                self.no_way.insert((bot.bot_id, Target::Drop(drop_id)), now + NO_WAY_TICKS);
+                            }
+                        }
                     }
                     continue;
                 }
@@ -640,6 +667,7 @@ impl SimbotHost {
                     .and_then(|list| {
                         list.iter()
                             .copied()
+                            .filter(|&(id, _, _)| !self.no_way.contains_key(&(bot.bot_id, Target::Npc(id))))
                             .min_by_key(|&(_, nx, ny)| {
                                 let dx = (nx - rx) as i64;
                                 let dy = (ny - ry) as i64;
@@ -669,26 +697,17 @@ impl SimbotHost {
                         continue;
                     }
                     if dist > 105.0 {
-                        // Exact match to client `hud_ui::scene_step` at 9 Hz (2 ticks per update).
-                        let rs = role.stats.run_speed.max(10);
-                        let step = ((rs * 2) as f64).min(dist - 80.0).max(1.0);
-                        let (_, _, stuck_n) =
-                            self.stuck_state.get(&bot.bot_id).copied().unwrap_or((rx, ry, 0));
-                        let base_angle = dy.atan2(dx);
-                        // If previous move was blocked, steer smoothly left/right around obstacles.
-                        let steer_offset = match stuck_n {
-                            0 => 0.0,
-                            1 => std::f64::consts::FRAC_PI_4,
-                            2 => -std::f64::consts::FRAC_PI_4,
-                            3 => std::f64::consts::FRAC_PI_2,
-                            4 => -std::f64::consts::FRAC_PI_2,
-                            5 => 3.0 * std::f64::consts::FRAC_PI_4,
-                            _ => -3.0 * std::f64::consts::FRAC_PI_4,
-                        };
-                        let angle = base_angle + steer_offset;
-                        let nx = rx + (angle.cos() * step).round() as i32;
-                        let ny = ry + (angle.sin() * step).round() as i32;
-                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {nx} {ny} run") });
+                        let at = (rw, rx, ry);
+                        match self.walker.step(world, bot.bot_id, at, (tx, ty), run_reach(role, now)) {
+                            WalkStep::Move { x, y } => {
+                                bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {x} {y} run") });
+                            }
+                            WalkStep::Searching => {}
+                            // Hunt another monster for some time.
+                            WalkStep::Arrived | WalkStep::PathNotFound => {
+                                self.no_way.insert((bot.bot_id, Target::Npc(npc_id)), now + NO_WAY_TICKS);
+                            }
+                        }
                     } else if now.saturating_sub(role.last_combat_tick) >= 18 {
                         role.last_combat_tick = now;
                         let arch = archetypes.iter().find(|a| a.id == bot.archetype);
@@ -739,23 +758,18 @@ impl SimbotHost {
     }
 
     /// Last step of a tick: copy the roles that acted back to their profiles, then autosave.
-    fn store_results(&mut self, world: &World, cmds: &[PlannedCommand], now: u64) {
+    fn store_results(&mut self, world: &World, done: &[(PlannedCommand, Reply)], now: u64) {
         {
             let accounts = world.accounts.lock().expect("accounts");
-            for PlannedCommand { rank, key, cmd } in cmds {
+            for (PlannedCommand { rank, key, cmd }, reply) in done {
                 let Some(profile) = self.snapshot.bots.get_mut(*rank) else {
                     continue;
                 };
                 let Some(role) = accounts.get(key).and_then(|a| a.role.as_ref()) else {
                     continue;
                 };
-                if cmd.starts_with("move ") {
-                    let entry = self.stuck_state.entry(profile.bot_id).or_insert((role.x, role.y, 0));
-                    if (role.x, role.y) == (profile.x, profile.y) {
-                        entry.2 = if entry.2 >= 8 { 0 } else { entry.2 + 1 };
-                    } else {
-                        *entry = (role.x, role.y, 0);
-                    }
+                if let Some(failure) = reply.failure() {
+                    self.walker.refused(profile.bot_id, cmd, failure);
                 }
                 profile.world = role.world;
                 profile.x = role.x;
@@ -795,9 +809,13 @@ pub fn tick(world: &World, now: u64) {
         Some(host) => host.plan_tick(world, now),
         None => return,
     };
-    for c in &cmds {
-        let _ = BotClient::new(world, &c.key).send(&c.cmd);
-    }
+    let done: Vec<(PlannedCommand, Reply)> = cmds
+        .into_iter()
+        .map(|c| {
+            let reply = BotClient::new(world, &c.key).send(&c.cmd);
+            (c, reply)
+        })
+        .collect();
     // Auto-accept any pending party invites sent to bots.
     if now % 6 == 0 {
         let pending = world.teams.lock().expect("teams").pending_simbot_invites();
@@ -807,7 +825,7 @@ pub fn tick(world: &World, now: u64) {
         }
     }
     if let Some(host) = world.simbot.lock().expect("simbot").as_mut() {
-        host.store_results(world, &cmds, now);
+        host.store_results(world, &done, now);
     }
 }
 
