@@ -34,6 +34,7 @@ JX Online Rust — Service Launcher
 Cách dùng:
   ./start.sh              Build & chạy Goddess + Bishop + GameServer (foreground, Ctrl+C để dừng)
   ./start.sh -c|--client  Build & chạy tất cả server + mở luôn Game Client
+  ./start.sh --simbot     Bật simbot addon (xuất JX_SIMBOT_ENABLED=1; kết hợp được với -c/-d)
   ./start.sh -d|--daemon  Chạy nền tất cả server (lưu PID vào .run/, log vào logs/)
   ./start.sh status       Kiểm tra trạng thái các tiến trình đang chạy nền
   ./start.sh stop         Dừng sạch tất cả tiến trình đang chạy nền
@@ -202,28 +203,31 @@ cmd_status() {
 }
 
 MODE="foreground"
-case "${1:-}" in
-    "") MODE="foreground" ;;
-    -c|--client) MODE="client" ;;
-    -d|--daemon) MODE="daemon" ;;
-    status)
-        cmd_status
-        exit 0
-        ;;
-    stop)
-        cmd_stop
-        exit 0
-        ;;
-    -h|--help)
-        usage
-        exit 0
-        ;;
-    *)
-        echo "Tham số không hợp lệ: $1" >&2
-        usage >&2
-        exit 1
-        ;;
-esac
+for arg in "$@"; do
+    case "$arg" in
+        -c|--client) MODE="client" ;;
+        -d|--daemon) MODE="daemon" ;;
+        --simbot) export JX_SIMBOT_ENABLED=1 ;;
+        --simbot=*) export JX_SIMBOT_ENABLED="${arg#--simbot=}" ;;
+        status)
+            cmd_status
+            exit 0
+            ;;
+        stop)
+            cmd_stop
+            exit 0
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Tham số không hợp lệ: $arg" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
 
 mkdir -p "$JX_LOG_DIR" "$JX_RUN_DIR" "$JX_GODDESS_DIR"
 

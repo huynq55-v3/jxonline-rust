@@ -178,6 +178,21 @@ impl TeamManager {
         self.next_id
     }
 
+    /// Pending `(bot_acct, inviter_acct)` party invites targeting any `simbot:` account.
+    #[cfg(feature = "simbot")]
+    pub fn pending_simbot_invites(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for team in &self.teams {
+            let leader = &team.leader;
+            for target in team.invites.iter().flatten() {
+                if target.starts_with("simbot:") {
+                    out.push((target.clone(), leader.clone()));
+                }
+            }
+        }
+        out
+    }
+
     /// `team_invite`: creates the party when the inviter has none (UiGame.cpp ACTION_INVITETEAM),
     /// then records the invite and asks the target (KPlayerTeam::InviteAdd).
     pub fn invite(

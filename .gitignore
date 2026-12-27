@@ -10,5 +10,8 @@ docs/
 plans/
 __pycache__/
 data/client/skill_binds/
-data/
+data/*
+!data/simbot/
+data/simbot/*
+!data/simbot/config.example.json
 data_bak/

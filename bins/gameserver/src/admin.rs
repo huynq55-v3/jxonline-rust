@@ -85,8 +85,14 @@ fn handle(mut stream: UnixStream, world: Arc<World>) -> std::io::Result<()> {
                 }
                 out
             }
-            "help" => "ok commands: status trades help quit\n".to_string(),
+            "help" => "ok commands: status trades simbot help quit\n".to_string(),
             "quit" => "ok bye\n".to_string(),
+            #[cfg(feature = "simbot")]
+            other if other == "simbot" || other.starts_with("simbot ") => {
+                let sub = other.strip_prefix("simbot").unwrap_or("").trim();
+                let sub = if sub.is_empty() { "status" } else { sub };
+                format!("{}\n", crate::simbot::handle_gm_command(&world, sub))
+            }
             other => format!("fail unknown_command {other}\n"),
         };
         stream.write_all(resp.as_bytes())?;

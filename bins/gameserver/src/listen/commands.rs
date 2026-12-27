@@ -2146,9 +2146,13 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                     existing.dialog = None;
                 }
                 let issued = crate::admin_card::issue(existing, world, acct_name);
+                #[cfg(feature = "simbot")]
+                let bot_issued = crate::simbot::bot_card::issue_if_enabled(existing, world);
+                #[cfg(not(feature = "simbot"))]
+                let bot_issued = false;
                 cached_reply = Some((
                     format!("ok {} {} {} {}\n", existing.name, existing.world, existing.x, existing.y),
-                    relocated || issued,
+                    relocated || issued || bot_issued,
                 ));
                 None
             } else {
@@ -2379,6 +2383,7 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
             dir: 0,
             last_pushed_sflags: 0,
             team_id: 0,
+            is_simbot: false,
         };
         let _ = sync_zone_fight_state(&world.safe_zones, &mut r);
         r.stat_dirty = false;
@@ -2486,6 +2491,8 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
     };
 
     let issued = crate::admin_card::issue(&mut loaded_role, world, acct_name);
+    #[cfg(feature = "simbot")]
+    let _bot_issued = crate::simbot::bot_card::issue_if_enabled(&mut loaded_role, world);
     let (reply, role_out, online) = {
         let mut accounts = world.accounts.lock().expect("accounts");
         let record = accounts
@@ -3295,7 +3302,7 @@ pub(super) fn missed_traps(world: &World, account: Option<&str>, shown: &mut Opt
     here.map(|w| laid_trap_lines(world, w, world.frames.load(Ordering::Relaxed))).unwrap_or_default()
 }
 
-pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &World) -> String {
+pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &World) -> String {
     let mut parts = line.split_whitespace();
     let Some(verb) = parts.next() else {
         return "fail empty\n".to_string();
@@ -4159,6 +4166,12 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 match role.dialog.take() {
                     None | Some(ActiveDialog::AdminCardNumber(_)) | Some(ActiveDialog::GiveItem { .. }) => {
                         return "dlg_close\nok choose\n".to_string()
+                    }
+                    #[cfg(feature = "simbot")]
+                    Some(ActiveDialog::Select { script, .. }) if script == "simbot_card" => {
+                        drop(accounts);
+                        let resp = crate::simbot::bot_card::handle_bot_card_action(world, &name, idx);
+                        return format!("dlg_close\nmsg {resp}\nok dlg\n");
                     }
                     Some(ActiveDialog::AdminCard(dialog)) => {
                         if !active {
@@ -6129,6 +6142,16 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 if role.stats.is_dead() {
                     return "fail player_dead\n".to_string();
                 }
+                #[cfg(feature = "simbot")]
+                if role
+                    .stats
+                    .bag
+                    .iter()
+                    .find(|i| i.uid == uid)
+                    .is_some_and(crate::simbot::bot_card::is_bot_bound_instance)
+                {
+                    return "msg Vật phẩm cố định không thể vứt bỏ!\nfail bound_item\n".to_string();
+                }
                 let Some(item) = role.stats.remove_from_bag(uid) else {
                     return "fail no_item\n".to_string();
                 };
@@ -6680,7 +6703,17 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     world,
                     &name,
                     role,
-                    |stats| stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL),
+                    |stats| {
+                        let has_unlimited = stats
+                            .bag
+                            .iter()
+                            .any(|i| i.genre == ITEM_GENRE_TOWNPORTAL && i.price == 0);
+                        if has_unlimited {
+                            true
+                        } else {
+                            stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL)
+                        }
+                    },
                     "msg Không có Thổ Địa Phù trong hành trang! Hãy mua thêm ở Tiệm Tạp Hóa.\nfail no_portal\n",
                     |rw| format!("ok use_portal {rw}\n"),
                 ) {
@@ -6834,6 +6867,13 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     other.pending_events.push(line.clone());
                 }
             }
+            if matches!(channel, "near" | "world") {
+                #[cfg(feature = "simbot")]
+                {
+                    drop(accounts);
+                    let _ = crate::simbot::bot_card::respond_to_player_chat(world, &clean);
+                }
+            }
             format!("{line}\nok say\n")
         }
         "usepotion" => {
@@ -6871,7 +6911,17 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         world,
                         &name,
                         role,
-                        |stats| stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL),
+                        |stats| {
+                        let has_unlimited = stats
+                            .bag
+                            .iter()
+                            .any(|i| i.genre == ITEM_GENRE_TOWNPORTAL && i.price == 0);
+                        if has_unlimited {
+                            true
+                        } else {
+                            stats.consume_bag_genre(ITEM_GENRE_TOWNPORTAL)
+                        }
+                    },
                         &no_msg,
                         |_| format!("ok usepotion {slot}\n"),
                     ) {
@@ -6985,6 +7035,10 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         "fail admin_card_denied\n".into()
                     };
                 }
+                #[cfg(feature = "simbot")]
+                if crate::simbot::bot_card::is_bot_card(&role.stats.bag[idx]) {
+                    return crate::simbot::bot_card::open_dialog_reply(role);
+                }
                 let item_genre = role.stats.bag[idx].genre;
                 if item_genre == ITEM_GENRE_TOWNPORTAL {
                     match try_use_town_portal(
@@ -6993,10 +7047,13 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         role,
                         |stats| {
                             if let Some(pos) = stats.bag.iter().position(|i| i.uid == uid) {
-                                if stats.bag[pos].count <= 1 {
-                                    stats.bag.remove(pos);
-                                } else {
-                                    stats.bag[pos].count -= 1;
+                                // Unlimited bound talisman (price == 0, like Ky Tran Cac) is never consumed.
+                                if stats.bag[pos].price != 0 {
+                                    if stats.bag[pos].count <= 1 {
+                                        stats.bag.remove(pos);
+                                    } else {
+                                        stats.bag[pos].count -= 1;
+                                    }
                                 }
                                 true
                             } else {
@@ -7220,6 +7277,10 @@ pub(super) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let Some(idx) = role.stats.bag.iter().position(|i| i.uid == uid) else {
                     return "msg Vật phẩm không còn trong hành trang.\nok sell fail\n".to_string();
                 };
+                #[cfg(feature = "simbot")]
+                if crate::simbot::bot_card::is_bot_bound_instance(&role.stats.bag[idx]) {
+                    return "msg Vật phẩm cố định không thể bán!\nok sell fail\n".to_string();
+                }
                 if !role.stats.bag[idx].is_sellable() {
                     return "msg Vật phẩm nhiệm vụ không thể bán!\nok sell fail\n".to_string();
                 }
