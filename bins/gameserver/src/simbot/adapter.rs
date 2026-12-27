@@ -41,22 +41,6 @@ pub fn apply_bot_action(
         BotAction::SetActivity(kind) => {
             profile.state = kind;
         }
-        BotAction::Warp {
-            world: dst_world,
-            x,
-            y,
-        } => {
-            profile.world = dst_world;
-            profile.x = x;
-            profile.y = y;
-            let mut accounts = world.accounts.lock().expect("accounts");
-            if let Some(role) = accounts.get_mut(acct_key).and_then(|a| a.role.as_mut()) {
-                role.world = dst_world;
-                role.x = x;
-                role.y = y;
-                role.pending_warp = Some((dst_world, x, y));
-            }
-        }
         BotAction::CastSkill { skill_id } => {
             let mut accounts = world.accounts.lock().expect("accounts");
             if let Some(role) = accounts.get_mut(acct_key).and_then(|a| a.role.as_mut()) {

@@ -40,7 +40,7 @@ pub fn select_train_map(level: u16, bands: &[TrainMapBand]) -> Option<&TrainMapB
 }
 
 /// Return a target training map if `current_world` does not match the bot's level band.
-pub fn needs_train_warp(
+pub fn needs_train_trip(
     level: u16,
     current_world: i32,
     bands: &[TrainMapBand],
@@ -105,8 +105,8 @@ mod tests {
         assert_eq!(select_train_map(20, &bands).unwrap().world, 78);
         assert_eq!(select_train_map(99, &bands), None);
 
-        assert!(needs_train_warp(20, 53, &bands).is_some());
-        assert_eq!(needs_train_warp(20, 53, &bands).unwrap().world, 78);
-        assert!(needs_train_warp(20, 78, &bands).is_none());
+        assert!(needs_train_trip(20, 53, &bands).is_some());
+        assert_eq!(needs_train_trip(20, 53, &bands).unwrap().world, 78);
+        assert!(needs_train_trip(20, 78, &bands).is_none());
     }
 }

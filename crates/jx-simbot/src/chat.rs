@@ -23,51 +23,51 @@ pub struct ChatVars<'a> {
 }
 
 const SELL_TEMPLATES: &[&str] = &[
-    "Ban {item} gia {price} luong, ai can pm nhe!",
-    "Xa kho {item} chi {price}, giao dich tai Ba Lang Huyen!",
-    "Con du {item} ngon, de lai {price} luong cho anh em!",
+    "Bán {item} giá {price} lượng, ai cần pm nhé!",
+    "Xả kho {item} chỉ {price}, giao dịch tại Ba Lăng Huyện!",
+    "Còn dư {item} ngon, để lại {price} lượng cho anh em!",
 ];
 
 const BUY_TEMPLATES: &[&str] = &[
-    "Can mua {item} SLL, ai ban pm minh!",
-    "Thu mua {item} gia cao {price}, pm gap!",
-    "Ai co {item} khong, minh mua ngay!",
+    "Cần mua {item} SLL, ai bán pm mình!",
+    "Thu mua {item} giá cao {price}, pm gấp!",
+    "Ai có {item} không, mình mua ngay!",
 ];
 
 const BARGAIN_TEMPLATES: &[&str] = &[
-    "Bot chut di ban oi, {price} duoc khong?",
-    "Minh chi con {price} thoi, ban re cho anh em di!",
-    "Chot nhanh {price} nhe, khoi mat thoi gian!",
+    "Bớt chút đi bạn ơi, {price} được không?",
+    "Mình chỉ còn {price} thôi, bán rẻ cho anh em đi!",
+    "Chốt nhanh {price} nhé, khỏi mất thời gian!",
 ];
 
 const STALL_TEMPLATES: &[&str] = &[
-    "Ban do ngon gia mem, ghe xem nhe!",
-    "Thanh ly nghi game, tra gia thoai mai!",
-    "Do train gia hat de, mua nhanh keon het!",
+    "Bán đồ ngon giá mềm, ghé xem nhé!",
+    "Thanh lý nghỉ game, trả giá thoải mái!",
+    "Đồ train giá hạt dẻ, mua nhanh kẻo hết!",
 ];
 
 const SCAM_TEMPLATES: &[&str] = &[
-    "Ui nham tien roi! {player} lua dao nha anh em!",
-    "Can than {player}, giao dich bo sai tien!",
-    "Thoi coi nhu hoc phi, lan sau dung hong giao dich nua {player}!",
+    "Ui nhầm tiền rồi! {player} lừa đảo nha anh em!",
+    "Cẩn thận {player}, giao dịch bỏ sai tiền!",
+    "Thôi coi như học phí, lần sau đừng hòng giao dịch nữa {player}!",
 ];
 
 const TEAM_TEMPLATES: &[&str] = &[
-    "Ai pt train {map} khong? Minh co buff!",
-    "Thieu nguoi pt di train, pm vao doi nhe!",
-    "Cho minh xin 1 slot pt {map} voi!",
+    "Ai pt train {map} không? Mình có buff!",
+    "Thiếu người pt đi train, pm vào đội nhé!",
+    "Cho mình xin 1 slot pt {map} với!",
 ];
 
 const BOSS_TEMPLATES: &[&str] = &[
-    "Boss Hoang Kim ra o {map} roi, anh em tap trung!",
-    "Lap team san Boss {map} ngay, co Nga Mi buff!",
-    "Ai di san Boss {map} thi pm vao pt!",
+    "Boss Hoàng Kim ra ở {map} rồi, anh em tập trung!",
+    "Lập team săn Boss {map} ngay, có Nga Mi buff!",
+    "Ai đi săn Boss {map} thì pm vào pt!",
 ];
 
 const TONGKIM_TEMPLATES: &[&str] = &[
-    "Bao danh Tong Kim di anh em, phe minh dang thieu nguoi!",
-    "Chuan bi chien truong Tong Kim nao!",
-    "Ae cap cao vao Tong Kim gop vui di!",
+    "Báo danh Tống Kim đi anh em, phe mình đang thiếu người!",
+    "Chuẩn bị chiến trường Tống Kim nào!",
+    "Ae cấp cao vào Tống Kim góp vui đi!",
 ];
 
 /// Stateful template picker with per-bot cooldown and rotation anti-repeat.
@@ -140,10 +140,10 @@ mod tests {
     fn all_contexts_render_non_empty_vietnamese_and_respect_cooldown() {
         let mut engine = TemplateChatEngine::new(360);
         let vars = ChatVars {
-            item: "Nhan Khang",
+            item: "Nhẫn Kháng",
             price: "50000",
             player: "Acc1",
-            map: "Lam An",
+            map: "Lâm An",
         };
         let all = [
             ChatContext::Sell,
@@ -169,5 +169,23 @@ mod tests {
         let second = engine.try_say(ChatContext::Sell, &vars, 860, 500, 0);
         assert!(second.is_some());
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn every_template_is_vietnamese_with_diacritics() {
+        let pools = [
+            SELL_TEMPLATES,
+            BUY_TEMPLATES,
+            BARGAIN_TEMPLATES,
+            STALL_TEMPLATES,
+            SCAM_TEMPLATES,
+            TEAM_TEMPLATES,
+            BOSS_TEMPLATES,
+            TONGKIM_TEMPLATES,
+        ];
+        for line in pools.into_iter().flatten() {
+            assert!(!line.is_ascii(), "no diacritics: {line}");
+        }
+        assert!(!crate::pick_greeting(&[], 0).is_ascii());
     }
 }

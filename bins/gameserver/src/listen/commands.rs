@@ -196,7 +196,7 @@ fn execute_magic_script_item(
     Ok(out)
 }
 
-pub(super) fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
+pub(crate) fn flush_pending(role: &mut Role, tables: &PlayerTables, out: &mut String) {
     for ev in role.pending_events.drain(..) {
         out.push_str(&format!("{ev}\n"));
     }
@@ -2090,6 +2090,9 @@ pub(super) fn rebuild_vip_skillbook(stats: &mut CharacterStats, faction: &str) {
 }
 
 pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, session_id: u64) -> String {
+    // Read before `accounts` is locked: the lock order is `simbot` -> `accounts`.
+    #[cfg(feature = "simbot")]
+    let simbot_on = crate::simbot::is_enabled(world);
     let mut cached_reply: Option<(String, bool)> = None;
     // Switching to another role of this account leaves the party (spec R5).
     let switching = world
@@ -2147,7 +2150,7 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                 }
                 let issued = crate::admin_card::issue(existing, world, acct_name);
                 #[cfg(feature = "simbot")]
-                let bot_issued = crate::simbot::bot_card::issue_if_enabled(existing, world);
+                let bot_issued = crate::simbot::bot_card::issue_if_enabled(existing, world, acct_name, simbot_on);
                 #[cfg(not(feature = "simbot"))]
                 let bot_issued = false;
                 cached_reply = Some((
@@ -2492,7 +2495,7 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
 
     let issued = crate::admin_card::issue(&mut loaded_role, world, acct_name);
     #[cfg(feature = "simbot")]
-    let _bot_issued = crate::simbot::bot_card::issue_if_enabled(&mut loaded_role, world);
+    let _bot_issued = crate::simbot::bot_card::issue_if_enabled(&mut loaded_role, world, acct_name, simbot_on);
     let (reply, role_out, online) = {
         let mut accounts = world.accounts.lock().expect("accounts");
         let record = accounts
@@ -6871,7 +6874,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 #[cfg(feature = "simbot")]
                 {
                     drop(accounts);
-                    let _ = crate::simbot::bot_card::respond_to_player_chat(world, &clean);
+                    let _ = crate::simbot::bot_card::respond_to_player_chat(world, &name, &clean);
                 }
             }
             format!("{line}\nok say\n")
@@ -7037,7 +7040,11 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 }
                 #[cfg(feature = "simbot")]
                 if crate::simbot::bot_card::is_bot_card(&role.stats.bag[idx]) {
-                    return crate::simbot::bot_card::open_dialog_reply(role);
+                    return if active && crate::simbot::is_gm_account(world, &name) {
+                        crate::simbot::bot_card::open_dialog_reply(role)
+                    } else {
+                        "fail bot_card_denied\n".into()
+                    };
                 }
                 let item_genre = role.stats.bag[idx].genre;
                 if item_genre == ITEM_GENRE_TOWNPORTAL {

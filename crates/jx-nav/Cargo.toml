@@ -1,0 +1,11 @@
+[package]
+name = "jx-nav"
+version = "0.1.0"
+edition = "2021"
+description = "Obstacle grid and bounded 8-directional A* shared by client and server"
+license = "MIT"
+
+[dependencies]
+jx-data = { path = "../jx-data" }
+# Same version as Bevy, so that `glam::Vec2` is the `Vec2` of the client.
+glam = { version = "0.33", default-features = false, features = ["std"] }

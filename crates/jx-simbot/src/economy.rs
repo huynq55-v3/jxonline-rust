@@ -190,7 +190,7 @@ pub fn pick_stall_position(
 /// Pick a greeting from `greetings` deterministically using `seed`.
 pub fn pick_greeting(greetings: &[String], seed: u32) -> String {
     if greetings.is_empty() {
-        return "Ban do gia mem, ghe xem nhe!".to_string();
+        return "Bán đồ giá mềm, ghé xem nhé!".to_string();
     }
     let idx = (seed as usize) % greetings.len();
     greetings[idx].clone()

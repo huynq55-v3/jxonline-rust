@@ -25,7 +25,7 @@
     { "min_level": 1, "max_level": 19, "world": 53, "x": 1600, "y": 3200 },
     { "min_level": 20, "max_level": 49, "world": 78, "x": 1580, "y": 3240 },
     { "min_level": 50, "max_level": 79, "world": 37, "x": 1700, "y": 3100 },
-    { "min_level": 80, "max_level": 150, "world": 225, "x": 1520, "y": 3300 }
+    { "min_level": 80, "max_level": 150, "world": 224, "x": 1622, "y": 3118 }
   ],
   "stalls": {
     "enabled": true,
@@ -33,8 +33,8 @@
       { "world": 53, "x": 1620, "y": 3220, "radius": 180, "min_spacing": 48 }
     ],
     "default_greetings": [
-      "Ban do ngon gia mem, ghe xem nhe!",
-      "Thanh ly nghi game, tra gia thoai mai!"
+      "Bán đồ ngon giá mềm, ghé xem nhé!",
+      "Thanh lý nghỉ game, trả giá thoải mái!"
     ],
     "items": [
       { "genre": 0, "detail": 0, "particular": 1, "base_price": 50000, "price_variance": 0.15 }

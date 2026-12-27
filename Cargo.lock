@@ -1753,6 +1753,7 @@ dependencies = [
  "bevy_winit",
  "icu_provider",
  "jx-data",
+ "jx-nav",
  "jx-pak",
  "jx-role",
  "jx-spr",
@@ -2399,6 +2400,7 @@ name = "gameserver"
 version = "0.1.0"
 dependencies = [
  "jx-data",
+ "jx-nav",
  "jx-pak",
  "jx-role",
  "jx-simbot",
@@ -2889,6 +2891,14 @@ name = "jx-data"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+]
+
+[[package]]
+name = "jx-nav"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "jx-data",
 ]
 
 [[package]]

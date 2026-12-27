@@ -905,5 +905,7 @@ fn scenario_boss_ha_nhan_nga_server_missiles() {
 
 mod cuiyan;
 mod pvp;
+#[cfg(feature = "simbot")]
+mod simbot;
 mod tianren;
 mod wudang;

@@ -1,10 +1,10 @@
-//! Pure FSM decision logic for simbot training, warping, and SHXT skill selection.
+//! Pure FSM decision logic for simbot training and SHXT skill selection.
 
 use jx_role::SkillData;
 
 use crate::config::{ArchetypeConfig, TrainMapBand};
 use crate::model::ActivityKind;
-use crate::schedule::needs_train_warp;
+use crate::schedule::needs_train_trip;
 
 /// Maximum skill tier allowed under SHXT scope (9x skills).
 pub const SHXT_MAX_SKILL_TIER: u16 = 90;
@@ -14,11 +14,6 @@ pub const SHXT_MAX_SKILL_TIER: u16 = 90;
 pub enum BotAction {
     None,
     SetActivity(ActivityKind),
-    Warp {
-        world: i32,
-        x: i32,
-        y: i32,
-    },
     CastSkill {
         skill_id: u16,
     },
@@ -60,12 +55,9 @@ pub fn plan_active_tick(
     if matches!(current_state, ActivityKind::Stall | ActivityKind::Trading) {
         return BotAction::None;
     }
-    if let Some(band) = needs_train_warp(level, current_world, bands) {
-        return BotAction::Warp {
-            world: band.world,
-            x: band.x,
-            y: band.y,
-        };
+    if needs_train_trip(level, current_world, bands).is_some() {
+        // The gameserver walks the bot to its map with player commands.
+        return BotAction::None;
     }
     if current_state == ActivityKind::IdleTown && !bands.is_empty() {
         return BotAction::SetActivity(ActivityKind::Training);
@@ -88,12 +80,8 @@ pub fn plan_background_tick(
     if matches!(current_state, ActivityKind::Stall | ActivityKind::Trading) {
         return BotAction::None;
     }
-    if let Some(band) = needs_train_warp(level, current_world, bands) {
-        return BotAction::Warp {
-            world: band.world,
-            x: band.x,
-            y: band.y,
-        };
+    if needs_train_trip(level, current_world, bands).is_some() {
+        return BotAction::None;
     }
     // Lightweight coarse kill estimate proportional to level (actual EXP% is
     // still calculated by `CharacterStats::add_combat_exp_boosted`).
@@ -131,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_priority_skill_and_warps_on_level_band_change() {
+    fn picks_priority_skill_and_does_nothing_on_a_wrong_map() {
         let arch = ArchetypeConfig {
             id: "nga_mi_buff".into(),
             faction: "emei".into(),
@@ -152,16 +140,10 @@ mod tests {
         ];
         assert_eq!(pick_skill(Some(&arch), &skills), Some(93));
 
-        // Wrong map -> Warp first.
+        // Wrong map: the bot travels first.
         let act = plan_active_tick(25, 53, ActivityKind::Training, &bands(), Some(&arch), &skills);
-        assert_eq!(
-            act,
-            BotAction::Warp {
-                world: 78,
-                x: 1580,
-                y: 3240,
-            }
-        );
+        assert_eq!(act, BotAction::None);
+        assert_eq!(plan_background_tick(25, 53, ActivityKind::Training, &bands()), BotAction::None);
 
         // Right map -> CastSkill.
         let act2 = plan_active_tick(25, 78, ActivityKind::Training, &bands(), Some(&arch), &skills);
