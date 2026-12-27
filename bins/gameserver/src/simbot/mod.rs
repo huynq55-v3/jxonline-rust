@@ -6,6 +6,7 @@
 pub mod adapter;
 pub mod bot_card;
 pub mod client;
+pub mod gear;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
@@ -67,6 +68,8 @@ pub struct SimbotHost {
     pub last_lod: LodCounts,
     walker: Walker,
     travel: Travel,
+    /// `gear_key` of the last look in the bag, for each bot.
+    gear_seen: HashMap<u32, u64>,
     /// Targets that a bot (`bot_id`) could not walk to, and the tick until which it leaves them.
     no_way: HashMap<(u32, Target), u64>,
     last_save_tick: u64,
@@ -165,6 +168,7 @@ impl SimbotHost {
             last_lod: LodCounts::default(),
             walker: Walker::default(),
             travel: Travel::default(),
+            gear_seen: HashMap::new(),
             no_way: HashMap::new(),
             last_save_tick: 0,
             dirty: false,
@@ -557,20 +561,16 @@ impl SimbotHost {
                     }
                 }
 
-                // 2. Equip better gear from bag (never touches bound Phù or Bot Card).
-                if (now + bot.bot_id as u64) % 18 == 0 {
-                    let equip_uid = role.stats.bag.iter().find_map(|item| {
-                        if item.genre != 0 || bot_card::is_bot_bound_instance(item) {
-                            return None;
+                // 2. Wear an item of the bag when it is better. Try again only after a change.
+                if (now + bot.bot_id as u64) % 18 == 0 && !role.stats.is_dead() {
+                    let arch = archetypes.iter().find(|a| a.id == bot.archetype);
+                    let skill = jx_simbot::pick_skill(arch, &bot.skills).unwrap_or(53);
+                    let gear = gear::gear_key(&role.stats, skill);
+                    if self.gear_seen.insert(bot.bot_id, gear) != Some(gear) {
+                        if let Some((uid, slot)) = gear::better_item(&role.stats, skill, &world.player_tables) {
+                            bot_cmds.push(PlannedCommand { rank, key, cmd: format!("equip {uid} {slot}") });
+                            continue;
                         }
-                        if item.req_level > role.stats.level {
-                            return None;
-                        }
-                        Some(item.uid)
-                    });
-                    if let Some(uid) = equip_uid {
-                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("equip {uid}") });
-                        continue;
                     }
                 }
 
@@ -1594,6 +1594,31 @@ mod tests {
                 bot.stats.bag.iter().any(bot_card::is_bot_bound_instance),
                 "bot must keep its bound Phù"
             );
+        }
+
+        // 4. Rings with life: the bot fills the second slot, then replaces the plain ring. The worst one
+        // stays in the bag, and the bot stops to swap.
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let bot = accounts.get_mut("simbot:2").unwrap().role.as_mut().unwrap();
+            let plain = bot.stats.equipped.iter().flatten().find(|i| i.uid == 888).unwrap().clone();
+            for (uid, life) in [(889, 50), (890, 90), (891, 10)] {
+                let mut ring = plain.clone();
+                (ring.uid, ring.grid_x, ring.grid_y) = (uid, u8::MAX, u8::MAX);
+                ring.magic = vec![crate::item::MagicLine { attr_id: 85, val: life, param3: 0 }];
+                bot.stats.bag.push(ring);
+            }
+        }
+        for now in (52..52 + 18 * 8).step_by(18) {
+            tick(&world, now);
+        }
+        {
+            let accounts = world.accounts.lock().unwrap();
+            let bot = accounts["simbot:2"].role.as_ref().unwrap();
+            let mut worn: Vec<u32> = [6, 7].iter().filter_map(|&i| bot.stats.equipped[i].as_ref()).map(|i| i.uid).collect();
+            worn.sort_unstable();
+            assert_eq!(worn, [889, 890]);
+            assert!([888, 891].iter().all(|u| bot.stats.bag.iter().any(|i| i.uid == *u)));
         }
 
         let _ = fs::remove_dir_all(&dir);
