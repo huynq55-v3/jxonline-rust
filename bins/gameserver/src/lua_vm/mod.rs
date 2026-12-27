@@ -1108,6 +1108,12 @@ pub fn push_npc_info(info: HashMap<i32, LuaNpcInfo>) -> NpcInfoGuard {
     NpcInfoGuard(prev)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Seed of Lua `random` for each script run on this thread; `None` = random as in the game.
+    pub static TEST_RANDOM_SEED: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
 pub struct GiveItemsGuard(Vec<u32>);
 
 impl Drop for GiveItemsGuard {
@@ -1855,6 +1861,10 @@ fn run_loaded_script_multi(
         (st.lib.setglobal)(st.ptr, c"NTRANSLIFE_MAX".as_ptr());
     }
 
+    #[cfg(test)]
+    if let Some(seed) = TEST_RANDOM_SEED.get() {
+        st.exec_chunk("test_seed", &format!("math.randomseed({seed})"))?;
+    }
     let exec_res = if reload_script {
         st.exec_chunk(script_vpath, code)
     } else {

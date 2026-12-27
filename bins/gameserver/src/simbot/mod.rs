@@ -5,6 +5,7 @@
 
 pub mod adapter;
 pub mod bot_card;
+pub mod client;
 pub mod social;
 pub mod stall;
 pub mod trade_ai;
@@ -21,9 +22,19 @@ use jx_simbot::{
 };
 
 use crate::listen::{Account, Role, World};
+use client::BotClient;
 use crate::player::{CharacterStats, MoveState};
 
 pub const BOT_ACCOUNT_PREFIX: &str = "simbot:";
+
+/// One player command that a bot sends in this tick.
+struct PlannedCommand {
+    /// Index of the bot in `BotSnapshot::bots`.
+    rank: usize,
+    /// Account of the bot.
+    key: String,
+    cmd: String,
+}
 
 /// Runtime host stored inside `World::simbot`.
 pub struct SimbotHost {
@@ -38,6 +49,9 @@ pub struct SimbotHost {
     stuck_state: HashMap<u32, (i32, i32, u8)>,
     last_save_tick: u64,
     dirty: bool,
+    /// Commands that a test adds to the next tick, as `(rank, command)`.
+    #[cfg(test)]
+    test_cmds: Vec<(usize, String)>,
 }
 
 const BOT_NAMES: &[&str] = &[
@@ -130,6 +144,8 @@ impl SimbotHost {
             stuck_state: HashMap::new(),
             last_save_tick: 0,
             dirty: false,
+            #[cfg(test)]
+            test_cmds: Vec::new(),
         }
     }
 
@@ -327,13 +343,14 @@ impl SimbotHost {
         )
     }
 
-    pub fn tick_inner(&mut self, world: &World, now: u64) {
+    /// First step of a tick: decide what each bot does. The caller holds the `simbot` lock.
+    fn plan_tick(&mut self, world: &World, now: u64) -> Vec<PlannedCommand> {
         if !self.config.enabled {
             if !self.spawned_accounts.is_empty() {
                 self.despawn_all(world);
             }
             self.last_lod = LodCounts::default();
-            return;
+            return Vec::new();
         }
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -420,7 +437,7 @@ impl SimbotHost {
         // Active bots act strictly through the REAL player command pipeline (`move` / `attack` /
         // `pickup` / `equip` / `addskill`) so damage, AR, defense, resists, MP cost, cooldowns,
         // drops, EXP%, and VFX match real players 100% with zero custom combat formulas.
-        let mut bot_cmds: Vec<(usize, String, String)> = Vec::new();
+        let mut bot_cmds: Vec<PlannedCommand> = Vec::new();
         // Pre-index living combat monsters ONCE per tick for active maps only.
         // Avoids scanning all 74k global NPCs per bot (250x+ speedup on large servers).
         let mut active_npcs_by_world: HashMap<i32, Vec<(u32, i32, i32)>> = HashMap::new();
@@ -441,16 +458,18 @@ impl SimbotHost {
             }
             let ground_items = world.ground_items.lock().expect("ground_items");
             for (rank, bot) in self.snapshot.bots.iter_mut().enumerate() {
-                if rank >= desired_online || !real_worlds.contains(&bot.world) {
-                    continue;
-                }
-                if (now + bot.bot_id as u64) % 2 != 0 {
+                if rank >= desired_online || (now + bot.bot_id as u64) % 2 != 0 {
                     continue;
                 }
                 let key = format!("{BOT_ACCOUNT_PREFIX}{}", bot.bot_id);
                 let Some(role) = accounts.get_mut(&key).and_then(|a| a.role.as_mut()) else {
                     continue;
                 };
+                // Every bot reads its queue, also on a map without players: chat goes to all maps.
+                client::read_pending(role, &world.player_tables);
+                if !real_worlds.contains(&bot.world) {
+                    continue;
+                }
                 if !role.is_simbot || matches!(bot.state, ActivityKind::Trading) {
                     continue;
                 }
@@ -459,7 +478,7 @@ impl SimbotHost {
                     if bot.state != ActivityKind::Stall {
                         bot.state = ActivityKind::Stall;
                         let (sx, sy) = spread_spawn_pos(world.spawn_x, world.spawn_y, rank);
-                        bot_cmds.push((rank, key, format!("move {sx} {sy} sit")));
+                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {sx} {sy} sit") });
                     }
                     continue;
                 }
@@ -488,7 +507,7 @@ impl SimbotHost {
                                 .map(|s| s.id)
                         });
                     if let Some(sid) = skill_to_up {
-                        bot_cmds.push((rank, key.clone(), format!("addskill {sid}")));
+                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("addskill {sid}") });
                         continue;
                     }
                 }
@@ -505,7 +524,7 @@ impl SimbotHost {
                         Some(item.uid)
                     });
                     if let Some(uid) = equip_uid {
-                        bot_cmds.push((rank, key.clone(), format!("equip {uid}")));
+                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("equip {uid}") });
                         continue;
                     }
                 }
@@ -562,7 +581,7 @@ impl SimbotHost {
                         (i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 0 | 2))
                             .then_some(i.uid)
                     }) {
-                        bot_cmds.push((rank, key.clone(), format!("useitem {pot_uid}")));
+                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("useitem {pot_uid}") });
                         continue;
                     }
                 }
@@ -573,7 +592,7 @@ impl SimbotHost {
                         (i.genre == crate::item::ITEM_GENRE_MEDICINE && matches!(i.detail, 1 | 2))
                             .then_some(i.uid)
                     }) {
-                        bot_cmds.push((rank, key.clone(), format!("useitem {pot_uid}")));
+                        bot_cmds.push(PlannedCommand { rank, key: key.clone(), cmd: format!("useitem {pot_uid}") });
                         continue;
                     }
                 }
@@ -604,13 +623,13 @@ impl SimbotHost {
                     let dy = (gy - ry) as f64;
                     let dist = dx.hypot(dy);
                     if dist <= 140.0 {
-                        bot_cmds.push((rank, key, format!("pickup {drop_id}")));
+                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("pickup {drop_id}") });
                     } else {
                         let rs = role.stats.run_speed.max(10);
                         let step = ((rs * 2) as f64).min(dist).max(1.0);
                         let nx = rx + (dx / dist * step).round() as i32;
                         let ny = ry + (dy / dist * step).round() as i32;
-                        bot_cmds.push((rank, key, format!("move {nx} {ny} run")));
+                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {nx} {ny} run") });
                     }
                     continue;
                 }
@@ -643,9 +662,9 @@ impl SimbotHost {
                             let step = (rs * 2) as f64;
                             let fx = rx - (dx / dist * step).round() as i32;
                             let fy = ry - (dy / dist * step).round() as i32;
-                            bot_cmds.push((rank, key, format!("move {fx} {fy} run")));
+                            bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {fx} {fy} run") });
                         } else if role.stats.move_state != MoveState::Sit {
-                            bot_cmds.push((rank, key, format!("move {rx} {ry} sit")));
+                            bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {rx} {ry} sit") });
                         }
                         continue;
                     }
@@ -669,12 +688,12 @@ impl SimbotHost {
                         let angle = base_angle + steer_offset;
                         let nx = rx + (angle.cos() * step).round() as i32;
                         let ny = ry + (angle.sin() * step).round() as i32;
-                        bot_cmds.push((rank, key, format!("move {nx} {ny} run")));
+                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {nx} {ny} run") });
                     } else if now.saturating_sub(role.last_combat_tick) >= 18 {
                         role.last_combat_tick = now;
                         let arch = archetypes.iter().find(|a| a.id == bot.archetype);
                         let skill_id = jx_simbot::pick_skill(arch, &bot.skills).unwrap_or(53);
-                        bot_cmds.push((rank, key, format!("attack {npc_id} {skill_id}")));
+                        bot_cmds.push(PlannedCommand { rank, key, cmd: format!("attack {npc_id} {skill_id}") });
                     }
                 } else if (now + bot.bot_id as u64) % 54 == 0 && role.world == world.spawn_world {
                     let phase = ((now / 54) as u64).wrapping_add(bot.bot_id as u64);
@@ -696,61 +715,14 @@ impl SimbotHost {
                     );
                     let nx = (rx + step_x).clamp(anchor_x - 96, anchor_x + 96);
                     let ny = (ry + step_y).clamp(anchor_y - 96, anchor_y + 96);
-                    bot_cmds.push((rank, key, format!("move {nx} {ny} walk")));
+                    bot_cmds.push(PlannedCommand { rank, key, cmd: format!("move {nx} {ny} walk") });
                 }
             }
         }
-        // Execute real player commands with zero world locks held.
-        for (rank, key, cmd) in bot_cmds {
-            let is_move = cmd.starts_with("move ");
-            let prev_xy = if is_move {
-                self.snapshot.bots.get(rank).map(|b| (b.bot_id, b.x, b.y))
-            } else {
-                None
-            };
-            let _ = adapter::exec_as_bot(world, &key, &cmd);
-            if let Some(profile) = self.snapshot.bots.get_mut(rank) {
-                let accounts = world.accounts.lock().expect("accounts");
-                if let Some(role) = accounts.get(&key).and_then(|a| a.role.as_ref()) {
-                    if let Some((bid, px, py)) = prev_xy {
-                        if role.x == px && role.y == py {
-                            let entry = self.stuck_state.entry(bid).or_insert((px, py, 0));
-                            entry.2 = entry.2.saturating_add(1);
-                            if entry.2 > 8 {
-                                entry.2 = 0;
-                            }
-                        } else {
-                            self.stuck_state.insert(bid, (role.x, role.y, 0));
-                        }
-                    }
-                    profile.world = role.world;
-                    profile.x = role.x;
-                    profile.y = role.y;
-                    profile.level = role.stats.level.max(1) as u16;
-                    profile.exp = role.stats.exp.max(0) as u64;
-                    profile.cash = role.stats.cash;
-                    profile.skills = role
-                        .stats
-                        .skills
-                        .iter()
-                        .map(|s| jx_role::SkillData {
-                            id: s.id,
-                            level: s.level,
-                            exp: s.exp,
-                        })
-                        .collect();
-                }
-            }
-        }
-
-        // Auto-accept any pending party invites sent to bots.
-        if now % 6 == 0 {
-            let pending = world.teams.lock().expect("teams").pending_simbot_invites();
-            for (bot_key, inviter_acct) in pending {
-                let inviter_hash = crate::team::fnv1a(&inviter_acct).to_string();
-                let mut args = inviter_hash.split_whitespace();
-                let _ = crate::team::command(world, &bot_key, "accept", &mut args);
-            }
+        #[cfg(test)]
+        for (rank, cmd) in self.test_cmds.drain(..) {
+            let key = format!("{BOT_ACCOUNT_PREFIX}{}", self.snapshot.bots[rank].bot_id);
+            bot_cmds.push(PlannedCommand { rank, key, cmd });
         }
 
         // Lively market chatter: vendor/trade spam every ~8s when a real player is online.
@@ -762,6 +734,46 @@ impl SimbotHost {
                 _ => None,
             };
             let _ = emit_random_global_chat(world, self, ctx, now);
+        }
+        bot_cmds
+    }
+
+    /// Last step of a tick: copy the roles that acted back to their profiles, then autosave.
+    fn store_results(&mut self, world: &World, cmds: &[PlannedCommand], now: u64) {
+        {
+            let accounts = world.accounts.lock().expect("accounts");
+            for PlannedCommand { rank, key, cmd } in cmds {
+                let Some(profile) = self.snapshot.bots.get_mut(*rank) else {
+                    continue;
+                };
+                let Some(role) = accounts.get(key).and_then(|a| a.role.as_ref()) else {
+                    continue;
+                };
+                if cmd.starts_with("move ") {
+                    let entry = self.stuck_state.entry(profile.bot_id).or_insert((role.x, role.y, 0));
+                    if (role.x, role.y) == (profile.x, profile.y) {
+                        entry.2 = if entry.2 >= 8 { 0 } else { entry.2 + 1 };
+                    } else {
+                        *entry = (role.x, role.y, 0);
+                    }
+                }
+                profile.world = role.world;
+                profile.x = role.x;
+                profile.y = role.y;
+                profile.level = role.stats.level.max(1) as u16;
+                profile.exp = role.stats.exp.max(0) as u64;
+                profile.cash = role.stats.cash;
+                profile.skills = role
+                    .stats
+                    .skills
+                    .iter()
+                    .map(|s| jx_role::SkillData {
+                        id: s.id,
+                        level: s.level,
+                        exp: s.exp,
+                    })
+                    .collect();
+            }
         }
 
         if self.dirty
@@ -776,11 +788,32 @@ impl SimbotHost {
 }
 
 /// Called once per 18 Hz tick inside `listen::serve`.
+///
+/// Commands run without the `simbot` lock, because a command can need it (near chat, Bot Card).
 pub fn tick(world: &World, now: u64) {
-    let mut guard = world.simbot.lock().expect("simbot");
-    if let Some(host) = guard.as_mut() {
-        host.tick_inner(world, now);
+    let cmds = match world.simbot.lock().expect("simbot").as_mut() {
+        Some(host) => host.plan_tick(world, now),
+        None => return,
+    };
+    for c in &cmds {
+        let _ = BotClient::new(world, &c.key).send(&c.cmd);
     }
+    // Auto-accept any pending party invites sent to bots.
+    if now % 6 == 0 {
+        let pending = world.teams.lock().expect("teams").pending_simbot_invites();
+        for (bot_key, inviter) in pending {
+            let reply = format!("team_reply {} 1", crate::team::fnv1a(&inviter));
+            let _ = BotClient::new(world, &bot_key).send(&reply);
+        }
+    }
+    if let Some(host) = world.simbot.lock().expect("simbot").as_mut() {
+        host.store_results(world, &cmds, now);
+    }
+}
+
+/// `config.enabled`. Do not call it with the `accounts` lock held: the order is `simbot` -> `accounts`.
+pub fn is_enabled(world: &World) -> bool {
+    world.simbot.lock().expect("simbot").as_ref().is_some_and(|h| h.config.enabled)
 }
 
 /// Check whether `acct` holds GM/admin permission (`admin_card_accounts`).
@@ -848,6 +881,12 @@ pub fn emit_random_global_chat(
 
 /// Handle a GM `simbot <subcmd>` command (also exposed via the Unix admin socket).
 pub fn handle_gm_command(world: &World, subcmd: &str) -> String {
+    handle_gm_command_from(world, None, subcmd)
+}
+
+/// Like [`handle_gm_command`], sent by the online GM `caller`: `gather` brings the bots to them.
+/// The admin socket has no caller, so there `gather` uses any online player.
+pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str) -> String {
     let mut parts = subcmd.split_whitespace();
     let op = parts.next().unwrap_or("status");
     let mut guard = world.simbot.lock().expect("simbot");
@@ -915,10 +954,11 @@ pub fn handle_gm_command(world: &World, subcmd: &str) -> String {
                 .min(host.spawned_accounts.len());
             let target_pos = {
                 let accounts = world.accounts.lock().expect("accounts");
-                accounts.values().find_map(|a| {
-                    let r = a.role.as_ref()?;
-                    (!r.is_simbot).then_some((r.world, r.x, r.y))
-                })
+                match caller {
+                    Some(acct) => accounts.get(acct).and_then(|a| a.role.as_ref()),
+                    None => accounts.values().filter_map(|a| a.role.as_ref()).find(|r| !r.is_simbot),
+                }
+                .map(|r| (r.world, r.x, r.y))
             };
             let (tw, tx, ty) = target_pos.unwrap_or((world.spawn_world, world.spawn_x, world.spawn_y));
             let mut moved = 0usize;

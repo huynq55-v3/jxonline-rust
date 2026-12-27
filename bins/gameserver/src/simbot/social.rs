@@ -1,8 +1,6 @@
-//! Social helpers for simbots (M3a): chat broadcast and party (`to doi`) integration.
+//! Social helpers for simbots (M3a).
 //!
-//! Reuses `gameserver`'s existing `team::command` / `team::apply` and world chat
-//! broadcast path. Support bots prioritize healing/buffing real players in their
-//! party before other bots.
+//! Support bots prioritize healing/buffing real players in their party before other bots.
 
 use crate::listen::World;
 
@@ -37,12 +35,6 @@ pub fn pick_heal_target(world: &World, bot_acct: &str, team_id: u32) -> Option<S
         }
     }
     best_real.or(best_bot).map(|(acct, _)| acct)
-}
-
-/// Issue a party command (`create`, `invite`, `accept`, `leave`) through `team::command`.
-pub fn party_command(world: &World, bot_acct: &str, verb: &str, args: &str) -> String {
-    let mut parts = args.split_whitespace();
-    crate::team::command(world, bot_acct, verb, &mut parts)
 }
 
 #[cfg(test)]
