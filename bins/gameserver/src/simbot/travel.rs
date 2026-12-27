@@ -18,7 +18,7 @@ use crate::lua_vm::travel_tables;
 
 use super::bot_card::{THAN_HANH_PHU_DETAIL, THAN_HANH_PHU_PARTICULAR};
 use super::client::TALK_REACH;
-use super::walk::{WalkStep, Walker};
+use super::walk::{run_to, WalkStep, Walker};
 
 /// (map, x, y) in scene units.
 pub type Place = (i32, i32, i32);
@@ -483,7 +483,7 @@ impl Travel {
             }
             if scene_dist(role.x, role.y, target.1, target.2) > ARRIVED_REACH {
                 match walker.step(world, bot, (role.world, role.x, role.y), (target.1, target.2), reach) {
-                    WalkStep::Move { x, y } => return TravelStep::Cmd(format!("move {x} {y} run")),
+                    WalkStep::Move { x, y, dir } => return TravelStep::Cmd(run_to(x, y, dir)),
                     WalkStep::Searching => return TravelStep::Wait,
                     WalkStep::Arrived | WalkStep::PathNotFound => {}
                 }
@@ -549,7 +549,7 @@ impl Travel {
 /// `None`: the bot cannot come nearer.
 fn walk(step: WalkStep) -> Option<TravelStep> {
     match step {
-        WalkStep::Move { x, y } => Some(TravelStep::Cmd(format!("move {x} {y} run"))),
+        WalkStep::Move { x, y, dir } => Some(TravelStep::Cmd(run_to(x, y, dir))),
         WalkStep::Searching => Some(TravelStep::Wait),
         WalkStep::Arrived | WalkStep::PathNotFound => None,
     }

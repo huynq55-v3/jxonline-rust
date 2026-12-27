@@ -360,7 +360,7 @@ pub(crate) fn push_to_world_others_locked(
     }
 }
 
-fn dir8_from_delta(dx: f32, dy_screen: f32) -> u8 {
+pub(crate) fn dir8_from_delta(dx: f32, dy_screen: f32) -> u8 {
     let angle = (-dx).atan2(dy_screen).rem_euclid(std::f32::consts::TAU);
     (((angle / std::f32::consts::TAU) * 8.0).round() as usize % 8) as u8
 }

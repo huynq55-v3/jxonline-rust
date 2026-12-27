@@ -11,15 +11,17 @@ use crate::item::{GroundItem, ITEM_GENRE_MEDICINE};
 use crate::listen::{Role, World};
 use crate::player::{is_trap_skill, CharacterStats, MoveState, PlayerTables, SkillRelation, SkillTarget};
 
-use super::client::ServerLine;
+use super::client::{stand_line, ServerLine};
 use super::client::TALK_REACH;
 use super::quest::Quests;
 use super::shop::{self, Counter, Errand, Shops, Want};
 use super::travel::{band_place, is_open, Travel, TravelStep};
-use super::walk::{WalkStep, Walker};
+use super::walk::{run_to, WalkStep, Walker};
 use super::{gear, spread_spawn_pos};
 
 const SECOND: u64 = 18;
+/// `WalkSpeed` of `BaseValue.ini`, as in the client.
+const WALK_SPEED: i32 = 5;
 /// A bot leaves a target that it cannot reach or hurt alone for 30 seconds.
 const NO_WAY_TICKS: u64 = 30 * SECOND;
 /// Time without damage before the bot leaves a monster.
@@ -86,7 +88,10 @@ impl Me<'_> {
     /// How far the bot runs until its next decision, at its real speed.
     fn reach(&self, now: u64) -> i32 {
         let slow = self.role.status.curse_walk_speed_p(now);
-        (self.role.stats.run_speed * (100 + slow).clamp(10, 300) / 100).max(1) * self.pace as i32
+        let stats = &self.role.stats;
+        // The server lets a tired fighter only walk.
+        let speed = if stats.fight_state != 0 && stats.stamina <= 0 { WALK_SPEED } else { stats.run_speed };
+        (speed * (100 + slow).clamp(10, 300) / 100).max(1) * self.pace as i32
     }
 
     fn archetype<'c>(&self, cfg: &'c SimbotConfig) -> Option<&'c ArchetypeConfig> {
@@ -145,6 +150,8 @@ struct Mind {
     /// Map where it is at its training place. A town trip sets it to 0.
     settled: i32,
     pause_until: u64,
+    /// Where it walks for fun.
+    stroll_to: Option<(i32, i32)>,
     /// The last thing that it earned while it trains, when, and how often it was stuck since then.
     gain: Option<((i32, i32), u64, u8)>,
 }
@@ -270,6 +277,15 @@ impl Life {
 
     /// The next command of a bot.
     pub fn decide(&mut self, scene: &Scene, me: &mut Me) -> Act {
+        match self.next_act(scene, me) {
+            // Like the client of a player: tell that the run is over. Without it, the others see the
+            // bot run on the spot, and it loses stamina.
+            Act::Wait => stand_line(me.role).map_or(Act::Wait, Act::Cmd),
+            act => act,
+        }
+    }
+
+    fn next_act(&mut self, scene: &Scene, me: &mut Me) -> Act {
         if me.role.stats.is_dead() {
             return self.wake_up(scene, me);
         }
@@ -312,8 +328,14 @@ impl Life {
         if me.bot.state == ActivityKind::Stall {
             return Act::Wait;
         }
+        let place = spread_spawn_pos(w.spawn_x, w.spawn_y, me.rank);
+        match self.walker.step(w, me.bot.bot_id, me.at(), place, me.reach(scene.now)) {
+            WalkStep::Move { x, y, dir } => return Act::Cmd(run_to(x, y, dir)),
+            WalkStep::Searching => return Act::Wait,
+            WalkStep::Arrived | WalkStep::PathNotFound => {}
+        }
         me.bot.state = ActivityKind::Stall;
-        let (x, y) = spread_spawn_pos(w.spawn_x, w.spawn_y, me.rank);
+        let (_, x, y) = me.at();
         Act::Cmd(format!("move {x} {y} sit"))
     }
 
@@ -599,7 +621,7 @@ impl Life {
     /// One step to a target on this map. A target without a path is left alone for some time.
     fn walk_to(&mut self, scene: &Scene, me: &Me, target: Target, place: (i32, i32)) -> Act {
         match self.walker.step(scene.world, me.bot.bot_id, me.at(), place, me.reach(scene.now)) {
-            WalkStep::Move { x, y } => Act::Cmd(format!("move {x} {y} run")),
+            WalkStep::Move { x, y, dir } => Act::Cmd(run_to(x, y, dir)),
             WalkStep::Searching => Act::Wait,
             WalkStep::Arrived | WalkStep::PathNotFound => {
                 self.no_way.insert((me.bot.bot_id, target), scene.now + NO_WAY_TICKS);
@@ -687,16 +709,28 @@ impl Life {
     fn stroll(&mut self, scene: &Scene, me: &mut Me) -> Act {
         let w = scene.world;
         let far = scene_dist(me.role.x, me.role.y, w.spawn_x, w.spawn_y) > 500.0;
-        if me.role.world != w.spawn_world || far || !me.every(scene.now, 3) {
+        let mind = self.minds.entry(me.bot.bot_id).or_default();
+        if me.role.world != w.spawn_world || far {
+            mind.stroll_to = None;
             return Act::Pass;
         }
-        let id = u64::from(me.bot.bot_id);
-        let (ax, ay) = spread_spawn_pos(w.spawn_x, w.spawn_y, me.bot.bot_id.saturating_sub(1) as usize);
-        let turn = (scene.now / (3 * SECOND) + id) % 8;
-        let angle = turn as f64 * std::f64::consts::FRAC_PI_4;
-        let x = (me.role.x + (20.0 * angle.cos()) as i32).clamp(ax - 96, ax + 96);
-        let y = (me.role.y + (14.0 * angle.sin()) as i32).clamp(ay - 96, ay + 96);
-        Act::Cmd(format!("move {x} {y} walk"))
+        if me.every(scene.now, 3) {
+            let (ax, ay) = spread_spawn_pos(w.spawn_x, w.spawn_y, me.bot.bot_id.saturating_sub(1) as usize);
+            let turn = (scene.now / (3 * SECOND) + u64::from(me.bot.bot_id)) % 8;
+            let angle = turn as f64 * std::f64::consts::FRAC_PI_4;
+            let x = (me.role.x + (60.0 * angle.cos()) as i32).clamp(ax - 96, ax + 96);
+            let y = (me.role.y + (60.0 * angle.sin()) as i32).clamp(ay - 96, ay + 96);
+            mind.stroll_to = is_open(w, me.role.world, x, y).then_some((x, y));
+        }
+        let Some(place) = mind.stroll_to else { return Act::Pass };
+        match self.walker.step(w, me.bot.bot_id, me.at(), place, WALK_SPEED * me.pace as i32) {
+            WalkStep::Move { x, y, dir } => Act::Cmd(format!("move {x} {y} walk {dir}")),
+            WalkStep::Searching => Act::Wait,
+            WalkStep::Arrived | WalkStep::PathNotFound => {
+                mind.stroll_to = None;
+                Act::Pass
+            }
+        }
     }
 }
 

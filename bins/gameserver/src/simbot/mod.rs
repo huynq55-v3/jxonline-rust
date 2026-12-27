@@ -642,7 +642,7 @@ pub fn tick(world: &World, now: u64) {
     let done: Vec<(PlannedCommand, Reply)> = cmds
         .into_iter()
         .map(|c| {
-            let reply = BotClient::new(world, &c.key).send(&c.cmd);
+            let reply = BotClient::new(world, &c.key).act(&c.cmd);
             (c, reply)
         })
         .collect();
@@ -1065,6 +1065,7 @@ pub fn handle_gm_command_from(world: &World, caller: Option<&str>, subcmd: &str)
 
 #[cfg(test)]
 mod tests {
+    mod motion;
     mod quests;
 
     use super::*;

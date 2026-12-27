@@ -10,24 +10,32 @@ use std::sync::Arc;
 use jx_nav::{ObstacleMap, LONG_PATH_BUDGET, LONG_PATH_DIST, LONG_PATH_H_WEIGHT_X10, SHORT_PATH_BUDGET};
 use jx_nav::glam::Vec2;
 
-use crate::listen::World;
+use crate::listen::{dir8_from_delta, World};
 
 /// Refused steps before the walk is given up.
 const MAX_REFUSED: u8 = 3;
 /// A goal that moves less than this keeps the path to its old place.
 const GOAL_DRIFT: f32 = 64.0;
+/// A goal that moves less than this is the same target: the bot runs on while it searches again.
+const CHASE_DRIFT: f32 = 256.0;
 
 /// What the bot does now to reach its goal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WalkStep {
-    /// Send `move <x> <y> run`, and tell a failure with [`Walker::refused`].
-    Move { x: i32, y: i32 },
+    /// Send [`run_to`], and tell a failure with [`Walker::refused`]. `dir` is where the way leads,
+    /// not the direction of this short step, so the character does not turn to and fro.
+    Move { x: i32, y: i32, dir: u8 },
     /// The path is not known yet. Ask again at the next decision.
     Searching,
     /// The bot is at the goal, or at the nearest place where it can stand.
     Arrived,
     /// `path_not_found`: no way to the goal, or [`MAX_REFUSED`] steps were refused.
     PathNotFound,
+}
+
+/// The command of a [`WalkStep::Move`].
+pub fn run_to(x: i32, y: i32, dir: u8) -> String {
+    format!("move {x} {y} run {dir}")
 }
 
 struct Job {
@@ -52,6 +60,8 @@ struct Walk {
     path: VecDeque<Vec2>,
     /// Goal for which `path` was made.
     path_goal: Vec2,
+    /// `path` is new: the bot may be past its first points.
+    is_new: bool,
     /// Target of the last step. When the bot is elsewhere, the path is not valid: search again.
     sent_to: Option<(i32, i32)>,
     /// A search of this bot is with the worker. There is never a second one.
@@ -152,6 +162,7 @@ impl Walker {
             walk.no_path = f.path.is_none();
             walk.path = f.path.unwrap_or_default().into();
             walk.path_goal = f.goal;
+            walk.is_new = true;
         }
     }
 
@@ -163,8 +174,11 @@ impl Walker {
         let grid = self.grid(world, map);
         let (here, goal) = (point(x, y), point(goal.0, goal.1));
         let walk = self.walks.entry(bot).or_default();
-        if walk.map != map || walk.goal.distance(goal) > GOAL_DRIFT {
+        let drift = walk.goal.distance(goal);
+        if walk.map != map || drift > CHASE_DRIFT {
             *walk = Walk { map, goal, searching: walk.searching, ..Walk::default() };
+        } else if drift > GOAL_DRIFT {
+            (walk.goal, walk.no_path, walk.refused) = (goal, false, 0);
         }
         if walk.no_path || walk.refused >= MAX_REFUSED {
             *walk = Walk { map, goal, searching: walk.searching, ..Walk::default() };
@@ -178,11 +192,17 @@ impl Walker {
             return WalkStep::Arrived;
         }
         let had_path = !walk.path.is_empty();
+        if std::mem::take(&mut walk.is_new) {
+            while walk.path.len() > 1 && grid.scene_line_clear(here, walk.path[1], None) {
+                walk.path.pop_front();
+            }
+        }
         while walk.path.front().is_some_and(|p| p.distance(here) < 1.0) {
             walk.path.pop_front();
         }
-        if walk.path.is_empty() {
-            if had_path && walk.path_goal.distance(goal) <= GOAL_DRIFT {
+        let is_old = !walk.path.is_empty() && walk.path_goal.distance(goal) > GOAL_DRIFT;
+        if walk.path.is_empty() || is_old {
+            if had_path && !is_old && walk.path_goal.distance(goal) <= GOAL_DRIFT {
                 return WalkStep::Arrived;
             }
             if grid.scene_line_clear(here, goal, None) {
@@ -191,24 +211,33 @@ impl Walker {
             } else {
                 if !walk.searching {
                     walk.searching = true;
-                    let job = Job { bot, map, grid, start: here, goal };
+                    let job = Job { bot, map, grid: Arc::clone(&grid), start: here, goal };
                     let (jobs, _) = self.worker.get_or_insert_with(start_worker);
                     jobs.send(job).expect("simbot-path thread runs");
                 }
-                return WalkStep::Searching;
+                if !is_old {
+                    return WalkStep::Searching;
+                }
             }
         }
-        // Stop at each corner: a longer step would cut it.
+        // Run round the corners at full speed. The place after a corner is what a player reports too.
+        let mut from = here;
+        let mut left = reach.max(1) as f32;
+        while walk.path.len() > 1 && from.distance(walk.path[0]) <= left {
+            let corner = walk.path.pop_front().expect("not empty");
+            left -= from.distance(corner);
+            from = corner;
+        }
         let next = walk.path[0];
-        let dist = here.distance(next);
-        let reach = reach.max(1) as f32;
-        let (x, y) = if dist <= reach {
+        let dist = from.distance(next);
+        let (x, y) = if dist <= left {
             (next.x as i32, next.y as i32)
         } else {
-            whole(&grid, here + (next - here) * (reach / dist))
+            whole(&grid, from + (next - from) * (left / dist))
         };
         walk.sent_to = Some((x, y));
-        WalkStep::Move { x, y }
+        let way = if dist < 1.0 { next - here } else { next - from };
+        WalkStep::Move { x, y, dir: dir8_from_delta(way.x, way.y * 0.5) }
     }
 
     /// The server refused the command `cmd` of `bot` with `failure`, the text after `fail`.
@@ -217,7 +246,7 @@ impl Walker {
             return;
         };
         // The bot also moves for other reasons, for example to flee.
-        let is_step = walk.sent_to.is_some_and(|(x, y)| cmd == format!("move {x} {y} run"));
+        let is_step = walk.sent_to.is_some_and(|(x, y)| cmd.starts_with(&format!("move {x} {y} run")));
         // Other failures, for example `stunned`, do not say that the way is wrong.
         if is_step && (failure.starts_with("blocked") || failure.starts_with("speed_hack")) {
             walk.refused += 1;

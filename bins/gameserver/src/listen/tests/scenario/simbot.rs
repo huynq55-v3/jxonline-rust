@@ -183,7 +183,7 @@ fn bot_walks_round_a_wall_at_its_own_speed() {
     for _ in 0..5000 {
         let at = place_of(&sc, "simbot:77");
         match walker.step(&sc.world, 77, at, goal, reach) {
-            WalkStep::Move { x, y } => {
+            WalkStep::Move { x, y, .. } => {
                 let len = crate::combat::scene_dist(at.1, at.2, x, y);
                 assert!(len <= f64::from(reach) + 1.5, "step of {len}");
                 let reply = bot.send(&format!("move {x} {y} run"));
@@ -241,11 +241,11 @@ fn three_refused_steps_give_path_not_found() {
     let mut walker = Walker::default();
     for round in 0..3 {
         let step = walker.step(&sc.world, 77, (53, 1000, 1000), (1300, 1000), 20);
-        assert_eq!(step, WalkStep::Move { x: 1020, y: 1000 }, "round {round}");
+        assert_eq!(step, WalkStep::Move { x: 1020, y: 1000, dir: 6 }, "round {round}");
         // These do not count: a stun, and a refused step that is not of the walk.
-        walker.refused(77, "move 1020 1000 run", "stunned");
+        walker.refused(77, "move 1020 1000 run 6", "stunned");
         walker.refused(77, "move 1 1 run", "blocked 1000 1000");
-        walker.refused(77, "move 1020 1000 run", "blocked 1000 1000");
+        walker.refused(77, "move 1020 1000 run 6", "blocked 1000 1000");
     }
     let step = walker.step(&sc.world, 77, (53, 1000, 1000), (1300, 1000), 20);
     assert_eq!(step, WalkStep::PathNotFound);

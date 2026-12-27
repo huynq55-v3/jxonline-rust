@@ -6,7 +6,7 @@
 
 use crate::combat::scene_dist;
 use crate::listen::{ActiveDialog, Role, World};
-use crate::player::PlayerTables;
+use crate::player::{MoveState, PlayerTables};
 
 use super::adapter;
 
@@ -28,6 +28,20 @@ const ALLOWED: &[&str] = &[
     "trade", "trade_accept", "trade_decline", "trade_offer", "trade_move", "trade_remove",
     "trade_cash", "trade_lock", "trade_unlock", "trade_confirm", "trade_unconfirm", "trade_cancel",
 ];
+
+/// Commands for which a player stops first. The server makes a fighter stand by itself.
+const STANDING: &[&str] = &["talk", "useobj", "use_portal", "choose", "dlg_number", "dlg_give", "buy", "sell", "repair"];
+
+/// True if a player who runs must stop before this command.
+fn needs_stand(cmd: &str) -> bool {
+    STANDING.contains(&cmd.split_whitespace().next().unwrap_or(""))
+}
+
+/// The report of a player who stops. `None`: it does not move.
+pub fn stand_line(r: &Role) -> Option<String> {
+    let moves = matches!(r.stats.move_state, MoveState::Run | MoveState::Walk);
+    moves.then(|| format!("move {} {} stand {}", r.x, r.y, r.dir))
+}
 
 /// One line from the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +169,16 @@ impl<'a> BotClient<'a> {
             return Reply { lines: vec![ServerLine::Fail(format!("bot_not_allowed {verb}"))] };
         }
         Reply { lines: parse_lines(&adapter::exec_as_bot(self.world, self.acct, cmd)) }
+    }
+
+    /// Send a command of the plan. A bot that runs stops before it talks or trades, as a player does.
+    pub fn act(&self, cmd: &str) -> Reply {
+        if needs_stand(cmd) {
+            if let Some(stand) = self.with_role(stand_line).flatten() {
+                self.send(&stand);
+            }
+        }
+        self.send(cmd)
     }
 
     fn with_role<T>(&self, read: impl FnOnce(&Role) -> T) -> Option<T> {

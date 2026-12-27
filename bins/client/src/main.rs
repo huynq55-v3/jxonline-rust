@@ -466,6 +466,8 @@ struct RemotePlayerMark {
     dir: usize,
     anim_t: f32,
     move_grace: f32,
+    /// It walks, or walked before it stopped.
+    walks: bool,
     jump: Option<JumpMotion>,
     action_anim: Option<(PlayerAction, f32, f32)>,
     melee_combo: Option<(u8, f32, f32, PlayerAction)>,
@@ -5634,7 +5636,7 @@ fn sync_remote_players(
         if let Some(&ent) = remote.active.get(&id) {
             if let Ok(mut m) = marks.get_mut(ent) {
                 if (pos - m.target_pos).length() > 2.0 {
-                    m.move_grace = 0.22;
+                    m.move_grace = REMOTE_MOVE_GRACE;
                 }
                 if m.jump.is_none() {
                     m.target_pos = pos;
@@ -5890,7 +5892,7 @@ fn sync_remote_players(
                 if m.jump.is_none() {
                     let delta = pos - m.target_pos;
                     if delta.length() > 2.0 {
-                        m.move_grace = 0.22;
+                        m.move_grace = REMOTE_MOVE_GRACE;
                     }
                     m.target_pos = pos;
                     m.dir = rp.dir;
@@ -5932,6 +5934,7 @@ fn sync_remote_players(
                     dir: rp.dir,
                     anim_t: 0.0,
                     move_grace: 0.0,
+                    walks: false,
                     jump: None,
                     action_anim: None,
                     melee_combo: None,
@@ -6107,6 +6110,28 @@ fn sync_remote_player_name_colors(
     }
 }
 
+/// Seconds for which another player still runs after its last new place: longer than the time
+/// between two reports of a player (0.05) or a bot (0.11).
+const REMOTE_MOVE_GRACE: f32 = 0.22;
+
+/// Another player runs only while it goes to a new place, never because of its reported state alone:
+/// a report can be late or lost, and then it would run on the spot.
+fn remote_moves(dist: f32, move_grace: f32) -> bool {
+    dist > 1.5 || move_grace > 0.0
+}
+
+/// Where another player is drawn `dt` seconds later, on its way to its reported place.
+fn remote_step(from: Vec2, to: Vec2, speed: i32, dt: f32) -> Vec2 {
+    let diff = to - from;
+    let dist = diff.length();
+    if dist > 450.0 || dist <= 1.5 {
+        return to;
+    }
+    let catchup = if dist > 32.0 { (dist / 32.0).min(3.5) } else { 1.0 };
+    let step = hud_ui::scene_step(diff, speed, dt * catchup);
+    if step.length() >= dist { to } else { from + step }
+}
+
 fn animate_remote_players(
     time: Res<Time>,
     f: Res<Form>,
@@ -6159,23 +6184,17 @@ fn animate_remote_players(
         }
         let diff = m.target_pos - m.render_pos;
         let dist = diff.length();
-        let is_walk = m.mstate == "walk";
+        // The last steps before a stop keep their gait.
+        match m.mstate.as_str() {
+            "walk" => m.walks = true,
+            "run" => m.walks = false,
+            _ => {}
+        }
+        let is_walk = m.walks;
         let cur_speed = if is_walk { 5 } else { m.run_speed.max(10) };
 
         if !is_jumping {
-            if dist > 450.0 {
-                m.render_pos = m.target_pos;
-            } else if dist > 1.5 {
-                let catchup = if dist > 32.0 { (dist / 32.0).min(3.5) } else { 1.0 };
-                let step_vec = hud_ui::scene_step(diff, cur_speed, dt * catchup);
-                if step_vec.length() >= dist {
-                    m.render_pos = m.target_pos;
-                } else {
-                    m.render_pos += step_vec;
-                }
-            } else {
-                m.render_pos = m.target_pos;
-            }
+            m.render_pos = remote_step(m.render_pos, m.target_pos, cur_speed, dt);
         }
 
         remote.render_positions.insert(m.id, m.render_pos);
@@ -6214,7 +6233,7 @@ fn animate_remote_players(
             && !rp_stunned
             && !is_jumping
             && active_cast.is_none()
-            && (dist > 1.5 || m.move_grace > 0.0 || m.mstate == "run" || m.mstate == "walk");
+            && remote_moves(dist, m.move_grace);
         let action = if is_dead {
             PlayerAction::Dead
         } else if rp_stunned {
@@ -6343,6 +6362,38 @@ fn should_auto_target_on_empty_ground(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reports of a runner that come 2 server ticks apart, not on time, and then stop without `stand`.
+    #[test]
+    fn another_player_runs_evenly_and_never_on_the_spot() {
+        const DT: f32 = 1.0 / 60.0;
+        let late = [0.0, 0.03, -0.02, 0.01, 0.04, 0.0, -0.03];
+        let reports: Vec<f32> = (0..40).map(|i| i as f32 / 9.0 + late[i % 7]).collect();
+        let (mut at, mut to, mut grace, mut next) = (Vec2::ZERO, Vec2::ZERO, 0.0f32, 0);
+        let (mut stops, mut on_the_spot, mut spot) = (0, 0.0f32, 0.0f32);
+        for frame in 0..60 * 8 {
+            let now = frame as f32 * DT;
+            while next < reports.len() && reports[next] <= now {
+                next += 1;
+                to = Vec2::new(next as f32 * 20.0, 0.0);
+                grace = REMOTE_MOVE_GRACE;
+            }
+            grace = (grace - DT).max(0.0);
+            let dist = to.distance(at);
+            let before = at;
+            at = remote_step(at, to, 10, DT);
+            let runs = remote_moves(dist, grace);
+            assert!(at.distance(before) < 1.0 || runs, "it slides at {now}");
+            assert!(at.distance(before) < 12.0, "it jumps at {now}");
+            // It stands for a moment in the middle of the run.
+            stops += usize::from(next < reports.len() && now > 0.3 && !runs);
+            spot = if runs && at == before { spot + DT } else { 0.0 };
+            on_the_spot = on_the_spot.max(spot);
+        }
+        assert_eq!(at, Vec2::new(800.0, 0.0));
+        assert_eq!(stops, 0);
+        assert!(on_the_spot <= REMOTE_MOVE_GRACE, "{on_the_spot} s on the spot");
+    }
 
     #[test]
     fn pvp_block_follows_the_server_relation() {
