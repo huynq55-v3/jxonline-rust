@@ -31,4 +31,9 @@ fn main() {
         };
         fs::write(out.join(&file), bytes).unwrap();
     }
+
+    // Statically compile and link vendored Lua 5.4 so client needs no runtime liblua5.4-0.
+    lua_src::Build::new()
+        .build(lua_src::Lua54)
+        .print_cargo_metadata();
 }

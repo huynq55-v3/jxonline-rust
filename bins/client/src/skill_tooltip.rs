@@ -7,7 +7,6 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
-use libloading::{Library, Symbol};
 
 use crate::bitmap_font::wrap_words;
 use crate::files::Files;
@@ -58,8 +57,35 @@ type FnToLString = unsafe extern "C" fn(*mut c_void, c_int, *mut usize) -> *cons
 type FnToNumberX = unsafe extern "C" fn(*mut c_void, c_int, *mut c_int) -> f64;
 type FnSetTop = unsafe extern "C" fn(*mut c_void, c_int);
 
+extern "C" {
+    fn luaL_newstate() -> *mut c_void;
+    fn lua_close(l: *mut c_void);
+    fn luaL_openlibs(l: *mut c_void);
+    fn luaL_loadbufferx(
+        l: *mut c_void,
+        buff: *const c_char,
+        sz: usize,
+        name: *const c_char,
+        mode: *const c_char,
+    ) -> c_int;
+    fn lua_pcallk(
+        l: *mut c_void,
+        nargs: c_int,
+        nresults: c_int,
+        errfunc: c_int,
+        ctx: isize,
+        k: *const c_void,
+    ) -> c_int;
+    fn lua_getglobal(l: *mut c_void, name: *const c_char) -> c_int;
+    fn lua_pushlstring(l: *mut c_void, s: *const c_char, len: usize) -> *const c_char;
+    fn lua_pushinteger(l: *mut c_void, n: i64);
+    fn lua_type(l: *mut c_void, idx: c_int) -> c_int;
+    fn lua_tolstring(l: *mut c_void, idx: c_int, len: *mut usize) -> *const c_char;
+    fn lua_tonumberx(l: *mut c_void, idx: c_int, isnum: *mut c_int) -> f64;
+    fn lua_settop(l: *mut c_void, idx: c_int);
+}
+
 struct SkillLuaLib {
-    _lib: &'static Library,
     newstate: FnNewState,
     close: FnClose,
     openlibs: FnOpenLibs,
@@ -77,81 +103,23 @@ struct SkillLuaLib {
 unsafe impl Send for SkillLuaLib {}
 unsafe impl Sync for SkillLuaLib {}
 
-static SKILL_LUA_LIB: OnceLock<Result<SkillLuaLib, String>> = OnceLock::new();
+static SKILL_LUA_LIB: OnceLock<SkillLuaLib> = OnceLock::new();
 
 fn skill_lua_lib() -> Result<&'static SkillLuaLib, String> {
-    SKILL_LUA_LIB
-        .get_or_init(|| unsafe {
-            let mut candidates: Vec<String> = Vec::new();
-            if let Ok(custom) = std::env::var("JX_LUA_LIB") {
-                if !custom.is_empty() {
-                    candidates.push(custom);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            candidates.extend(
-                [
-                    "liblua.5.4.dylib",
-                    "liblua5.4.dylib",
-                    "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib",
-                    "/opt/homebrew/lib/liblua.5.4.dylib",
-                    "/usr/local/opt/lua@5.4/lib/liblua.5.4.dylib",
-                    "/usr/local/lib/liblua.5.4.dylib",
-                ]
-                .into_iter()
-                .map(String::from),
-            );
-            #[cfg(windows)]
-            candidates.extend(["lua54.dll", "lua5.4.dll"].into_iter().map(String::from));
-            #[cfg(not(any(target_os = "macos", windows)))]
-            candidates.extend(
-                ["liblua5.4.so.0", "liblua5.4.so", "liblua.so.5.4"]
-                    .into_iter()
-                    .map(String::from),
-            );
-            let mut opened = None;
-            let mut last_err = String::new();
-            for name in &candidates {
-                match Library::new(name) {
-                    Ok(lib) => {
-                        opened = Some(lib);
-                        break;
-                    }
-                    Err(e) => last_err = format!("{name}: {e}"),
-                }
-            }
-            let lib = opened
-                .ok_or_else(|| format!("cannot load Lua 5.4 shared library ({last_err})"))?;
-            let lib_ref: &'static Library = Box::leak(Box::new(lib));
-            macro_rules! sym {
-                ($name:literal) => {{
-                    let s: Symbol<_> = lib_ref.get($name).map_err(|e| {
-                        format!(
-                            "missing symbol {}: {e}",
-                            std::str::from_utf8($name).unwrap_or("?")
-                        )
-                    })?;
-                    *s
-                }};
-            }
-            Ok(SkillLuaLib {
-                _lib: lib_ref,
-                newstate: sym!(b"luaL_newstate\0"),
-                close: sym!(b"lua_close\0"),
-                openlibs: sym!(b"luaL_openlibs\0"),
-                loadbufferx: sym!(b"luaL_loadbufferx\0"),
-                pcallk: sym!(b"lua_pcallk\0"),
-                getglobal: sym!(b"lua_getglobal\0"),
-                pushlstring: sym!(b"lua_pushlstring\0"),
-                pushinteger: sym!(b"lua_pushinteger\0"),
-                lua_type: sym!(b"lua_type\0"),
-                tolstring: sym!(b"lua_tolstring\0"),
-                tonumberx: sym!(b"lua_tonumberx\0"),
-                settop: sym!(b"lua_settop\0"),
-            })
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    Ok(SKILL_LUA_LIB.get_or_init(|| SkillLuaLib {
+        newstate: luaL_newstate,
+        close: lua_close,
+        openlibs: luaL_openlibs,
+        loadbufferx: luaL_loadbufferx,
+        pcallk: lua_pcallk,
+        getglobal: lua_getglobal,
+        pushlstring: lua_pushlstring,
+        pushinteger: lua_pushinteger,
+        lua_type,
+        tolstring: lua_tolstring,
+        tonumberx: lua_tonumberx,
+        settop: lua_settop,
+    }))
 }
 
 struct SkillLuaState {
