@@ -68,33 +68,47 @@ jobs:
           OWNER="${REPO%%/*}"
           NAME="${REPO##*/}"
 
-          # Dựng truy vấn GraphQL lấy state và subIssuesSummary cho mọi issue được ánh xạ
-          FIELDS=""
+          # Dựng truy vấn GraphQL lấy mọi issue có nhãn "epic", cùng state và subIssuesSummary của issue được ánh xạ
+          FIELDS='epics: issues(first: 100, labels: ["epic"], states: [OPEN, CLOSED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title state subIssuesSummary { completed total } } }'
           while IFS= read -r num; do
             [ -z "$num" ] && continue
             FIELDS="${FIELDS} i${num}: issue(number: ${num}) { number state subIssuesSummary { completed total } }"
           done <<< "$ISSUE_NUMBERS"
 
-          if [ -n "$FIELDS" ]; then
-            QUERY=$(jq -n \
-              --arg owner "$OWNER" \
-              --arg name "$NAME" \
-              --arg fields "$FIELDS" \
-              '{ query: ("query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) {" + $fields + " } }"), variables: { owner: $owner, name: $name } }')
+          QUERY=$(jq -n \
+            --arg owner "$OWNER" \
+            --arg name "$NAME" \
+            --arg fields "$FIELDS" \
+            '{ query: ("query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) {" + $fields + " } }"), variables: { owner: $owner, name: $name } }')
 
-            GQL_RESP=$(curl --fail-with-body -sS -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Content-Type: application/json" \
-              -d "$QUERY" \
-              "https://api.github.com/graphql")
+          GQL_RESP=$(curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$QUERY" \
+            "https://api.github.com/graphql")
 
-            GQL_ERRORS=$(printf '%s' "$GQL_RESP" | jq -r 'if (.errors | type) == "array" and (.errors | length) > 0 then (.errors | map(.message) | join("; ")) else "" end')
-            if [ -n "$GQL_ERRORS" ]; then
-              echo "Cảnh báo GraphQL: $GQL_ERRORS"
-            fi
-          else
-            GQL_RESP='{"data":{"repository":{}}}'
+          GQL_ERRORS=$(printf '%s' "$GQL_RESP" | jq -r 'if (.errors | type) == "array" and (.errors | length) > 0 then (.errors | map(.message) | join("; ")) else "" end')
+          if [ -n "$GQL_ERRORS" ]; then
+            echo "Cảnh báo GraphQL: $GQL_ERRORS"
           fi
+
+          # Epic có nhãn "epic" nhưng chưa có trong file ánh xạ (và không nằm trong .exclude): tự thêm vào nhóm "Tính năng mới".
+          MERGED=$(jq -n --slurpfile cfg "$CONFIG_FILE" --argjson gql "$GQL_RESP" '
+            $cfg[0] as $c
+            | ([ $c.groups[].items[] | (.epic // empty), (.epics[]? // empty) ] + ($c.exclude // [])) as $known
+            | [ $gql.data.repository.epics.nodes[]? | select(.number as $n | $known | index($n) | not) ] as $new
+            | {
+                cfg: (if ($new | length) > 0 then
+                    $c | .groups += [{
+                      name: "Tính năng mới",
+                      items: ($new | map({ name: (.title | sub("^\\s*\\[[^\\]]*\\]\\s*"; "") | .[0:100]), epic: .number }))
+                    }]
+                  else $c end),
+                gql: ($gql | .data.repository += ($new | map({ key: "i\(.number)", value: . }) | from_entries))
+              }')
+          CONFIG_FILE="${RUNNER_TEMP:-/tmp}/feature-status.json"
+          printf '%s' "$MERGED" | jq .cfg > "$CONFIG_FILE"
+          GQL_RESP=$(printf '%s' "$MERGED" | jq -c .gql)
 
           UPDATED_AT=$(TZ="Asia/Ho_Chi_Minh" date "+%d/%m/%Y %H:%M")
 
