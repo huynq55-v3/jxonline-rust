@@ -68,33 +68,47 @@ jobs:
           OWNER="${REPO%%/*}"
           NAME="${REPO##*/}"
 
-          # Dựng truy vấn GraphQL lấy state và subIssuesSummary cho mọi issue được ánh xạ
-          FIELDS=""
+          # Dựng truy vấn GraphQL lấy mọi issue có nhãn "epic", cùng state và subIssuesSummary của issue được ánh xạ
+          FIELDS='epics: issues(first: 100, labels: ["epic"], states: [OPEN, CLOSED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title state subIssuesSummary { completed total } } }'
           while IFS= read -r num; do
             [ -z "$num" ] && continue
             FIELDS="${FIELDS} i${num}: issue(number: ${num}) { number state subIssuesSummary { completed total } }"
           done <<< "$ISSUE_NUMBERS"
 
-          if [ -n "$FIELDS" ]; then
-            QUERY=$(jq -n \
-              --arg owner "$OWNER" \
-              --arg name "$NAME" \
-              --arg fields "$FIELDS" \
-              '{ query: ("query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) {" + $fields + " } }"), variables: { owner: $owner, name: $name } }')
+          QUERY=$(jq -n \
+            --arg owner "$OWNER" \
+            --arg name "$NAME" \
+            --arg fields "$FIELDS" \
+            '{ query: ("query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) {" + $fields + " } }"), variables: { owner: $owner, name: $name } }')
 
-            GQL_RESP=$(curl --fail-with-body -sS -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Content-Type: application/json" \
-              -d "$QUERY" \
-              "https://api.github.com/graphql")
+          GQL_RESP=$(curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$QUERY" \
+            "https://api.github.com/graphql")
 
-            GQL_ERRORS=$(printf '%s' "$GQL_RESP" | jq -r 'if (.errors | type) == "array" and (.errors | length) > 0 then (.errors | map(.message) | join("; ")) else "" end')
-            if [ -n "$GQL_ERRORS" ]; then
-              echo "Cảnh báo GraphQL: $GQL_ERRORS"
-            fi
-          else
-            GQL_RESP='{"data":{"repository":{}}}'
+          GQL_ERRORS=$(printf '%s' "$GQL_RESP" | jq -r 'if (.errors | type) == "array" and (.errors | length) > 0 then (.errors | map(.message) | join("; ")) else "" end')
+          if [ -n "$GQL_ERRORS" ]; then
+            echo "Cảnh báo GraphQL: $GQL_ERRORS"
           fi
+
+          # Epic có nhãn "epic" nhưng chưa có trong file ánh xạ (và không nằm trong .exclude): tự thêm vào nhóm "Tính năng mới".
+          MERGED=$(jq -n --slurpfile cfg "$CONFIG_FILE" --argjson gql "$GQL_RESP" '
+            $cfg[0] as $c
+            | ([ $c.groups[].items[] | (.epic // empty), (.epics[]? // empty) ] + ($c.exclude // [])) as $known
+            | [ $gql.data.repository.epics.nodes[]? | select(.number as $n | $known | index($n) | not) ] as $new
+            | {
+                cfg: (if ($new | length) > 0 then
+                    $c | .groups += [{
+                      name: "Tính năng mới",
+                      items: ($new | map({ name: (.title | sub("^\\s*\\[[^\\]]*\\]\\s*"; "") | .[0:100]), epic: .number }))
+                    }]
+                  else $c end),
+                gql: ($gql | .data.repository += ($new | map({ key: "i\(.number)", value: . }) | from_entries))
+              }')
+          CONFIG_FILE="${RUNNER_TEMP:-/tmp}/feature-status.json"
+          printf '%s' "$MERGED" | jq .cfg > "$CONFIG_FILE"
+          GQL_RESP=$(printf '%s' "$MERGED" | jq -c .gql)
 
           UPDATED_AT=$(TZ="Asia/Ho_Chi_Minh" date "+%d/%m/%Y %H:%M")
 
@@ -177,36 +191,48 @@ jobs:
             | ($all_rows | map(select(.status == "done")) | length) as $c_done
             | ($all_rows | map(select(.status == "in_progress")) | length) as $c_prog
             | ($all_rows | map(select(.status == "planned")) | length) as $c_plan
-            | {
-                allowed_mentions: { parse: [] },
-                embeds: [
-                  {
-                    title: clip(($cfg.title // "Tính năng SHXT - Trạng thái hỗ trợ"); 256),
-                    description: clip(
-                      "Cập nhật trạng thái các tính năng trong phạm vi **Sơn Hà Xã Tắc (SHXT)**.\n" +
-                      "✅ Đã hỗ trợ (**\($c_done)**)  •  🚧 Đang làm (**\($c_prog)**)  •  ⏳ Sắp tới (**\($c_plan)**)";
-                      4096
-                    ),
-                    color: 3447003,
-                    fields: $fields,
-                    footer: {
-                      text: "Tự động đồng bộ từ GitHub Issues • Cập nhật: \($updated_at) (GMT+7)"
+            # Discord giới hạn 25 field và 6000 ký tự mỗi tin nhắn: chia field thành nhiều tin nhắn khi quá dài.
+            | (reduce $fields[] as $f ([[]];
+                (([last[], $f] | map((.name | length) + (.value | length)) | add)) as $size
+                | if (last | length) > 0 and ((last | length) >= 25 or $size > 5300) then . + [[$f]]
+                  else .[0:-1] + [last + [$f]] end
+              )) as $parts
+            | [ range(0; ($parts | length)) as $i
+              | {
+                  allowed_mentions: { parse: [] },
+                  embeds: [
+                    {
+                      title: (clip(($cfg.title // "Tính năng SHXT - Trạng thái hỗ trợ"); 240)
+                        + (if $i > 0 then " (tiếp \($i + 1))" else "" end)),
+                      color: 3447003,
+                      fields: $parts[$i],
+                      footer: {
+                        text: "Tự động đồng bộ từ GitHub Issues • Cập nhật: \($updated_at) (GMT+7)"
+                      }
                     }
-                  }
-                ]
-              }
+                    + (if $i == 0 then {
+                        description: clip(
+                          "Cập nhật trạng thái các tính năng trong phạm vi **Sơn Hà Xã Tắc (SHXT)**.\n" +
+                          "✅ Đã hỗ trợ (**\($c_done)**)  •  🚧 Đang làm (**\($c_prog)**)  •  ⏳ Sắp tới (**\($c_plan)**)";
+                          4096
+                        )
+                      } else {} end)
+                  ]
+                }
+              ]
             ')
 
-          # Kiểm tra giới hạn kích thước embed của Discord
+          # Kiểm tra giới hạn kích thước embed của Discord cho từng tin nhắn
           printf '%s' "$PAYLOAD" | jq -e '
-            .embeds[0] as $e
-            | ($e.title | length) <= 256
-            and ($e.description | length) <= 4096
-            and ($e.fields | length) <= 25
-            and all($e.fields[]; (.name | length) <= 256 and (.value | length) <= 1024)
-            and (
-              (($e.title | length) + ($e.description | length) + ($e.footer.text | length) +
-               ([$e.fields[] | (.name | length) + (.value | length)] | add // 0)) <= 6000
+            all(.[]; .embeds[0] as $e
+              | ($e.title | length) <= 256
+              and (($e.description // "") | length) <= 4096
+              and ($e.fields | length) <= 25
+              and all($e.fields[]; (.name | length) <= 256 and (.value | length) <= 1024)
+              and (
+                (($e.title | length) + (($e.description // "") | length) + ($e.footer.text | length) +
+                 ([$e.fields[] | (.name | length) + (.value | length)] | add // 0)) <= 6000
+              )
             )
           ' > /dev/null
 
@@ -219,25 +245,60 @@ jobs:
           # Bỏ query string nếu người dùng lỡ dán kèm ?thread_id=... khi lưu URL
           WEBHOOK_BASE="${DISCORD_FEATURES_WEBHOOK_URL%%\?*}"
 
+          part() { printf '%s' "$PAYLOAD" | jq -c --argjson i "$1" '.[$i]'; }
+          post_message() {
+            curl --fail-with-body -sS -X POST -H "Content-Type: application/json" \
+              -d "$1" "${WEBHOOK_BASE}?wait=true" | jq -er '.id'
+          }
+
+          COUNT=$(printf '%s' "$PAYLOAD" | jq 'length')
+          OLD_IDS=""
           if [ -n "$DISCORD_FEATURES_MESSAGE_ID" ]; then
             if ! [[ "$DISCORD_FEATURES_MESSAGE_ID" =~ ^[0-9]+$ ]]; then
               echo "Biến DISCORD_FEATURES_MESSAGE_ID không hợp lệ (chỉ được chứa chữ số)."
               exit 1
             fi
-            curl --fail-with-body -sS -X PATCH \
-              -H "Content-Type: application/json" \
-              -d "$PAYLOAD" \
-              "${WEBHOOK_BASE}/messages/${DISCORD_FEATURES_MESSAGE_ID}" > /dev/null
-            echo "Đã cập nhật tin nhắn Discord ${DISCORD_FEATURES_MESSAGE_ID} thành công."
+            MAIN_ID="$DISCORD_FEATURES_MESSAGE_ID"
+            # Id của các tin nhắn tiếp theo được lưu ở cuối link tiêu đề của tin nhắn chính (#next=id1,id2)
+            OLD_IDS=$(curl --fail-with-body -sS "${WEBHOOK_BASE}/messages/${MAIN_ID}" \
+              | jq -r '(.embeds[0].url // "") | capture("#next=(?<ids>[0-9]+(,[0-9]+)*)$") | .ids')
           else
-            RESP=$(curl --fail-with-body -sS -X POST \
-              -H "Content-Type: application/json" \
-              -d "$PAYLOAD" \
-              "${WEBHOOK_BASE}?wait=true")
-            MSG_ID=$(printf '%s' "$RESP" | jq -r '.id // empty')
-            echo "Đã tạo tin nhắn Discord mới với id: ${MSG_ID}"
-            if [ -n "$MSG_ID" ]; then
-              echo "::notice::Hãy ghim tin nhắn ${MSG_ID} trên Discord và lưu vào repo variable DISCORD_FEATURES_MESSAGE_ID=${MSG_ID} để các lần sau sửa tại chỗ."
-            fi
+            MAIN_ID=$(post_message "$(part 0)")
+            echo "::notice::Hãy ghim tin nhắn ${MAIN_ID} trên Discord và lưu vào repo variable DISCORD_FEATURES_MESSAGE_ID=${MAIN_ID} để các lần sau sửa tại chỗ."
           fi
+
+          # Tin nhắn tiếp theo: sửa tin cũ nếu còn, không thì tạo mới
+          IFS=',' read -r -a OLD <<< "$OLD_IDS"
+          NEXT_IDS=""
+          for ((i = 1; i < COUNT; i++)); do
+            ID="${OLD[i-1]:-}"
+            if [ -n "$ID" ]; then
+              CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X PATCH -H "Content-Type: application/json" \
+                -d "$(part "$i")" "${WEBHOOK_BASE}/messages/${ID}")
+              case "$CODE" in
+                2??) ;;
+                404) ID="" ;;
+                *) echo "Không sửa được tin nhắn ${ID}: HTTP ${CODE}"; exit 1 ;;
+              esac
+            fi
+            if [ -z "$ID" ]; then
+              ID=$(post_message "$(part "$i")")
+              echo "Đã tạo tin nhắn Discord tiếp theo: ${ID}"
+            fi
+            NEXT_IDS="${NEXT_IDS:+${NEXT_IDS},}${ID}"
+          done
+
+          # Tin nhắn chính được sửa tại chỗ và ghi lại id các tin nhắn tiếp theo
+          MAIN_PAYLOAD=$(part 0 | jq -c --arg next "$NEXT_IDS" --arg base "https://github.com/${REPO}/issues" \
+            'if $next != "" then .embeds[0].url = "\($base)#next=\($next)" else . end')
+          curl --fail-with-body -sS -X PATCH -H "Content-Type: application/json" \
+            -d "$MAIN_PAYLOAD" "${WEBHOOK_BASE}/messages/${MAIN_ID}" > /dev/null
+          echo "Đã cập nhật tin nhắn Discord ${MAIN_ID} thành công (${COUNT} tin nhắn)."
+
+          # Danh sách ngắn lại: xóa các tin nhắn tiếp theo không còn dùng (do chính workflow này tạo)
+          for ((i = COUNT - 1; i < ${#OLD[@]}; i++)); do
+            [ -z "${OLD[i]}" ] && continue
+            curl -sS -o /dev/null -X DELETE "${WEBHOOK_BASE}/messages/${OLD[i]}"
+            echo "Đã xóa tin nhắn thừa: ${OLD[i]}"
+          done
           

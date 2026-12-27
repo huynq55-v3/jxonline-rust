@@ -1777,12 +1777,12 @@ pub fn stream(
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
     mut view: ResMut<MapView>,
-    cam: Query<&Transform, With<Camera2d>>,
-    win: Query<&Window>,
+    cam: Query<&Transform, With<crate::virtual_res::WorldCamera>>,
+    vres: Res<crate::virtual_res::VirtualRes>,
 ) {
     let Some(dir) = view.dir.clone() else { return };
     let Ok(t) = cam.single() else { return };
-    let (win_w, win_h) = win.iter().next().map(|w| (w.width(), w.height())).unwrap_or((1920.0, 1080.0));
+    let (win_w, win_h) = vres.view_size();
     let scale = (win_h / 600.0).max(0.01);
     let (win_w, win_h) = (win_w / scale, win_h / scale);
     let cx = (t.translation.x / REGION_W as f32).floor() as i32;
