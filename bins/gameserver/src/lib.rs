@@ -65,7 +65,7 @@ use std::env;
 use std::io::Write;
 use std::process::ExitCode;
 
-use jx_data::DataRoot;
+use jx_data::{DataRoot, Layer, Pack};
 
 use crate::boot::{boot, print_report};
 use crate::region::load_all;
@@ -74,6 +74,7 @@ use crate::region::load_all;
 pub fn run() -> ExitCode {
     let mut positional: Vec<String> = Vec::new();
     let mut cli_admins: Vec<String> = Vec::new();
+    let mut pack_dir: Option<String> = None;
     let mut raw_args = env::args().skip(1);
     while let Some(arg) = raw_args.next() {
         if let Some(val) = arg
@@ -85,6 +86,10 @@ pub fn run() -> ExitCode {
             if let Some(val) = raw_args.next() {
                 cli_admins.extend(val.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
             }
+        } else if let Some(val) = arg.strip_prefix("--pack=") {
+            pack_dir = Some(val.to_string());
+        } else if arg == "--pack" {
+            pack_dir = raw_args.next();
         } else if arg == "--simbot" {
             env::set_var("JX_SIMBOT_ENABLED", "1");
         } else if let Some(val) = arg.strip_prefix("--simbot=") {
@@ -129,7 +134,7 @@ pub fn run() -> ExitCode {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "127.0.0.1".to_string());
-    let root = match DataRoot::open(&data) {
+    let root = match open_data(&data, pack_dir.as_deref()) {
         Ok(root) => root,
         Err(err) => {
             eprintln!("gameserver: {err}");
@@ -157,6 +162,18 @@ pub fn run() -> ExitCode {
         return ExitCode::from(1);
     }
     ExitCode::SUCCESS
+}
+
+/// The data folder, with the layers of the pack on top of it.
+fn open_data(data: &str, pack_dir: Option<&str>) -> Result<DataRoot, Box<dyn std::error::Error>> {
+    let Some(dir) = pack_dir else {
+        return Ok(DataRoot::open(data)?);
+    };
+    let pack = Pack::open(dir)?;
+    println!("pack {}: {}", pack.id, pack.name);
+    let mut layers = pack.server;
+    layers.push(Layer { dir: data.into(), ..Layer::default() });
+    Ok(DataRoot::open_layers(layers)?)
 }
 
 #[cfg(test)]

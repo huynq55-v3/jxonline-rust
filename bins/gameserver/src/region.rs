@@ -103,54 +103,41 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
     let mut traps = std::collections::HashMap::new();
     let mut region_c_files: Vec<(std::path::PathBuf, i32, i32)> = Vec::new();
     if let Some(wor) = root.path(&format!(r"\maps\{}.wor", slot.folder)) {
-        if let (Some(parent), Some(stem)) = (wor.parent(), wor.file_stem()) {
-            let map_dir = parent.join(stem);
-            if map_dir.is_dir() {
-                if let Ok(rows) = fs::read_dir(&map_dir) {
-                    for row in rows.flatten() {
-                        let path = row.path();
-                        if !path.is_dir() {
-                            continue;
+        let map_dir = jx_data::normalize(&format!(r"\maps\{}", slot.folder));
+        for (key, path) in root.files_under(&map_dir) {
+            // The region files are in `v_<row>/`, not deeper.
+            if key[map_dir.len()..].matches('/').count() != 2 {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if key.ends_with("_region_s.dat") {
+                cells += 1;
+                if let Ok(bytes) = fs::read(&path) {
+                    npcs.extend(npcs_in_region(&bytes));
+                    objs.extend(objs_in_region(&bytes));
+                    if let (Some(rx), Some(ry)) = parse_region_coords(&path, name) {
+                        real_regions.insert((rx, ry));
+                        if let Some(grid) = jx_data::obstacles_of(&bytes) {
+                            obstacles.insert((rx, ry), grid);
                         }
-                        let Ok(files) = fs::read_dir(&path) else {
-                            continue;
-                        };
-                        for file in files.flatten() {
-                            let path = file.path();
-                            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                                continue;
-                            };
-                            let lower = name.to_ascii_lowercase();
-                            if lower.ends_with("_region_s.dat") {
-                                cells += 1;
-                                if let Ok(bytes) = fs::read(&path) {
-                                    npcs.extend(npcs_in_region(&bytes));
-                                    objs.extend(objs_in_region(&bytes));
-                                    if let (Some(rx), Some(ry)) = parse_region_coords(&path, name) {
-                                        real_regions.insert((rx, ry));
-                                        if let Some(grid) = jx_data::obstacles_of(&bytes) {
-                                            obstacles.insert((rx, ry), grid);
-                                        }
-                                        collect_traps_in_region(&bytes, rx, ry, &mut traps);
-                                    }
-                                }
-                            } else if lower.ends_with("_region_c.dat") {
-                                if let (Some(rx), Some(ry)) = parse_region_coords(&path, name) {
-                                    region_c_files.push((path, rx, ry));
-                                }
-                            }
-                        }
+                        collect_traps_in_region(&bytes, rx, ry, &mut traps);
                     }
                 }
+            } else if key.ends_with("_region_c.dat") {
+                if let (Some(rx), Some(ry)) = parse_region_coords(&path, name) {
+                    region_c_files.push((path, rx, ry));
+                }
             }
-            if cells == 0 && region_c_files.is_empty() {
-                if let (Some(data_dir), Ok(rel)) =
-                    (root.root().parent(), map_dir.strip_prefix(root.root()))
-                {
-                    let client_dir = data_dir.join("client").join(rel);
-                    if client_dir.is_dir() {
-                        collect_region_c_in_dir(&client_dir, &mut region_c_files);
-                    }
+        }
+        if cells == 0 && region_c_files.is_empty() {
+            // The layer with the `.wor` can keep the regions in the client folder beside it.
+            let layer = root.folders().find_map(|dir| Some((dir.parent()?, wor.strip_prefix(dir).ok()?)));
+            if let Some((data_dir, rel)) = layer {
+                let client_dir = data_dir.join("client").join(rel.with_extension(""));
+                if client_dir.is_dir() {
+                    collect_region_c_in_dir(&client_dir, &mut region_c_files);
                 }
             }
         }
@@ -181,6 +168,9 @@ pub fn load_map(root: &DataRoot, slot: &WorldSlot) -> Option<LoadedMap> {
         for ry in top..=bottom {
             for rx in left..=right {
                 let vc = format!(r"\maps\{rel}\v_{ry:03}\{rx:03}_Region_C.dat");
+                if root.hides(&vc) {
+                    continue;
+                }
                 if let Some(bytes) = overlay.read(&vc) {
                     cells += 1;
                     real_regions.insert((rx, ry));
@@ -400,6 +390,36 @@ pub fn load_all(root: &DataRoot, slots: &[WorldSlot]) -> Vec<LoadedMap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regions 1 and 2 are in the lower layer. The upper layer replaces region 2 and adds region 3.
+    #[test]
+    fn a_map_takes_its_regions_from_all_layers() {
+        let dir = std::env::temp_dir().join(format!("jx-region-layers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (path, text) in [
+            ("low/maps/WorldSet.ini", "[Init]\nCount=1\n[World]\nWorld00=9\n"),
+            ("low/settings/MapList.ini", "[List]\n9=town\n"),
+            ("low/maps/town.wor", "[MAIN]\nrect=1,1,3,1\n"),
+            ("low/maps/town/v_001/001_Region_S.dat", ""),
+            ("low/maps/town/v_001/002_Region_S.dat", ""),
+            ("low/maps/town/v_001/old/004_Region_S.dat", ""),
+            ("top/maps/town/v_001/002_region_s.dat", ""),
+            ("top/maps/town/v_001/003_region_s.dat", ""),
+        ] {
+            let path = dir.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let layer = |name: &str| jx_data::Layer { dir: dir.join(name), ..Default::default() };
+        let cells = |layers| {
+            let root = DataRoot::open_layers(layers).unwrap();
+            let slots = crate::world::load_worlds(&root);
+            load_map(&root, &slots[0]).unwrap().cells
+        };
+        assert_eq!(cells(vec![layer("low")]), 2);
+        assert_eq!(cells(vec![layer("top"), layer("low")]), 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reads_one_npc_from_a_combined_region() {
