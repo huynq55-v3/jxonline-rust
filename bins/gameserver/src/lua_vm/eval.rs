@@ -322,8 +322,8 @@ pub fn eval_skill_script_attribs_ordered(
     settings: &[(String, String)],
     level: i32,
 ) -> Vec<(String, (i32, i32, i32))> {
-    /// Folder of the data, script, settings and level -> attributes.
-    type Known = HashMap<(PathBuf, String, Vec<(String, String)>, i32), Vec<(String, (i32, i32, i32))>>;
+    /// Folders of the data, script, settings and level -> attributes.
+    type Known = HashMap<(Vec<PathBuf>, String, Vec<(String, String)>, i32), Vec<(String, (i32, i32, i32))>>;
     // An attack asks several times, and the answer depends only on these values. Without the
     // cache each question reads the script and runs it in a new Lua state.
     static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
@@ -333,7 +333,7 @@ pub fn eval_skill_script_attribs_ordered(
     if script.is_empty() || settings.is_empty() {
         return Vec::new();
     }
-    let key = (root.root().to_path_buf(), script.to_string(), settings.to_vec(), lv);
+    let key = (root.folders().map(|dir| dir.to_path_buf()).collect(), script.to_string(), settings.to_vec(), lv);
     if let Some(found) = KNOWN.lock().expect("skill attributes").get(&key) {
         return found.clone();
     }

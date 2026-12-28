@@ -65,6 +65,7 @@ fn wor_state(root: &DataRoot, folder: &str) -> WorldState {
     let path = format!(r"\maps\{folder}.wor");
     let text = match root.read_text(&path) {
         Ok(t) => t,
+        Err(_) if root.hides(&path) => return WorldState::MissingWor,
         Err(_) => match crate::pak_overlay::PakOverlay::global().read_text(&path) {
             Some(t) => t,
             None => return WorldState::MissingWor,
