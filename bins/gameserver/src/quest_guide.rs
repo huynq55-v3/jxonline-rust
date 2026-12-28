@@ -2643,7 +2643,7 @@ mod tests {
             .filter(|s| matches!(s.id, 1 | 37 | 53 | 176))
             .filter_map(|s| load_map(&root, s))
             .collect();
-        crate::map_spawns::populate_missing_spawns(&mut maps);
+        crate::map_spawns::PlacedNpcs::of_jx().place(&mut maps);
         let npcs = build_npcs(&root, &maps, &NpcTemplateTable::default());
         let idx = QuestGuideIndex::build(&root, &maps, &npcs, &HashMap::new());
 
@@ -2731,7 +2731,7 @@ mod tests {
             .filter(|s| matches!(s.id, 37 | 53 | 80 | 100 | 121 | 174 | 176 | 183 | 186 | 195))
             .filter_map(|s| load_map(&root, s))
             .collect();
-        crate::map_spawns::populate_missing_spawns(&mut maps);
+        crate::map_spawns::PlacedNpcs::of_jx().place(&mut maps);
         let npcs = build_npcs(&root, &maps, &NpcTemplateTable::default());
         let idx = QuestGuideIndex::build(&root, &maps, &npcs, &HashMap::new());
 

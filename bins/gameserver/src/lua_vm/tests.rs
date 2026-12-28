@@ -1527,7 +1527,7 @@ fn uworld1000_city_chain_300_to_440_end_to_end() {
     ] {
         let slot = slots.iter().find(|s| s.id == wid).expect("city slot");
         let mut map = crate::region::load_map(&root, slot).expect("city map");
-        crate::map_spawns::populate_missing_spawns(std::slice::from_mut(&mut map));
+        crate::map_spawns::PlacedNpcs::of_jx().place(std::slice::from_mut(&mut map));
         for script in expected_scripts {
             assert!(
                 map.npcs.iter().any(|n| n.kind == 3 && n.script.eq_ignore_ascii_case(script)),

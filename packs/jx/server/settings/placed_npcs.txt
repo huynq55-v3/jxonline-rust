@@ -1,0 +1,69 @@
+Map	Template	Level	Kind	CellX	CellY	Name	Script
+37	697	80	3	1679	3045	Thác Bạt Hoài Xuyên	\script\中原北区\汴京\汴京\npc\passerby_tuoba.lua
+78	698	30	3	1615	3185	Lưu Uẩn Cổ	\script\中原南区\襄阳\襄阳\npc\passerby_liuyungu.lua
+176	699	35	0	1695	3387	Thi Nghi Sinh	\script\task\newtask\branch\xiepai\enemy_shiyisheng.lua
+80	700	25	0	1796	3393	Chính Võ Sĩ	\script\task\newtask\branch\xiepai\enemy_shenfeng.lua
+78	701	45	0	1781	3213	Nguyễn Minh Viễn	\script\task\newtask\branch\xiepai\enemy_ruanmingyuan.lua
+78	702	55	0	1359	3514	Thịnh Doãn	\script\task\newtask\branch\xiepai\enemy_shengyin.lua
+1	671	25	0	1764	3052	Phan Như Long	\script\task\newtask\branch\zhengpai\enemy_panrulong.lua
+11	672	45	0	3369	4865	Du Tương Tân	\script\task\newtask\branch\zhengpai\enemy_yuxiangjin.lua
+176	668	55	0	1666	2562	Tề Tức Phong	\script\task\newtask\branch\zhengpai\enemy_qijifeng.lua
+1	660	80	3	1587	3303	Ngạo Vân Tông	\script\西北南区\凤翔\路人npc\passerby_aoyunzong.lua
+80	662	50	3	1849	3050	Hỗn Hỗn	\script\中原南区\扬州\npc\passerby_hunhun.lua
+176	661	80	3	1368	3050	Liễu Nam Vân	\script\江南区\临安\临安\npc\passerby_liunanyun.lua
+131	675	35	0	1878	3400	Hà Hoa đạo Bích Ngọc	\script\task\newtask\branch\zhongli\enemy_hehuadaobiyu.lua
+131	675	35	0	1898	3430	Hà Hoa đạo Như Yên	\script\task\newtask\branch\zhongli\enemy_hehuadaoruyan.lua
+131	675	35	0	1889	3404	Hà Hoa đạo Tăng Mộng	\script\task\newtask\branch\zhongli\enemy_hehuadaocengmeng.lua
+162	676	55	0	1728	2969	Tử diện Ma Vương Long Truy vũ	\script\task\newtask\branch\zhongli\enemy_longzhuiwu.lua
+80	670	30	0	1395	3443	(Nhân vật võ lâm) Lâu Hoàng Thiên	\script\task\newtask\branch\zhongli\enemy_wulinrenwulouqianxue.lua
+80	670	30	0	1383	3447	(Nhân vật võ lâm) Tần Thời Phong	\script\task\newtask\branch\zhongli\enemy_wulinrenwuqinshifeng.lua
+80	670	30	0	1377	3435	(Nhân vật võ lâm) Lam Chiến	\script\task\newtask\branch\zhongli\enemy_wulinrenwulanzhan.lua
+80	670	30	0	1381	3418	(Nhân vật võ lâm) Doãn Song Đồng	\script\task\newtask\branch\zhongli\enemy_wulinrenwuyinshuangtong.lua
+80	670	30	0	1390	3405	(Nhân vật võ lâm) Phí Lãnh	\script\task\newtask\branch\zhongli\enemy_wulinrenwufeileng.lua
+80	669	25	0	2004	2876	Triều Thiên bang chủ Lộ Trường Thiên	\script\task\newtask\branch\zhongli\enemy_luchangtian.lua
+20	663	80	3	3545	6223	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+53	663	80	3	1618	3169	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+121	663	80	3	2010	4484	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+99	663	80	3	1625	3194	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+100	663	80	3	1621	3170	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+101	663	80	3	1692	3140	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+174	663	80	3	1639	3291	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+153	663	80	3	1622	3242	Long Ngũ	\script\task\newtask\education\路人_龙五.lua
+162	646	80	3	1469	3168	Mạc Sầu	\script\西南南区\大理府\大理府\npc\路人_莫愁.lua
+162	648	80	3	1468	3167	Mạc Xảo Nhi	\script\西南南区\大理府\大理府\npc\路人_莫巧儿.lua
+11	649	80	3	3226	5118	Công Tử Tiếu	\script\西南北区\成都\成都\路人npc\路人_公子笑.lua
+179	678	20	0	2033	2755	Ninh tướng quân	\script\task\newtask\master\zhongli\enemy_ningjiangjun.lua
+162	647	20	0	1635	2977	Mạc Sầu	\script\task\newtask\master\zhengpai\战斗_莫愁.lua
+141	653	30	0	1540	3324	Giới Lưu Phong	\script\task\newtask\master\zhengpai\战斗_界流风.lua
+136	679	30	0	1613	3194	Lư Thiện Tượng	\script\task\newtask\master\zhongli\enemy_lushanxiang.lua
+173	654	40	0	1555	3054	Tử Đao Hiệp	\script\task\newtask\master\zhengpai\战斗_紫刀侠.lua
+5	680	40	0	1455	3437	Từ Tự Lực	\script\task\newtask\master\zhongli\enemy_xuzili.lua
+24	655	50	0	2114	3323	Oán Độc	\script\task\newtask\master\zhengpai\战斗_怨毒.lua
+66	681	50	0	1596	3300	Hàn Ngư Ông	\script\task\newtask\master\zhongli\enemy_hanjiangdudiaosou.lua
+79	667	60	0	1683	3144	Người Thần Bí	\script\task\newtask\master\zhengpai\战斗_南宫飞云.lua
+103	666	60	0	1750	2668	Không Tịch Đại Sư	\script\task\newtask\master\zhongli\enemy_shaolinkongji.lua
+176	651	80	3	1630	2992	Mãnh Phàm	\script\江南区\临安\临安\npc\路人_孟凡.lua
+80	650	80	3	1703	3119	Hạ Vô Thả	\script\中原南区\扬州\npc\路人_夏无且.lua
+103	665	80	3	1774	2842	Không Tịch Đại Sư	\script\中原北区\少林派\少林派\npc\passerby_shaolinkongji.lua
+59	677	80	3	1640	3186	Hàn Ngư Ông	\script\两湖区\天王帮\天王帮\npc\passerby_hanjiangdudiaosou.lua
+332	723	25	0	1262	2821	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1220	2833	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1244	2881	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1252	2934	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1250	3002	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1307	3007	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1368	3060	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1428	3046	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1476	3049	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+332	723	25	0	1470	3097	Tàng Bảo khách	\script\task\newtask\branch\zhengpai\enemy_cangbaoke.lua
+90	738	35	0	1792	3137	Ác Lang	\script\task\newtask\branch\zhengpai\enemy_elang.lua
+195	720	45	0	593	3070	Lục Phi	\script\task\newtask\master\xiepai\战斗_陆非.lua
+121	718	90	3	2016	4490	Đoan Mộc Thanh	\script\task\newtask\master\xiepai\路人_端木清.lua
+176	714	90	3	1628	3209	Thái Công Công	\script\task\newtask\master\xiepai\路人_蔡公公.lua
+90	722	30	0	1814	3283	Tiểu Kỳ Nhi	\script\task\newtask\master\xiepai\战斗_小祺儿.lua
+80	719	90	3	1592	3118	Tiêu sư	\script\task\newtask\master\xiepai\扬州_镖师.lua
+21	716	45	0	2710	3947	Hạ Hầu Phục	\script\task\newtask\master\xiepai\战斗_夏侯复.lua
+174	715	90	3	1593	3256	Phó Lôi Thư	\script\task\newtask\master\xiepai\路人_傅雷书.lua
+92	717	55	0	1944	3214	Tiêu Vô Thường	\script\task\newtask\master\xiepai\战斗_肖无常.lua
+40	721	65	0	1688	3032	Đồ Đại nhân	\script\task\newtask\master\xiepai\战斗_徒单大人.lua
+94	694	80	0	1551	3149	Liêu Định	\script\task\newtask\master\xiepai\战斗_廖定.lua

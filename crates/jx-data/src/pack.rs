@@ -59,6 +59,17 @@ struct Manifest {
     client: Vec<Layer>,
 }
 
+/// The folder `packs/jx` of the original game: in the current folder,
+/// or else beside the program or in a folder above it.
+pub fn original_pack_dir() -> PathBuf {
+    let near = PathBuf::from("packs/jx");
+    if near.is_dir() {
+        return near;
+    }
+    let program = std::env::current_exe().unwrap_or_default();
+    program.ancestors().skip(1).map(|dir| dir.join(&near)).find(|dir| dir.is_dir()).unwrap_or(near)
+}
+
 impl Pack {
     pub fn open(dir: impl AsRef<Path>) -> Result<Self, PackError> {
         let dir = dir.as_ref();
@@ -268,6 +279,14 @@ mod tests {
             .add("none", r#"{"id": "none", "name": "None", "base": "base", "start": {"map": 1}, "modules": []}"#);
         assert!(packs.open("same").unwrap().has_module("trade"));
         assert!(!packs.open("none").unwrap().has_module("trade"));
+    }
+
+    #[test]
+    fn the_original_game_is_a_pack() {
+        let pack = Pack::open(original_pack_dir()).unwrap();
+        assert_eq!(pack.id, "jx");
+        assert_eq!(pack.start, Start { map: 53, at: None });
+        assert_eq!(pack.server.len(), 1);
     }
 
     #[test]

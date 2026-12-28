@@ -11,6 +11,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /build/target/release/goddess /build/target/release/bishop /build/target/release/gameserver /usr/local/bin/
+COPY packs/ /app/packs/
 COPY scripts/start-container.sh scripts/container-healthcheck.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/start-container.sh /usr/local/bin/container-healthcheck.sh
 EXPOSE 5622 6666

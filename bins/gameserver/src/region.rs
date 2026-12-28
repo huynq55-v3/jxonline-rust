@@ -364,6 +364,7 @@ fn text_field(bytes: &[u8]) -> String {
 }
 
 pub fn load_all(root: &DataRoot, slots: &[WorldSlot]) -> Vec<LoadedMap> {
+    let placed = crate::map_spawns::PlacedNpcs::load(root);
     let mut maps = Vec::new();
     for slot in slots {
         if !matches!(slot.state, WorldState::Loaded { .. }) {
@@ -373,7 +374,7 @@ pub fn load_all(root: &DataRoot, slots: &[WorldSlot]) -> Vec<LoadedMap> {
             eprintln!("  world {}  no region folder  {}", slot.id, slot.folder);
             continue;
         };
-        crate::map_spawns::populate_missing_spawns(std::slice::from_mut(&mut map));
+        placed.place(std::slice::from_mut(&mut map));
         println!(
             "  world {:3}  {} cells  {} npcs  {}",
             map.id,

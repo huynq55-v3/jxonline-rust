@@ -998,7 +998,7 @@ pub(crate) fn new_real_test_world(host: crate::simbot::SimbotHost, map_ids: &[i3
         w.obstacles.extend(m.obstacles.iter().map(|(&(rx, ry), g)| ((m.id, rx, ry), g.clone())));
         w.loaded_worlds.insert(m.id, (m.spawn_x, m.spawn_y));
     }
-    (w.spawn_world, w.spawn_x, w.spawn_y) = spawn_of(&maps);
+    (w.spawn_world, w.spawn_x, w.spawn_y) = spawn_of(&maps, jx_data::Start { map: 53, at: None });
     w
 }
 
@@ -1310,12 +1310,13 @@ pub fn serve(
     port: u16,
     root: DataRoot,
     maps: &[LoadedMap],
+    start: jx_data::Start,
     player_tables: PlayerTables,
     goddess_addr: Option<String>,
     bishop_addr: Option<String>,
     public_host: String,
 ) -> std::io::Result<()> {
-    let (spawn_world, spawn_x, spawn_y) = spawn_of(maps);
+    let (spawn_world, spawn_x, spawn_y) = spawn_of(maps, start);
     let templates = NpcTemplateTable::load(&root);
     let gold_templates = NpcGoldTemplateTable::load(&root);
     let item_catalog = ItemCatalog::load(&root);
@@ -1510,10 +1511,13 @@ pub fn serve(
     }
 }
 
-fn spawn_of(maps: &[LoadedMap]) -> (i32, i32, i32) {
-    if let Some(map) = maps.iter().find(|map| map.id == 53) {
-        return (map.id, map.spawn_x, map.spawn_y);
+/// Where a new character begins. When the map of the pack is not loaded, it is the first map.
+fn spawn_of(maps: &[LoadedMap], start: jx_data::Start) -> (i32, i32, i32) {
+    if let Some(map) = maps.iter().find(|map| map.id == start.map) {
+        let (x, y) = start.at.unwrap_or((map.spawn_x, map.spawn_y));
+        return (map.id, x, y);
     }
+    eprintln!("the start map {} of the pack is not loaded", start.map);
     if let Some(map) = maps.first() {
         return (map.id, map.spawn_x, map.spawn_y);
     }

@@ -7,6 +7,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
+      - "packs/**"
       - "bins/goddess/**"
       - "bins/bishop/**"
       - "bins/gameserver/**"
@@ -71,9 +72,11 @@ jobs:
           cp target/release/goddess target/release/bishop target/release/gameserver bundle/bin/
           cp scripts/start-container.sh scripts/container-healthcheck.sh bundle/bin/
           chmod 755 bundle/bin/*
+          # The gameserver reads packs/jx at start.
+          cp -R packs bundle/packs
           # Simbot config for a VPS that has none yet, with the bots on.
           jq '.enabled = true' data/simbot/config.example.json > bundle/simbot-config.json
-          tar -C bundle -czf jx-server-linux-x86_64.tar.gz bin simbot-config.json
+          tar -C bundle -czf jx-server-linux-x86_64.tar.gz bin packs simbot-config.json
 
       - name: Upload server bundle
         uses: actions/upload-artifact@v4
@@ -145,6 +148,13 @@ jobs:
             cp "$DEPLOY_DIR/staging/extract/simbot-config.json" "$SIMBOT_CONFIG"
             echo "Đã tạo $SIMBOT_CONFIG với bot được bật."
           fi
+          # Only the packs of the bundle are replaced. Other packs on the VPS stay.
+          mkdir -p "$DEPLOY_DIR/packs"
+          for pack in "$DEPLOY_DIR/staging/extract/packs/"*; do
+            name="$(basename "$pack")"
+            rm -rf "$DEPLOY_DIR/packs/$name"
+            mv "$pack" "$DEPLOY_DIR/packs/$name"
+          done
           for f in goddess bishop gameserver start-container.sh container-healthcheck.sh; do
             mv -f "$DEPLOY_DIR/staging/extract/bin/$f" "$DEPLOY_DIR/bin/$f"
           done

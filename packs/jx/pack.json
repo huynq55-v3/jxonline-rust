@@ -1,0 +1,6 @@
+{
+  "id": "jx",
+  "name": "JX Online",
+  "start": { "map": 53 },
+  "server": ["server"]
+}
