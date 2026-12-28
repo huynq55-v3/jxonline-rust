@@ -11,11 +11,9 @@ simbot = ["dep:jx-simbot", "dep:jx-nav"]
 
 [dependencies]
 jx-data = { path = "../../crates/jx-data" }
+jx-lua = { path = "../../crates/jx-lua" }
 jx-pak = { path = "../../crates/jx-pak" }
 jx-role = { path = "../../crates/jx-role" }
 jx-simbot = { path = "../../crates/jx-simbot", optional = true }
 jx-nav = { path = "../../crates/jx-nav", optional = true }
 serde_json = "1"
-
-[build-dependencies]
-lua-src = "551.1.1"

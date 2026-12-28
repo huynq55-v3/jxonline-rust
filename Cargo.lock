@@ -1753,12 +1753,12 @@ dependencies = [
  "bevy_winit",
  "icu_provider",
  "jx-data",
+ "jx-lua",
  "jx-nav",
  "jx-pak",
  "jx-role",
  "jx-spr",
  "libloading",
- "lua-src",
  "symphonia",
  "wayland-sys",
 ]
@@ -2400,11 +2400,11 @@ name = "gameserver"
 version = "0.1.0"
 dependencies = [
  "jx-data",
+ "jx-lua",
  "jx-nav",
  "jx-pak",
  "jx-role",
  "jx-simbot",
- "lua-src",
  "serde_json",
 ]
 
@@ -2892,6 +2892,13 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "serde_json",
+]
+
+[[package]]
+name = "jx-lua"
+version = "0.1.0"
+dependencies = [
+ "lua-src",
 ]
 
 [[package]]

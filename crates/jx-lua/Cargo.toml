@@ -1,0 +1,10 @@
+[package]
+name = "jx-lua"
+version = "0.1.0"
+edition = "2021"
+description = "The Lua 5.4 library that the client and the server share"
+license = "MIT"
+links = "lua"
+
+[build-dependencies]
+lua-src = "551.1.1"
