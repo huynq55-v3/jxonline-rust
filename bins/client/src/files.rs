@@ -1,13 +1,14 @@
 //! Case-insensitive view of data/client plus a decoded-sprite cache.
 //! The original game used Windows paths; the loose tree is on Linux.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use jx_data::Layer;
 use jx_pak::PakFile;
 use jx_spr::Spr;
 
@@ -23,8 +24,12 @@ impl std::ops::Deref for Files {
 }
 
 pub struct FilesInner {
+    /// The folder of the lowest layer.
     pub root: PathBuf,
+    /// Files of all layers. The maps of the lowest layer are not here.
     index: HashMap<String, PathBuf>,
+    /// Files that an upper layer takes away from the lower ones, the `.pak` files included.
+    hidden: HashSet<String>,
     pak_loose: HashMap<String, PathBuf>,
     paks: Vec<Mutex<PakFile>>,
     pak_id_map: HashMap<u32, usize>,
@@ -101,8 +106,30 @@ fn scan_loose_asset_dirs(pak_root: &Path) -> HashMap<String, PathBuf> {
     out
 }
 
+/// All files below `root` with their keys.
+fn files_in(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for p in rd.flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                stack.push(p);
+            } else if let Ok(rel) = p.strip_prefix(root) {
+                found.push((key(&rel.to_string_lossy()), p));
+            }
+        }
+    }
+    found
+}
+
 impl Files {
     pub fn scan(root: &Path) -> Self {
+        Self::scan_layers(&[], root)
+    }
+
+    /// `upper` are the layers on top of `root`, the highest first.
+    pub fn scan_layers(upper: &[Layer], root: &Path) -> Self {
         let env_pak = std::env::var("JX_PAK_ROOT")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -110,11 +137,24 @@ impl Files {
         let pak_root = env_pak
             .as_deref()
             .or_else(|| find_package_ini(root).map(|_| root));
-        Self::scan_with_pak(root, pak_root)
+        Self::mount(upper, root, pak_root)
     }
 
     pub fn scan_with_pak(root: &Path, pak_root: Option<&Path>) -> Self {
+        Self::mount(&[], root, pak_root)
+    }
+
+    fn mount(upper: &[Layer], root: &Path, pak_root: Option<&Path>) -> Self {
         let mut index = HashMap::new();
+        let mut hidden = HashSet::new();
+        for layer in upper {
+            for (key, path) in files_in(&layer.dir) {
+                if !hidden.contains(&key) {
+                    index.entry(key).or_insert(path);
+                }
+            }
+            hidden.extend(layer.hide.iter().cloned());
+        }
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -127,7 +167,10 @@ impl Files {
                     }
                     stack.push(p);
                 } else if let Ok(rel) = p.strip_prefix(root) {
-                    index.insert(key(&rel.to_string_lossy()), p.clone());
+                    let key = key(&rel.to_string_lossy());
+                    if !hidden.contains(&key) {
+                        index.entry(key).or_insert(p);
+                    }
                 }
             }
         }
@@ -178,6 +221,7 @@ impl Files {
         Self(std::sync::Arc::new(FilesInner {
             root: root.to_path_buf(),
             index,
+            hidden,
             pak_loose,
             paks,
             pak_id_map,
@@ -189,12 +233,37 @@ impl Files {
 impl FilesInner {
     pub fn find(&self, vpath: &str) -> Option<&PathBuf> {
         let k = key(vpath);
-        self.index.get(&k).or_else(|| self.pak_loose.get(&k))
+        self.index.get(&k).or_else(|| self.pak_loose.get(&k).filter(|_| !self.hidden.contains(&k)))
+    }
+
+    /// Is there a map folder in this place in one of the layers? `dir` is below the root.
+    pub fn has_map_dir(&self, dir: &Path) -> bool {
+        let Ok(rel) = dir.strip_prefix(&self.root) else { return false };
+        let prefix = format!("{}/", key(&rel.to_string_lossy()));
+        dir.is_dir() || self.index.keys().any(|k| k.starts_with(&prefix))
+    }
+
+    /// Read a file of a map. `path` is below the root, but an upper layer can replace the file.
+    pub fn read_map_file(&self, path: &Path) -> Option<Vec<u8>> {
+        let rel = path.strip_prefix(&self.root).ok()?.to_string_lossy();
+        let k = key(&rel);
+        if !self.index.contains_key(&k) && !self.hidden.contains(&k) {
+            if let Ok(bytes) = std::fs::read(path) {
+                return Some(bytes);
+            }
+        }
+        self.read(&rel)
     }
 
     pub fn exists(&self, vpath: &str) -> bool {
         let k = key(vpath);
-        if self.index.contains_key(&k) || self.pak_loose.contains_key(&k) {
+        if self.index.contains_key(&k) {
+            return true;
+        }
+        if self.hidden.contains(&k) {
+            return false;
+        }
+        if self.pak_loose.contains_key(&k) {
             return true;
         }
         if !self.pak_id_map.is_empty() {
@@ -220,6 +289,9 @@ impl FilesInner {
             if let Ok(b) = std::fs::read(p) {
                 return Some(b);
             }
+        }
+        if self.hidden.contains(&k) {
+            return None;
         }
         if let Some(p) = self.pak_loose.get(&k) {
             if let Ok(b) = std::fs::read(p) {
@@ -320,6 +392,51 @@ pub fn full_frame_image(s: &Spr, frame: usize) -> Option<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `top` replaces one file and one region of `low`, adds a map and hides one file.
+    fn two_layers(test: &str) -> (PathBuf, Files) {
+        let dir = std::env::temp_dir().join(format!("jx-client-layers-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in [
+            ("top/Settings/MapList.ini", "1=town\n2=Cave\n"),
+            ("top/maps/town/v_001/002_Region_C.dat", "top 2"),
+            ("top/maps/Cave/v_001/001_region_c.dat", "cave"),
+            ("low/settings/maplist.ini", "1=town\n"),
+            ("low/settings/goods.txt", "goods"),
+            ("low/maps/town/v_001/001_region_c.dat", "low 1"),
+            ("low/maps/town/v_001/002_region_c.dat", "low 2"),
+            ("low/maps/town/v_001/003_region_c.dat", "low 3"),
+        ] {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let hide = ["settings/goods.txt", "maps/town/v_001/003_region_c.dat"].map(String::from).into();
+        let files = Files::mount(&[Layer { dir: dir.join("top"), hide }], &dir.join("low"), None);
+        (dir, files)
+    }
+
+    #[test]
+    fn the_highest_layer_with_a_file_wins() {
+        let (dir, files) = two_layers("wins");
+        assert!(files.text("settings/MapList.ini").unwrap().contains("Cave"));
+        assert!(!files.exists(r"\settings\goods.txt"));
+        assert!(files.read(r"\settings\goods.txt").is_none() && files.find("settings/goods.txt").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_map_takes_its_regions_from_all_layers() {
+        let (dir, files) = two_layers("map");
+        let town = crate::world::map_dir(&files, 1).unwrap();
+        let region = |map: &Path, x: i32| files.read_map_file(&map.join(format!("v_001/{x:03}_region_c.dat")));
+        assert_eq!(region(&town, 1).unwrap(), b"low 1");
+        assert_eq!(region(&town, 2).unwrap(), b"top 2");
+        assert_eq!(region(&town, 3), None);
+        let cave = crate::world::map_dir(&files, 2).unwrap();
+        assert_eq!(region(&cave, 1).unwrap(), b"cave");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn pak_id_matches_gbk_xpack_hash_with_any_slashes() {

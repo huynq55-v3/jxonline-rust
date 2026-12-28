@@ -113,9 +113,25 @@ fn skip_pending_replies(f: &mut Form, net: &Net) {
     f.skip_echoes += 1;
 }
 
+/// The data folder and the address of the command line, and the folder after `--pack`.
+fn arguments(args: impl Iterator<Item = String>) -> (Vec<String>, Option<String>) {
+    let (mut rest, mut pack) = (Vec::new(), None);
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        if arg == "--pack" {
+            pack = args.next();
+        } else if let Some(dir) = arg.strip_prefix("--pack=") {
+            pack = Some(dir.to_string());
+        } else {
+            rest.push(arg);
+        }
+    }
+    (rest, pack)
+}
+
 /// Gateway address from the command line or the environment, if there is one.
 fn given_address() -> Option<String> {
-    std::env::args().nth(2).or_else(|| std::env::var("JX_SERVER_ADDR").ok())
+    arguments(std::env::args().skip(1)).0.get(1).cloned().or_else(|| std::env::var("JX_SERVER_ADDR").ok())
 }
 
 pub(crate) fn launch_address_given() -> bool {
@@ -654,11 +670,19 @@ impl Sync {
 
 /// Opens the window of the game, and returns when the player closes it.
 pub fn run() {
-    let args: Vec<String> = std::env::args().collect();
-    let root = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("data/client"));
+    let (args, pack) = arguments(std::env::args().skip(1));
+    let root = PathBuf::from(args.first().map(String::as_str).unwrap_or("data/client"));
     let addr = given_address().unwrap_or_else(|| "127.0.0.1:5622".into());
 
-    let files = Files::scan(&root);
+    let upper = match pack.map(jx_data::Pack::open) {
+        Some(Ok(pack)) => pack.client,
+        Some(Err(err)) => {
+            eprintln!("client: {err}");
+            std::process::exit(1);
+        }
+        None => Vec::new(),
+    };
+    let files = Files::scan_layers(&upper, &root);
     vi::load_dict(&files);
     let (cmd_tx, cmd_rx) = channel::<String>();
     let (rep_tx, rep_rx) = channel::<String>();
@@ -6426,6 +6450,15 @@ fn should_auto_target_on_empty_ground(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_does_not_move_the_other_arguments() {
+        let read = |line: &str| arguments(line.split(' ').map(String::from));
+        let both = (vec!["data".to_string(), "host:1".to_string()], Some("packs/a".to_string()));
+        assert_eq!(read("--pack packs/a data host:1"), both);
+        assert_eq!(read("data --pack=packs/a host:1"), both);
+        assert_eq!(read("data host:1"), (both.0.clone(), None));
+    }
 
     /// Reports of a runner that come 2 server ticks apart, not on time, and then stop without `stand`.
     #[test]

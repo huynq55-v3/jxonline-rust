@@ -99,7 +99,7 @@ pub fn map_dir(files: &Files, world: i32) -> Option<PathBuf> {
     let rel = line.trim()[want.len()..].trim().replace('\\', "/");
     let rel_low = rel.to_ascii_lowercase();
     let dir_low = files.root.join("maps").join(&rel_low);
-    if dir_low.is_dir() {
+    if files.has_map_dir(&dir_low) {
         return Some(dir_low);
     }
     let dir = files.root.join("maps").join(&rel);
@@ -495,10 +495,7 @@ struct Prepared {
 }
 
 fn prepare(files: &Files, path: &Path) -> Option<Prepared> {
-    let bytes = std::fs::read(path).ok().or_else(|| {
-        let rel = path.strip_prefix(&files.root).ok()?;
-        files.read(&rel.to_string_lossy())
-    })?; // holes in the bounding rect are normal
+    let bytes = files.read_map_file(path)?; // holes in the bounding rect are normal
     let (pixels, missing_cells) = render_region_with_missing(files, &bytes)?;
     let covers = cover_objects(&bytes)
         .into_iter()
