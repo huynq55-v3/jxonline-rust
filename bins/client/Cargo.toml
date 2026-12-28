@@ -4,6 +4,16 @@ version = "0.1.0"
 edition = "2021"
 description = "JX client (Bevy)"
 license = "MIT"
+autobins = false
+
+# The code of the client is the library, so that another program can start it too.
+# It stays in main.rs for now: many open branches change that file.
+[lib]
+path = "src/main.rs"
+
+[[bin]]
+name = "client"
+path = "src/bin/client.rs"
 
 [dependencies]
 jx-spr = { path = "../../crates/jx-spr" }

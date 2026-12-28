@@ -2,6 +2,8 @@ use super::*;
 use std::path::Path;
 
 mod emei;
+#[cfg(feature = "simbot")]
+mod replay;
 mod scenario;
 mod six_sects;
 

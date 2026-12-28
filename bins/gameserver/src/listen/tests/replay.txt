@@ -1,0 +1,108 @@
+# Login, windows and lists
+an: login an x
+binh: login binh x
+an: enter An
+binh: enter Binh
+an: stats
+an: skills
+an: inv
+an: roles
+tick 18
+
+# Ranking boards
+an: ladder 1
+an: ladder 2
+an: ladder 999
+
+# Quest guide
+an: quests
+
+# People: talk, answer, close
+go an talker
+tick 2
+an: talk @talker
+an: choose 0
+an: choose 0
+an: dialog_close
+an: useitem @item
+an: choose 0
+an: choose 0
+an: dialog_close
+
+# The admin card, item 4 of the new player: menus, numbers, close
+an: useitem 4
+an: choose 0
+an: choose 0
+an: choose 1
+an: dlg_number 1
+an: dialog_close
+an: useitem 4
+an: choose 1
+an: choose 1
+an: dialog_close
+an: useitem 4
+an: choose 2
+an: choose 0
+an: dialog_close
+an: inv
+an: stats
+
+# Trade: decline, accept, offer, cancel, finish
+go binh talker
+tick 2
+an: trade @binh
+tick 2
+binh: trade_decline
+an: trade @binh
+tick 2
+binh: trade_accept
+an: trade_offer @item 1
+an: trade_cash 1
+an: useitem @item
+tick 2
+an: trade_cancel
+tick 2
+an: trade @binh
+tick 2
+binh: trade_accept
+binh: trade_cash 0
+an: trade_offer @item 1
+an: trade_lock
+binh: trade_lock
+an: trade_confirm
+binh: trade_confirm
+tick 4
+an: inv
+binh: inv
+
+# Put a crystal into an item
+an: enchase_preview 0 1
+an: enchase 0 1
+an: enchase 1 1,2 3
+an: enchase 9 1
+
+# Team and chat
+an: team_nearby
+an: team_invite @binh
+binh: team_reply 1 1
+tick 2
+an: say near xin chao
+tick 40
+
+# Fight
+go an monster
+tick 2
+an: pk 0
+an: attack @monster
+tick 20
+an: attack @monster
+tick 20
+an: attack @monster
+tick 200
+an: stats
+an: npcs
+an: revive
+an: move 1600 3200 run
+tick 18
+an: sell @item
+an: quit

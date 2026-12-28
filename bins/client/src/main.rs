@@ -652,7 +652,8 @@ impl Sync {
     }
 }
 
-fn main() {
+/// Opens the window of the game, and returns when the player closes it.
+pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let root = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("data/client"));
     let addr = given_address().unwrap_or_else(|| "127.0.0.1:5622".into());
