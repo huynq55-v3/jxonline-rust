@@ -57,6 +57,8 @@ type FnToLString = unsafe extern "C" fn(*mut c_void, c_int, *mut usize) -> *cons
 type FnToNumberX = unsafe extern "C" fn(*mut c_void, c_int, *mut c_int) -> f64;
 type FnSetTop = unsafe extern "C" fn(*mut c_void, c_int);
 
+use jx_lua as _;
+
 extern "C" {
     fn luaL_newstate() -> *mut c_void;
     fn lua_close(l: *mut c_void);

@@ -305,6 +305,8 @@ unsafe extern "C" fn lua_guard_hook(l: *mut c_void, _ar: *mut c_void) {
     }
 }
 
+use jx_lua as _;
+
 extern "C" {
     fn luaL_newstate() -> *mut c_void;
     fn lua_close(l: *mut c_void);

@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 jx-spr = { path = "../../crates/jx-spr" }
 jx-data = { path = "../../crates/jx-data" }
+jx-lua = { path = "../../crates/jx-lua" }
 jx-pak = { path = "../../crates/jx-pak" }
 jx-role = { path = "../../crates/jx-role" }
 jx-nav = { path = "../../crates/jx-nav" }
@@ -26,6 +27,3 @@ bevy = { version = "0.20", default-features = false, features = ["wayland", "x11
 # X11 and Wayland backends are both loaded at runtime; winit picks the active session.
 # load libwayland at runtime (no pkg-config / dev headers on this machine)
 wayland-sys = { version = "0.31", features = ["dlopen"] }
-
-[build-dependencies]
-lua-src = "551.1.1"
