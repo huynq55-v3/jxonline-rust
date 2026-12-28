@@ -58,6 +58,7 @@ fn admin_card_redeems_rewards_through_game_commands() {
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -309,6 +310,7 @@ fn admin_card_spawn_gold_boss_spawns_and_broadcasts_without_deadlock() {
         laid_traps: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -452,7 +454,7 @@ fn baling_safe_zone_is_watertight_at_all_gates() {
     assert!(!jx_data::is_blocked(g, cell), "(52100, 97700) must be walkable");
 
     let scripts = index_trap_scripts(&root);
-    let (safe_zones, _) = build_safe_zones(&root, &[map], &scripts);
+    let (safe_zones, _) = build_safe_zones(&root, &[map], &scripts, &MapRules::of_jx());
     let safe = safe_zones.get(&53).expect("world 53 safe zone");
 
     // Spawn + Tangmen guard + all 4 gate IN points are inside safe zone
@@ -544,7 +546,7 @@ fn half_diagonal_wall_keeps_safe_zone_watertight() {
         npcs: Vec::new(),
         objs: Vec::new(),
     };
-    let (safe_zones, _) = build_safe_zones(&root, &[map], &trap_scripts);
+    let (safe_zones, _) = build_safe_zones(&root, &[map], &trap_scripts, &MapRules::of_jx());
     let safe = safe_zones.get(&9999).expect("synthetic safe zone");
 
     // Interior and the open-facing LT diagonal wall cells must be safe
@@ -849,7 +851,7 @@ fn starter_villages_99_100_101_have_watertight_safe_zones() {
         maps.push(crate::region::load_map(&root, slot).expect("starter map"));
     }
     let scripts = index_trap_scripts(&root);
-    let (safe_zones, _) = build_safe_zones(&root, &maps, &scripts);
+    let (safe_zones, _) = build_safe_zones(&root, &maps, &scripts, &MapRules::of_jx());
     for (wid, in_pt, out_pt) in cases {
         let safe = safe_zones
             .get(&wid)
@@ -1194,6 +1196,7 @@ fn world_with_role_from_root(acct: &str, root: DataRoot) -> World {
         npc_script_params: Default::default(),
         traps: HashMap::new(),
         trap_scripts: HashMap::new(),
+        map_rules: MapRules::of_jx(),
         safe_zones: HashMap::new(),
         toggle_gate_tids: HashSet::new(),
         #[cfg(feature = "simbot")]
@@ -5036,6 +5039,7 @@ end
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -5170,6 +5174,7 @@ fn task_temps_stay_in_session_and_clear_on_reenter() {
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -5754,6 +5759,7 @@ end
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -6016,6 +6022,7 @@ end
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -6425,6 +6432,7 @@ end
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -6680,6 +6688,7 @@ fn lua_player_index_talk_updates_teammate_atomically_rolls_back_on_error_and_han
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]
@@ -6853,6 +6862,7 @@ fn pending_dismiss_mates_cleared_in_mem_and_on_remarry() {
         social: Default::default(),
         traps: Default::default(),
         trap_scripts: Default::default(),
+        map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
         #[cfg(feature = "simbot")]

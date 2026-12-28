@@ -1,21 +1,10 @@
-//! People and bosses that the pack places on maps, and fallback safe-zone radii
-//! for towns/cities without `Region_S.dat` trap gates.
+//! People and bosses that the pack places on maps.
 
 use jx_data::{DataRoot, TabFile};
 
 use crate::region::{LoadedMap, NpcSpawn};
 
 const PLACED_NPCS: &str = r"\settings\placed_npcs.txt";
-
-/// Safe zone radius for towns/cities without `Region_S.dat` trap gates.
-pub fn dynamic_town_safe_zone(world_id: i32) -> Option<(i32, i32, i32)> {
-    Some(match world_id {
-        // Long Môn Trấn & Côn Lôn Phái (chưa có Region_S.dat)
-        121 => (64000, 143200, 2600), // Long Môn Trấn
-        131 => (50624, 101600, 2200), // Côn Lôn Phái
-        _ => return None,
-    })
-}
 
 /// One row of `placed_npcs.txt`. A cell has 32 units.
 #[derive(Debug, Clone, PartialEq, Eq)]

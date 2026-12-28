@@ -250,13 +250,14 @@ fn disconnect_and_reload_in_jail_preserves_timer_and_disabled_team() {
     let ((rx, ry), ..) = jx_data::locate_with_offset(saved.x, saved.y);
     let mut obs = HashMap::new();
     obs.insert((208, rx, ry), Box::new([0u8; 512]));
-    let reloaded = Role::from_role_data(
+    let mut reloaded = Role::from_role_data(
         &saved,
         &tbl,
         &catalog,
         &obs,
         (53, 50432, 100864),
     );
+    crate::map_rules::MapRules::of_jx().apply(saved.world, &mut reloaded.stats);
     assert_eq!(reloaded.world, 208);
     assert_eq!(reloaded.stats.timer_task_id, 9);
     assert_eq!(reloaded.stats.timer_rest_frames, 54321);

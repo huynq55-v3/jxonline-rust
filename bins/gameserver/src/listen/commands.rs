@@ -2424,6 +2424,7 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                     &world.obstacles,
                     default_spawn,
                 );
+                world.map_rules.apply(data.world, &mut r.stats);
                 {
                     let mut pending = world.pending_dismiss_mates.lock().expect("pending_dismiss_mates");
                     if pending.get(&r.name).is_some_and(|d| d == &r.stats.mate_name) {

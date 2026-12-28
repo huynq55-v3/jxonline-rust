@@ -193,6 +193,7 @@ pub(super) fn build_safe_zones(
     root: &DataRoot,
     maps: &[LoadedMap],
     trap_scripts: &HashMap<u32, String>,
+    map_rules: &MapRules,
 ) -> (HashMap<i32, HashSet<(i32, i32)>>, HashSet<u32>) {
     let mut toggle_in_seeds: HashMap<u32, Option<(i32, i32)>> = HashMap::new();
     for (&tid, vpath) in trap_scripts {
@@ -233,7 +234,7 @@ pub(super) fn build_safe_zones(
             .map(|(&cell, _)| cell)
             .collect();
         if gate_cells.is_empty() {
-            if let Some((cx, cy, radius)) = crate::map_spawns::dynamic_town_safe_zone(map.id) {
+            if let Some((cx, cy, radius)) = map_rules.safe_circle(map.id) {
                 let r_cells = (radius / 32).max(1);
                 let gcx = cx.div_euclid(32);
                 let gcy = cy.div_euclid(32);

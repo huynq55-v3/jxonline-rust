@@ -22,7 +22,11 @@ pub fn account_of(profile: &BotProfile) -> String {
 pub fn build_role(world: &World, profile: &BotProfile, arch: Option<&ArchetypeConfig>) -> Role {
     let (vx, vy) = spread_spawn_pos(world.spawn_x, world.spawn_y, profile.bot_id.saturating_sub(1) as usize);
     let village = (world.spawn_world, vx, vy);
-    let load = |data| Role::from_role_data(data, &world.player_tables, &world.item_catalog, &world.obstacles, village);
+    let load = |data: &jx_role::RoleData| {
+        let mut role = Role::from_role_data(data, &world.player_tables, &world.item_catalog, &world.obstacles, village);
+        world.map_rules.apply(data.world, &mut role.stats);
+        role
+    };
     let mut role = match profile.role.as_deref() {
         Some(data) => {
             world.next_uid.fetch_max(data.max_item_uid().saturating_add(1), Ordering::Relaxed);

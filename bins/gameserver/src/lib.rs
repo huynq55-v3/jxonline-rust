@@ -32,6 +32,7 @@ mod mission_lua_tests;
 mod item;
 mod listen;
 mod lua_vm;
+mod map_rules;
 mod map_spawns;
 mod mission;
 mod pak_overlay;
