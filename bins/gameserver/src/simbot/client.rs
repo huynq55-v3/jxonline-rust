@@ -10,7 +10,7 @@ use crate::player::{MoveState, PlayerTables};
 
 use super::adapter;
 
-/// Distance at which the real client stops walking and sends `talk` (`bins/client/src/main.rs`).
+/// Distance at which the real client stops walking and sends `talk` (`bins/client/src/lib.rs`).
 pub const TALK_REACH: f64 = 220.0;
 
 /// Commands that a bot may send. All others are refused before they reach the server:
