@@ -300,11 +300,10 @@ fn parse_wor_lt_region(wor_text: &str) -> Option<(i32, i32)> {
 }
 
 fn read_map_file(files: Option<&crate::files::Files>, path: &Path) -> Option<Vec<u8>> {
-    std::fs::read(path).ok().or_else(|| {
-        let f = files?;
-        let rel = path.strip_prefix(&f.root).ok()?;
-        f.read(&rel.to_string_lossy())
-    })
+    match files {
+        Some(files) => files.read_map_file(path),
+        None => std::fs::read(path).ok(),
+    }
 }
 
 fn load_map_jpg(
