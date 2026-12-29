@@ -264,8 +264,8 @@ mod tests {
         let map = ObstacleMap::load_dir(&dir);
         assert_eq!(
             map.regions.len(),
-            955,
-            "expected all 955 Vu Di Son regions present in SHXT 2006 data"
+            2_376,
+            "expected all 2376 Vu Di Son regions (72x33) in jxonline-data"
         );
         // Walk across real regions inside Vũ Di Sơn (`v_079`, x=73..107)
         let start = map
