@@ -47,6 +47,12 @@ pub fn hit_test(node: &ComputedNode, tf: &UiGlobalTransform, cursor_phys: Vec2) 
     node.size.x > 0.0 && node.size.y > 0.0 && node.contains_point(*tf, cursor_phys)
 }
 
+/// Optional-cursor variant of [`hit_test`].
+#[inline]
+pub fn hit_test_opt(cursor_phys: Option<Vec2>, node: &ComputedNode, tf: &UiGlobalTransform) -> bool {
+    cursor_phys.is_some_and(|pt| hit_test(node, tf, pt))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -15,13 +15,18 @@ use crate::files::Files;
 use crate::hud_ui::UiBlocker;
 use crate::module::{add_lines, ClientSet, EnterGame, LeaveGame, ModuleLines, ServerLine};
 use crate::rich_text::{Slider, SliderPart};
-use crate::ui::{load_spr_frame, load_spr_frames, parse_ini, Ini, Rect4};
+use crate::ui::{load_spr_frame, parse_ini, Ini, Rect4};
+use crate::ui_kit::{
+    spawn_spr_button_from_ini, wheel_line_delta, ScrollListState, UiWindow, UiWindowCloseBtn,
+    UiWindowClosed,
+};
 use crate::ui_manager::{
     place_tooltip_near_cursor, UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind,
 };
 use crate::{Form, Net};
 
 pub const ID: &str = "ladder";
+pub const RANK_WINDOW_ID: &str = "rank";
 
 pub fn plugin(app: &mut App) {
     add_lines(app, ID, &["ladder_open", "ladder", "ladder_end"]);
@@ -75,7 +80,7 @@ pub struct RankState {
     /// Subset of indices into `RankLayout::boards` opened by `ShowLadder` (`None` = all boards).
     visible_boards: Option<Vec<usize>>,
     selected: usize,
-    top: usize,
+    list: ScrollListState,
     drag: Option<Drag>,
     /// Boards with a result. As in the original, they stay until the player leaves the game.
     results: HashMap<usize, Vec<(String, i64)>>,
@@ -128,8 +133,15 @@ impl RankState {
         }
     }
 
+    fn sync_scroll_bounds(&mut self, layout: &RankLayout) {
+        self.list.set_visible_rows(layout.lines(layout.index));
+        self.list.set_total(self.visible_len(&layout.boards));
+    }
+
     fn max_top(&self, layout: &RankLayout) -> usize {
-        layout.max_top_for(self.visible_len(&layout.boards))
+        let mut s = ScrollListState::new(layout.lines(layout.index));
+        s.set_total(self.visible_len(&layout.boards));
+        s.max_offset()
     }
 
     /// `OpenDefaultWindow`: always starts at the first board with all boards visible.
@@ -137,7 +149,7 @@ impl RankState {
     fn open(&mut self, boards: &[Board], now: Instant) -> Option<String> {
         self.visible_boards = None;
         self.open = true;
-        self.top = 0;
+        self.list.offset = 0;
         self.drag = None;
         self.select(0, boards, now)
     }
@@ -154,7 +166,7 @@ impl RankState {
         }
         self.visible_boards = Some(indices);
         self.open = true;
-        self.top = 0;
+        self.list.offset = 0;
         self.drag = None;
         Some(self.select(0, boards, now))
     }
@@ -306,10 +318,6 @@ pub struct RankValue(usize);
 #[derive(Component)]
 pub struct RankThumb;
 
-/// Frames of the close button: normal, pressed, under the mouse.
-#[derive(Component)]
-pub struct RankClose([Handle<Image>; 3]);
-
 fn at(r: Rect4) -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -326,18 +334,21 @@ fn spawn_rank_ui(commands: &mut Commands, files: &Files, images: &mut Assets<Ima
     let ini = Ini::load(files, "UiStrengthRank");
     let image = |name: &str| ini.find(name).and_then(|s| s.str("Image")).unwrap_or_default();
 
-    let mut root = commands.spawn((
-        Node { display: Display::None, ..at(layout.panel) },
-        GlobalZIndex(UiLayer::RANK),
-        UiSurface::new(UiSurfaceKind::RankPanel, UiLayer::RANK),
-        UiBlocker,
-        RankPanel,
-    ));
+    let win_ent = commands
+        .spawn((
+            Node { display: Display::None, ..at(layout.panel) },
+            GlobalZIndex(UiLayer::RANK),
+            UiSurface::new(UiSurfaceKind::RankPanel, UiLayer::RANK),
+            UiWindow::new(RANK_WINDOW_ID, UiSurfaceKind::RankPanel, UiLayer::RANK),
+            UiBlocker,
+            RankPanel,
+        ))
+        .id();
     match load_spr_frame(files, images, image("Main"), 0) {
-        Some(h) => root.insert(ImageNode::new(h)),
-        None => root.insert(BackgroundColor(crate::hud_ui::BG_PANEL)),
+        Some(h) => commands.entity(win_ent).insert(ImageNode::new(h)),
+        None => commands.entity(win_ent).insert(BackgroundColor(crate::hud_ui::BG_PANEL)),
     };
-    root.with_children(|panel| {
+    commands.entity(win_ent).with_children(|panel| {
         let line = |r: Rect4, i: usize| at(Rect4 { y: r.y + i as f32 * layout.line_h, h: layout.line_h, ..r });
         for i in 0..layout.lines(layout.index) {
             panel.spawn((
@@ -360,11 +371,19 @@ fn spawn_rank_ui(commands: &mut Commands, files: &Files, images: &mut Assets<Ima
                 thumb.insert(RankThumb);
             }
         }
-        let frames = load_spr_frames(files, images, image("BtnClose"));
-        let frame = |key: &str| frames.get(ini.num("BtnClose", key) as usize).cloned();
-        if let Some(((up, down), over)) = frame("Up").zip(frame("Down")).zip(frame("Over")) {
-            panel.spawn((at(layout.close), ImageNode::new(up.clone()), RankClose([up, down, over])));
-        }
+        let close_btn = spawn_spr_button_from_ini(
+            panel,
+            files,
+            images,
+            ini.find("BtnClose"),
+            layout.close,
+            "rank_close",
+            UiSurfaceKind::RankPanel,
+        );
+        panel
+            .commands()
+            .entity(close_btn)
+            .insert(UiWindowCloseBtn { window: win_ent });
     });
     commands.insert_resource(layout);
 
@@ -387,6 +406,7 @@ fn update_rank_ui(
     f: Res<Form>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
+    mut win_closed: MessageReader<UiWindowClosed>,
     net: Res<Net>,
     audio: Res<Audio>,
     layout: Res<RankLayout>,
@@ -394,17 +414,23 @@ fn update_rank_ui(
     windows: Res<crate::window_drag::MovedWindows>,
     mut state: ResMut<RankState>,
     mut ui_pointer: ResMut<UiPointerState>,
-    mut pressed: Local<Option<UiSurfaceKind>>,
+    mut pressed: Local<bool>,
     button: Query<(&ComputedNode, &UiGlobalTransform), With<RankButton>>,
 ) {
-    let notches: f32 = wheel.read().map(|w| if w.unit == MouseScrollUnit::Line { w.y } else { w.y / 20.0 }).sum();
+    let notches = wheel_line_delta(&mut wheel);
     if !f.in_game {
+        win_closed.clear();
         return;
+    }
+    for ev in win_closed.read() {
+        if ev.id == RANK_WINDOW_ID {
+            state.open = false;
+            state.drag = None;
+        }
     }
     let now = Instant::now();
     let left_down = mouse.just_pressed(MouseButton::Left);
     let released = mouse.just_released(MouseButton::Left);
-    let _win = Vec2::new(metrics.win_w, metrics.win_h);
     if let Some(req_query) = state.apply_requested(&layout.boards, now) {
         audio.play_ui(UiSound::WndOpenClose);
         if let Some(q) = req_query {
@@ -416,64 +442,52 @@ fn update_rank_ui(
     // `KWndButton` fires only when the mouse goes down and up on the same control.
     let on_button = ui_pointer.allows_left(UiSurfaceKind::TopHud)
         && ui_pointer.cursor_phys.is_some_and(|pt| button.iter().any(|(cn, tf)| cn.contains_point(*tf, pt)));
+    if left_down {
+        *pressed = on_button;
+    }
+    if released && std::mem::take(&mut *pressed) && on_button {
+        audio.play_ui(UiSound::WndOpenClose);
+        ui_pointer.consume_left();
+        query = state.open(&layout.boards, now);
+    }
+
     let cursor = ui_pointer
         .cursor_logical
         .map(|p| p - windows.place(crate::window_drag::MovableWindow::Rank, &metrics));
     let inside = cursor.filter(|_| ui_pointer.allows_left(UiSurfaceKind::RankPanel));
-    let on_close = inside.is_some_and(|p| layout.close.contains(p));
-    if left_down {
-        *pressed = if on_button {
-            Some(UiSurfaceKind::TopHud)
-        } else {
-            on_close.then_some(UiSurfaceKind::RankPanel)
-        };
-    }
-    if released {
-        match pressed.take() {
-            Some(UiSurfaceKind::TopHud) if on_button => {
-                audio.play_ui(UiSound::WndOpenClose);
-                ui_pointer.consume_left();
-                query = state.open(&layout.boards, now);
-            }
-            Some(UiSurfaceKind::RankPanel) if on_close => {
-                audio.play_ui(UiSound::WndOpenClose);
-                ui_pointer.consume_left();
-                state.open = false;
-            }
-            _ => {}
-        }
-    }
 
     if !state.open || !mouse.pressed(MouseButton::Left) {
         state.drag = None;
     }
-    let max_top = state.max_top(&layout);
+    state.sync_scroll_bounds(&layout);
+    let max_top = state.list.max_offset();
     if let Some(p) = inside.filter(|p| state.open && left_down && !layout.close.contains(*p)) {
-        let step = match layout.index_slider.part_at(p) {
-            Some(SliderPart::Up) => Some(state.top.saturating_sub(1)),
-            Some(SliderPart::Down) => Some(state.top + 1),
+        match layout.index_slider.part_at(p) {
+            Some(SliderPart::Up) => {
+                state.list.scroll_by(-1);
+            }
+            Some(SliderPart::Down) => {
+                state.list.scroll_by(1);
+            }
             Some(SliderPart::Track) => {
                 state.drag = Some(Drag::Slider);
-                None
             }
             None => {
                 if let Some(i) =
-                    layout.board_at_count(p, state.top, state.visible_len(&layout.boards))
+                    layout.board_at_count(p, state.list.offset, state.visible_len(&layout.boards))
                 {
                     query = state.select(i, &layout.boards, now);
                 }
-                None
             }
-        };
-        state.top = step.unwrap_or(state.top).min(max_top);
+        }
         ui_pointer.consume_left();
     }
     if notches != 0.0 && inside.is_some_and(|p| layout.index.contains(p) || layout.index_slider.bar.contains(p)) {
-        state.top = if notches > 0.0 { state.top.saturating_sub(1) } else { (state.top + 1).min(max_top) };
+        state.list.scroll_wheel(notches);
     }
     if let Some((p, drag)) = cursor.zip(state.drag) {
         match drag {
-            Drag::Slider => state.top = layout.index_slider.top_at(p.y, max_top),
+            Drag::Slider => state.list.offset = layout.index_slider.top_at(p.y, max_top),
         }
     }
     if let Some(q) = query {
@@ -484,15 +498,13 @@ fn update_rank_ui(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_rank_ui(
     f: Res<Form>,
-    mouse: Res<ButtonInput<MouseButton>>,
     state: Res<RankState>,
     layout: Res<RankLayout>,
     metrics: Res<UiLayoutMetrics>,
-    windows: Res<crate::window_drag::MovedWindows>,
     ui_pointer: Res<UiPointerState>,
     button: Query<(&RankButton, &ComputedNode, &UiGlobalTransform)>,
     mut nodes: ParamSet<(
-        Query<&mut Node, With<RankPanel>>,
+        Query<(&mut UiWindow, &mut Node), With<RankPanel>>,
         Query<&mut Node, With<RankThumb>>,
         Query<(&mut Node, &ComputedNode, &Children), With<RankTip>>,
     )>,
@@ -502,7 +514,6 @@ fn sync_rank_ui(
         Query<(&RankValue, &mut BitmapText)>,
         Query<&mut BitmapText>,
     )>,
-    mut close: Query<(&RankClose, &mut ImageNode)>,
 ) {
     if !f.in_game {
         return;
@@ -525,19 +536,21 @@ fn sync_rank_ui(
         }
     }
 
-    let origin = windows.place(crate::window_drag::MovableWindow::Rank, &metrics);
-    for mut node in &mut nodes.p0() {
+    for (mut kit_win, mut node) in &mut nodes.p0() {
+        if kit_win.open != state.open {
+            kit_win.open = state.open;
+        }
         node.display = if state.open { Display::Flex } else { Display::None };
     }
     if !state.open {
         return;
     }
     for mut node in &mut nodes.p1() {
-        node.top = Val::Px(layout.index_slider.thumb_y(state.top, state.max_top(&layout)));
+        node.top = Val::Px(layout.index_slider.thumb_y(state.list.offset, state.max_top(&layout)));
     }
     let (color, sel_color, sel_border, sel_back) = layout.index_colors;
     for (row, mut text, mut back) in &mut texts.p0() {
-        let i = state.top + row.0;
+        let i = state.list.offset + row.0;
         let title = state
             .visible_board(i, &layout.boards)
             .map(|b| b.title.clone())
@@ -561,14 +574,6 @@ fn sync_rank_ui(
     for (row, mut text) in &mut texts.p2() {
         let value = rows.get(row.0).map(|r| format!("{} {unit}", r.1)).unwrap_or_default();
         text.set_if_neq(label(value, Align::Right));
-    }
-    let hot = ui_pointer.allows(UiSurfaceKind::RankPanel)
-        && ui_pointer.cursor_logical.is_some_and(|p| layout.close.contains(p - origin));
-    for (frames, mut image) in &mut close {
-        let frame = if !hot { 0 } else if mouse.pressed(MouseButton::Left) { 1 } else { 2 };
-        if image.image != frames.0[frame] {
-            image.image = frames.0[frame].clone();
-        }
     }
 }
 
@@ -717,9 +722,9 @@ mod tests {
         let count = s.visible_len(&l.boards);
         for row in 0..4 {
             let y = l.index.y + (row as f32 + 0.5) * l.line_h;
-            assert_eq!(l.board_at_count(Vec2::new(x, y), s.top, count), Some(row));
+            assert_eq!(l.board_at_count(Vec2::new(x, y), s.list.offset, count), Some(row));
         }
         let y_after = l.index.y + 4.5 * l.line_h;
-        assert_eq!(l.board_at_count(Vec2::new(x, y_after), s.top, count), None);
+        assert_eq!(l.board_at_count(Vec2::new(x, y_after), s.list.offset, count), None);
     }
 }

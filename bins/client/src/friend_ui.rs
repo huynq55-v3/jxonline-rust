@@ -13,8 +13,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -25,10 +24,22 @@ use crate::hud_ui::UiBlocker;
 use crate::ui::{load_spr_crop, load_spr_frame, load_spr_frames};
 #[cfg(test)]
 use crate::ui::Ini;
+use crate::ui_kit::{
+    hit_test_opt, wheel_line_delta, ContextMenuItem, ContextMenuSelected, ContextMenuState,
+    ModalPromptResult, ModalPromptState, PromptValue, ScrollListState, TextField, UiKeyboardFocus,
+    UiWindow, UiWindowClosed,
+};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::{Form, Net};
 
 pub const DEFAULT_FRIEND_GROUP: &str = "Hảo hữu";
+pub const FRIEND_WINDOW_ID: &str = "friend_panel";
+const FRIEND_PROMPT_TAG: &str = "friend_prompt";
+const FRIEND_CTX_TAG: &str = "friend_ctx";
+const MOVE_GROUP_IDS: [&str; 12] = [
+    "move_0", "move_1", "move_2", "move_3", "move_4", "move_5", "move_6", "move_7", "move_8",
+    "move_9", "move_10", "move_11",
+];
 
 // Exact SHXT 2006 `lieu_thien_chu_song_khau.ini` colors.
 pub const COLOR_ONLINE: Color = Color::srgb_u8(255, 255, 0);
@@ -153,7 +164,7 @@ pub enum FriendNetEvent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum FriendContextMenu {
+pub enum FriendContextTarget {
     Member {
         name: String,
         unit: FriendUnit,
@@ -161,11 +172,10 @@ pub enum FriendContextMenu {
     },
     Group {
         group: String,
-        pos: Vec2,
     },
     MoveGroup {
         friend: String,
-        pos: Vec2,
+        targets: Vec<String>,
     },
 }
 
@@ -222,7 +232,7 @@ pub fn blacklist_add_command(name: &str) -> Option<String> {
     (!tok.is_empty()).then(|| format!("blacklist_add {tok}"))
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct FriendState {
     pub open: bool,
     pub synced: bool,
@@ -234,13 +244,37 @@ pub struct FriendState {
     pub brothers: Vec<SimpleRow>,
     pub enemies: Vec<SimpleRow>,
     pub blacklist: Vec<String>,
-    pub scroll: usize,
+    pub list: ScrollListState,
     pub selected: Option<String>,
     pub pending_invites: VecDeque<String>,
-    pub context_menu: Option<FriendContextMenu>,
-    pub text_prompt: Option<FriendTextPrompt>,
+    pub pending_context: Option<FriendContextTarget>,
+    pub pending_prompt: Option<PromptKind>,
     building_sync: bool,
     scroll_dragging: bool,
+}
+
+impl Default for FriendState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            synced: false,
+            active_unit: FriendUnit::default(),
+            invisible: false,
+            groups: Vec::new(),
+            collapsed_groups: HashSet::new(),
+            friends: Vec::new(),
+            brothers: Vec::new(),
+            enemies: Vec::new(),
+            blacklist: Vec::new(),
+            list: ScrollListState::new(VISIBLE_ROWS),
+            selected: None,
+            pending_invites: VecDeque::new(),
+            pending_context: None,
+            pending_prompt: None,
+            building_sync: false,
+            scroll_dragging: false,
+        }
+    }
 }
 
 pub fn wire_token(s: &str) -> String {
@@ -265,10 +299,6 @@ pub fn member_color(online: bool, selected: bool, hovered: bool) -> Color {
 }
 
 impl FriendState {
-    pub fn blocks_keyboard(&self) -> bool {
-        self.text_prompt.is_some()
-    }
-
     pub fn is_friend(&self, name: &str) -> bool {
         let dec = decode_wire_token(name);
         self.friends.iter().any(|f| f.name == name || f.name == dec)
@@ -279,14 +309,19 @@ impl FriendState {
         self.blacklist.iter().any(|n| n == name || n == &dec)
     }
 
-    pub fn close_overlays(&mut self) -> bool {
-        if self.context_menu.take().is_some() {
-            return true;
+    /// Open a shared `ui_kit::ModalPrompt` for Friend text input (add friend/blacklist, group create/rename).
+    pub fn open_text_prompt(&mut self, kind: PromptKind, modal: &mut ModalPromptState) {
+        let title = FriendTextPrompt {
+            kind: kind.clone(),
+            draft: String::new(),
         }
-        if self.text_prompt.take().is_some() {
-            return true;
-        }
-        false
+        .title();
+        self.pending_prompt = Some(kind);
+        modal.open_text(
+            FRIEND_PROMPT_TAG,
+            title,
+            TextField::new().with_max_chars(31),
+        );
     }
 
     /// Builds the flattened visual rows for the currently active relationship unit tab.
@@ -375,16 +410,16 @@ impl FriendState {
 
     pub fn scroll_by(&mut self, delta: i32) {
         let total = self.visible_rows().len();
-        let max_scroll = total.saturating_sub(VISIBLE_ROWS);
-        self.scroll = self.scroll.saturating_add_signed(delta as isize).min(max_scroll);
+        self.list.set_total(total);
+        self.list.scroll_by(delta as isize);
     }
 
     pub fn select_unit(&mut self, unit: FriendUnit) {
         if self.active_unit != unit {
             self.active_unit = unit;
-            self.scroll = 0;
+            self.list.offset = 0;
             self.selected = None;
-            self.context_menu = None;
+            self.pending_context = None;
         }
     }
 
@@ -678,27 +713,6 @@ pub(crate) enum FriendInviteBtn {
     Ignore,
 }
 
-#[derive(Component)]
-pub(crate) struct FriendContextMenuRoot;
-
-#[derive(Component, Clone, Copy)]
-pub(crate) struct FriendContextMenuRow(usize);
-
-#[derive(Component)]
-pub(crate) struct FriendPromptRoot;
-
-#[derive(Component)]
-pub(crate) struct FriendPromptTitle;
-
-#[derive(Component)]
-pub(crate) struct FriendPromptInput;
-
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FriendPromptBtn {
-    Ok,
-    Cancel,
-}
-
 fn s(v: f32) -> f32 {
     (v * SCALE).round()
 }
@@ -789,6 +803,7 @@ pub fn spawn_friend_ui(commands: &mut Commands, files: &Files, images: &mut Asse
             GlobalZIndex(PANEL_LAYER),
             UiBlocker,
             UiSurface::new(UiSurfaceKind::FriendPanel, PANEL_LAYER),
+            UiWindow::new(FRIEND_WINDOW_ID, UiSurfaceKind::FriendPanel, PANEL_LAYER),
             FriendPanelRoot,
         ))
         .with_children(|root| {
@@ -1018,190 +1033,30 @@ pub fn spawn_friend_ui(commands: &mut Commands, files: &Files, images: &mut Asse
                 }
             });
         });
-
-    // 3. Right-click Context Menu (SHXT `dan_xuat_thuyet_minh_van_tu.ini` `[Menu]` emerald-green style).
-    commands
-        .spawn((
-            Node {
-                display: Display::None,
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                min_width: Val::Px(148.0),
-                padding: UiRect::all(Val::Px(3.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(1.0),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 30.0 / 255.0, 19.0 / 255.0, 0.90)),
-            BorderColor::all(Color::BLACK),
-            GlobalZIndex(UiLayer::POPUP),
-            UiBlocker,
-            UiSurface::new(UiSurfaceKind::FriendPopup, UiLayer::POPUP),
-            FriendContextMenuRoot,
-        ))
-        .with_children(|menu| {
-            for i in 0..11 {
-                menu.spawn((
-                    Node {
-                        display: Display::None,
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    BitmapText {
-                        text: String::new(),
-                        size: UiFont::SM,
-                        color: COLOR_WHISPER_NAME,
-                        ..default()
-                    },
-                    FriendContextMenuRow(i),
-                ));
-            }
-        });
-
-    // 4. Inline Text Input Prompt (Add Friend / Add Blacklist / New Group / Rename Group).
-    commands
-        .spawn((
-            Node {
-                display: Display::None,
-                position_type: PositionType::Absolute,
-                left: Val::Percent(50.0),
-                top: Val::Px(210.0),
-                margin: UiRect::left(Val::Px(-145.0)),
-                width: Val::Px(290.0),
-                padding: UiRect::all(Val::Px(10.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
-            },
-            BackgroundColor(PANEL_BG),
-            BorderColor::all(BORDER_GOLD),
-            GlobalZIndex(UiLayer::POPUP),
-            UiBlocker,
-            UiSurface::new(UiSurfaceKind::FriendPopup, UiLayer::POPUP),
-            FriendPromptRoot,
-        ))
-        .with_children(|p| {
-            p.spawn((
-                BitmapText {
-                    text: String::new(),
-                    size: UiFont::SM,
-                    color: COLOR_UNIT_SEL,
-                    ..default()
-                },
-                FriendPromptTitle,
-            ));
-            p.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(24.0),
-                    padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    align_items: AlignItems::Center,
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.02, 0.02, 0.02, 0.95)),
-                BorderColor::all(BORDER_GOLD),
-                BitmapText {
-                    text: String::new(),
-                    size: UiFont::SM,
-                    color: COLOR_SELECTED,
-                    ..default()
-                },
-                FriendPromptInput,
-            ));
-            p.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceAround,
-                ..default()
-            })
-            .with_children(|row| {
-                for (btn, label) in [(FriendPromptBtn::Ok, "Đồng ý"), (FriendPromptBtn::Cancel, "Hủy")] {
-                    row.spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(14.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.16, 0.14, 0.10, 0.95)),
-                        BorderColor::all(BORDER_GOLD),
-                        BitmapText {
-                            text: label.into(),
-                            size: UiFont::SM,
-                            color: COLOR_UNIT_TEXT,
-                            ..default()
-                        },
-                        btn,
-                    ));
-                }
-            });
-        });
 }
 
 // ---------------------------------------------------------------------------
 // Update (Input & Hotkey) + Sync (Rendering)
 // ---------------------------------------------------------------------------
 
-fn context_menu_items(state: &FriendState) -> Vec<(String, ContextAction)> {
-    let Some(menu) = &state.context_menu else {
-        return Vec::new();
-    };
-    match menu {
-        FriendContextMenu::Member { name, unit, .. } => {
-            let mut items = vec![("Gửi tin tức".into(), ContextAction::Whisper(name.clone()))];
-            if let Some(cmd) = FriendState::delete_command_for(*unit, name) {
-                items.push(("Lược bỏ".into(), ContextAction::SendCmd(cmd)));
-            }
-            if *unit == FriendUnit::Friend {
-                items.push((
-                    "Di động đến nhóm khác".into(),
-                    ContextAction::OpenMoveGroup(name.clone()),
-                ));
-            }
-            items
-        }
-        FriendContextMenu::Group { group, .. } => {
-            let mut items = vec![("Nhóm mới lập".into(), ContextAction::OpenPrompt(PromptKind::NewGroup))];
-            if group != DEFAULT_FRIEND_GROUP {
-                items.push((
-                    "Nhóm trùng tên".into(),
-                    ContextAction::OpenPrompt(PromptKind::RenameGroup { old_name: group.clone() }),
-                ));
-                items.push((
-                    "Lược bỏ nhóm".into(),
-                    ContextAction::SendCmd(format!("friend_group_delete {}", wire_token(group))),
-                ));
-            }
-            items
-        }
-        FriendContextMenu::MoveGroup { friend, .. } => {
-            let mut targets = vec![DEFAULT_FRIEND_GROUP.to_string()];
-            for g in &state.groups {
-                if !targets.contains(g) {
-                    targets.push(g.clone());
-                }
-            }
-            targets
-                .into_iter()
-                .map(|grp| {
-                    let cmd = format!("friend_move {} {}", wire_token(friend), wire_token(&grp));
-                    (format!("-> {grp}"), ContextAction::SendCmd(cmd))
-                })
-                .collect()
-        }
+fn build_member_context_items(unit: FriendUnit, name: &str) -> Vec<ContextMenuItem> {
+    let mut items = vec![ContextMenuItem::new("whisper", "Gửi tin tức")];
+    if FriendState::delete_command_for(unit, name).is_some() {
+        items.push(ContextMenuItem::new("delete", "Lược bỏ"));
     }
+    if unit == FriendUnit::Friend {
+        items.push(ContextMenuItem::new("move_group", "Di động đến nhóm khác"));
+    }
+    items
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ContextAction {
-    Whisper(String),
-    SendCmd(String),
-    OpenMoveGroup(String),
-    OpenPrompt(PromptKind),
+fn build_group_context_items(group: &str) -> Vec<ContextMenuItem> {
+    let mut items = vec![ContextMenuItem::new("new_group", "Nhóm mới lập")];
+    if group != DEFAULT_FRIEND_GROUP {
+        items.push(ContextMenuItem::new("rename_group", "Nhóm trùng tên"));
+        items.push(ContextMenuItem::new("delete_group", "Lược bỏ nhóm"));
+    }
+    items
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1212,8 +1067,16 @@ pub struct FriendInputQueries<'w, 's> {
     btn_q: Query<'w, 's, (&'static FriendPanelBtn, &'static ComputedNode, &'static UiGlobalTransform)>,
     scroll_track_q: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<FriendScrollTrack>>,
     inv_btn_q: Query<'w, 's, (&'static FriendInviteBtn, &'static ComputedNode, &'static UiGlobalTransform)>,
-    ctx_row_q: Query<'w, 's, (&'static FriendContextMenuRow, &'static ComputedNode, &'static UiGlobalTransform)>,
-    prompt_btn_q: Query<'w, 's, (&'static FriendPromptBtn, &'static ComputedNode, &'static UiGlobalTransform)>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FriendKitParams<'w, 's> {
+    prompt_results: MessageReader<'w, 's, ModalPromptResult>,
+    ctx_selected: MessageReader<'w, 's, ContextMenuSelected>,
+    win_closed: MessageReader<'w, 's, UiWindowClosed>,
+    kb_focus: Res<'w, UiKeyboardFocus>,
+    modal: ResMut<'w, ModalPromptState>,
+    ctx_menu: ResMut<'w, ContextMenuState>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1222,7 +1085,7 @@ pub fn update_friend_ui(
     hotkeys: crate::hotkeys::Hotkeys,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
-    mut kb: MessageReader<KeyboardInput>,
+    mut kit: FriendKitParams,
     mut pointer: ResMut<UiPointerState>,
     metrics: Res<UiLayoutMetrics>,
     net: Res<Net>,
@@ -1233,144 +1096,145 @@ pub fn update_friend_ui(
     q: FriendInputQueries,
 ) {
     if !f.in_game {
-        kb.clear();
         wheel.clear();
+        kit.prompt_results.clear();
+        kit.ctx_selected.clear();
+        kit.win_closed.clear();
         return;
+    }
+
+    for ev in kit.win_closed.read() {
+        if ev.id == FRIEND_WINDOW_ID {
+            state.open = false;
+            state.pending_context = None;
+            kit.ctx_menu.close();
+        }
+    }
+
+    // Consume shared `ui_kit::ModalPrompt` results.
+    for ev in kit.prompt_results.read() {
+        if ev.tag == FRIEND_PROMPT_TAG {
+            if let Some(kind) = state.pending_prompt.take() {
+                if let Some(PromptValue::Text(draft)) = &ev.value {
+                    let prompt = FriendTextPrompt {
+                        kind,
+                        draft: draft.clone(),
+                    };
+                    if let Some(cmd) = prompt.build_command() {
+                        let _ = net.tx.send(cmd);
+                    }
+                }
+            }
+        }
+    }
+
+    // Consume shared `ui_kit::ContextMenu` selections.
+    for ev in kit.ctx_selected.read() {
+        if ev.tag != FRIEND_CTX_TAG {
+            continue;
+        }
+        let Some(target) = state.pending_context.take() else {
+            continue;
+        };
+        match target {
+            FriendContextTarget::Member { name, unit, pos } => match ev.item_id {
+                "whisper" => chat.prefill_whisper(&name),
+                "delete" => {
+                    if let Some(cmd) = FriendState::delete_command_for(unit, &name) {
+                        let _ = net.tx.send(cmd);
+                    }
+                }
+                "move_group" => {
+                    let mut targets = vec![DEFAULT_FRIEND_GROUP.to_string()];
+                    for g in &state.groups {
+                        if !targets.contains(g) {
+                            targets.push(g.clone());
+                        }
+                    }
+                    let items: Vec<ContextMenuItem> = targets
+                        .iter()
+                        .enumerate()
+                        .take(MOVE_GROUP_IDS.len())
+                        .map(|(i, grp)| ContextMenuItem::new(MOVE_GROUP_IDS[i], format!("-> {grp}")))
+                        .collect();
+                    state.pending_context = Some(FriendContextTarget::MoveGroup {
+                        friend: name,
+                        targets,
+                    });
+                    kit.ctx_menu.open(FRIEND_CTX_TAG, pos, items);
+                }
+                _ => {}
+            },
+            FriendContextTarget::Group { group } => match ev.item_id {
+                "new_group" => state.open_text_prompt(PromptKind::NewGroup, &mut kit.modal),
+                "rename_group" => {
+                    state.open_text_prompt(PromptKind::RenameGroup { old_name: group }, &mut kit.modal);
+                }
+                "delete_group" => {
+                    let _ = net.tx.send(format!("friend_group_delete {}", wire_token(&group)));
+                }
+                _ => {}
+            },
+            FriendContextTarget::MoveGroup { friend, targets } => {
+                if let Some(idx) = MOVE_GROUP_IDS.iter().position(|id| *id == ev.item_id) {
+                    if let Some(grp) = targets.get(idx) {
+                        let _ = net.tx.send(format!(
+                            "friend_move {} {}",
+                            wire_token(&friend),
+                            wire_token(grp)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if !kit.ctx_menu.is_open() {
+        state.pending_context = None;
     }
 
     // Toggle F6 or HUD `"Friend"` button.
     let hud_toggle = std::mem::take(&mut actions.toggle_friends);
-    let key_toggle = !chat.typing
-        && !state.blocks_keyboard()
+    let key_toggle = !kit.kb_focus.is_blocked()
         && pointer.active_modal.is_none()
         && hotkeys.pressed(crate::hotkeys::HotkeyAction::ToggleFriends);
     if hud_toggle || key_toggle {
         state.open = !state.open;
-        state.context_menu = None;
+        state.pending_context = None;
+        kit.ctx_menu.close();
         audio.play_ui(UiSound::WndOpenClose);
         if state.open && !state.synced {
             let _ = net.tx.send("friend_list".into());
         }
     }
 
-    // Keyboard input for inline text prompt.
-    if state.text_prompt.is_some() {
-        for ev in kb.read().filter(|e| e.state.is_pressed()) {
-            match &ev.logical_key {
-                Key::Enter => {
-                    if let Some(cmd) = state.text_prompt.as_ref().and_then(FriendTextPrompt::build_command) {
-                        let _ = net.tx.send(cmd);
-                    }
-                    state.text_prompt = None;
-                }
-                Key::Backspace => {
-                    if let Some(p) = state.text_prompt.as_mut() {
-                        p.draft.pop();
-                    }
-                }
-                _ => {
-                    if let Some(p) = state.text_prompt.as_mut() {
-                        for ch in ev.text.iter().flat_map(|t| t.chars()).filter(|c| !c.is_control()) {
-                            if p.draft.chars().count() < 31 {
-                                p.draft.push(ch);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        kb.clear();
-    }
-
     let left_rel = mouse.just_released(MouseButton::Left);
     let right_rel = mouse.just_released(MouseButton::Right);
     let phys_cursor = pointer.cursor_phys;
 
-    // 1. Handle popups (Invite / Context Menu / Prompt) at `UiSurfaceKind::FriendPopup`.
+    // 1. Handle incoming invite popup at `UiSurfaceKind::FriendPopup`.
     if left_rel && pointer.allows_left(UiSurfaceKind::FriendPopup) {
-        if let Some(pt) = phys_cursor {
-            if let Some(req) = state.pending_invites.front().cloned() {
-                for (btn, cn, tf) in &q.inv_btn_q {
-                    if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
-                        pointer.consume_left();
-                        state.pending_invites.pop_front();
-                        match btn {
-                            FriendInviteBtn::Accept => {
-                                let _ = net.tx.send(format!("friend_accept {}", wire_token(&req)));
-                            }
-                            FriendInviteBtn::Refuse => {
-                                let _ = net.tx.send(format!("friend_refuse {}", wire_token(&req)));
-                            }
-                            FriendInviteBtn::Ignore => {}
+        if let Some(req) = state.pending_invites.front().cloned() {
+            for (btn, cn, tf) in &q.inv_btn_q {
+                if hit_test_opt(phys_cursor, cn, tf) {
+                    pointer.consume_left();
+                    state.pending_invites.pop_front();
+                    match btn {
+                        FriendInviteBtn::Accept => {
+                            let _ = net.tx.send(format!("friend_accept {}", wire_token(&req)));
                         }
-                        audio.play_ui(UiSound::OverOutgameBtn);
-                        return;
-                    }
-                }
-            }
-            if state.text_prompt.is_some() {
-                for (btn, cn, tf) in &q.prompt_btn_q {
-                    if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
-                        pointer.consume_left();
-                        if *btn == FriendPromptBtn::Ok {
-                            if let Some(cmd) = state.text_prompt.as_ref().and_then(FriendTextPrompt::build_command) {
-                                let _ = net.tx.send(cmd);
-                            }
+                        FriendInviteBtn::Refuse => {
+                            let _ = net.tx.send(format!("friend_refuse {}", wire_token(&req)));
                         }
-                        state.text_prompt = None;
-                        audio.play_ui(UiSound::OverOutgameBtn);
-                        return;
+                        FriendInviteBtn::Ignore => {}
                     }
-                }
-            }
-            if state.context_menu.is_some() {
-                let items = context_menu_items(&state);
-                for (row, cn, tf) in &q.ctx_row_q {
-                    if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
-                        if let Some((_, act)) = items.get(row.0) {
-                            pointer.consume_left();
-                            let pos = match &state.context_menu {
-                                Some(FriendContextMenu::Member { pos, .. })
-                                | Some(FriendContextMenu::Group { pos, .. })
-                                | Some(FriendContextMenu::MoveGroup { pos, .. }) => *pos,
-                                None => Vec2::ZERO,
-                            };
-                            match act.clone() {
-                                ContextAction::Whisper(name) => {
-                                    state.context_menu = None;
-                                    chat.prefill_whisper(&name);
-                                }
-                                ContextAction::SendCmd(cmd) => {
-                                    state.context_menu = None;
-                                    let _ = net.tx.send(cmd);
-                                }
-                                ContextAction::OpenMoveGroup(friend) => {
-                                    state.context_menu = Some(FriendContextMenu::MoveGroup { friend, pos });
-                                }
-                                ContextAction::OpenPrompt(kind) => {
-                                    state.context_menu = None;
-                                    state.text_prompt = Some(FriendTextPrompt {
-                                        kind,
-                                        draft: String::new(),
-                                    });
-                                }
-                            }
-                            audio.play_ui(UiSound::OverOutgameBtn);
-                            return;
-                        }
-                    }
+                    audio.play_ui(UiSound::OverOutgameBtn);
+                    return;
                 }
             }
         }
     }
 
-    // Dismiss context menu on click elsewhere.
-    if (left_rel || right_rel) && state.context_menu.is_some() && !pointer.allows(UiSurfaceKind::FriendPopup) {
-        state.context_menu = None;
-    }
-
-    // 3. Main Friend panel interactions.
+    // 2. Main Friend panel interactions.
     if !state.open {
         state.scroll_dragging = false;
         wheel.clear();
@@ -1383,7 +1247,10 @@ pub fn update_friend_ui(
     }
     if let Some(pt) = phys_cursor {
         if mouse.just_pressed(MouseButton::Left) && pointer.allows(UiSurfaceKind::FriendPanel) {
-            if q.scroll_track_q.iter().any(|(cn, tf)| cn.size.x > 0.0 && cn.contains_point(*tf, pt)) {
+            if q.scroll_track_q
+                .iter()
+                .any(|(cn, tf)| hit_test_opt(phys_cursor, cn, tf))
+            {
                 state.scroll_dragging = true;
             }
         }
@@ -1391,12 +1258,14 @@ pub fn update_friend_ui(
             if let Some((cn, tf)) = q.scroll_track_q.iter().next() {
                 let track_h = cn.size.y.max(1.0);
                 let top_y = tf.translation.y - track_h * 0.5;
-                let max_scroll = state.visible_rows().len().saturating_sub(VISIBLE_ROWS);
+                let total = state.visible_rows().len();
+                state.list.set_total(total);
+                let max_scroll = state.list.max_offset();
                 if max_scroll > 0 {
                     let frac = ((pt.y - top_y) / track_h).clamp(0.0, 1.0);
-                    state.scroll = (frac * max_scroll as f32).round() as usize;
+                    state.list.offset = (frac * max_scroll as f32).round() as usize;
                 } else {
-                    state.scroll = 0;
+                    state.list.offset = 0;
                 }
             }
             if left_rel {
@@ -1407,41 +1276,37 @@ pub fn update_friend_ui(
         }
     }
 
-    let notches: f32 = wheel
-        .read()
-        .map(|w| if w.unit == MouseScrollUnit::Line { w.y } else { w.y / 20.0 })
-        .sum();
+    let notches = wheel_line_delta(&mut wheel);
     if notches != 0.0 && pointer.allows(UiSurfaceKind::FriendPanel) {
-        if let Some(pt) = phys_cursor {
-            if q.panel_q.iter().any(|(cn, tf)| cn.contains_point(*tf, pt)) {
-                state.scroll_by(if notches > 0.0 { -1 } else { 1 });
-            }
+        if q.panel_q.iter().any(|(cn, tf)| hit_test_opt(phys_cursor, cn, tf)) {
+            let total = state.visible_rows().len();
+            state.list.set_total(total);
+            state.list.scroll_wheel(notches);
         }
     }
 
     if !pointer.allows(UiSurfaceKind::FriendPanel) {
         return;
     }
-    let Some(pt) = phys_cursor else {
-        return;
-    };
 
     if left_rel && pointer.allows_left(UiSurfaceKind::FriendPanel) {
         for (tab, cn, tf) in &q.unit_q {
-            if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
+            if hit_test_opt(phys_cursor, cn, tf) {
                 pointer.consume_left();
                 state.select_unit(tab.0);
+                kit.ctx_menu.close();
                 audio.play_ui(UiSound::OverOutgameBtn);
                 return;
             }
         }
         for (btn, cn, tf) in &q.btn_q {
-            if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
+            if hit_test_opt(phys_cursor, cn, tf) {
                 pointer.consume_left();
                 match btn {
                     FriendPanelBtn::Close => {
                         state.open = false;
-                        state.context_menu = None;
+                        state.pending_context = None;
+                        kit.ctx_menu.close();
                         audio.play_ui(UiSound::WndOpenClose);
                     }
                     FriendPanelBtn::ScrollUp => {
@@ -1464,10 +1329,7 @@ pub fn update_friend_ui(
                         } else {
                             PromptKind::AddFriend
                         };
-                        state.text_prompt = Some(FriendTextPrompt {
-                            kind,
-                            draft: String::new(),
-                        });
+                        state.open_text_prompt(kind, &mut kit.modal);
                         audio.play_ui(UiSound::WndOpenClose);
                     }
                 }
@@ -1476,9 +1338,10 @@ pub fn update_friend_ui(
         }
 
         let rows = state.visible_rows();
+        state.list.set_total(rows.len());
         for (slot, cn, tf) in &q.row_q {
-            if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
-                if let Some(entry) = rows.get(state.scroll + slot.0) {
+            if hit_test_opt(phys_cursor, cn, tf) {
+                if let Some(entry) = rows.get(state.list.offset + slot.0) {
                     pointer.consume_left();
                     match entry {
                         ListRow::Group { name, .. } => {
@@ -1503,31 +1366,30 @@ pub fn update_friend_ui(
 
     if right_rel && pointer.allows_right(UiSurfaceKind::FriendPanel) {
         let rows = state.visible_rows();
+        state.list.set_total(rows.len());
         let logical = pointer
             .cursor_logical
             .unwrap_or(Vec2::new(metrics.win_w * 0.5, metrics.win_h * 0.5));
-        let menu_pos = Vec2::new(
-            logical.x.min((metrics.win_w - 165.0).max(4.0)),
-            logical.y.min((metrics.win_h - 120.0).max(4.0)),
-        );
         for (slot, cn, tf) in &q.row_q {
-            if cn.size.x > 0.0 && cn.contains_point(*tf, pt) {
-                if let Some(entry) = rows.get(state.scroll + slot.0) {
+            if hit_test_opt(phys_cursor, cn, tf) {
+                if let Some(entry) = rows.get(state.list.offset + slot.0) {
                     pointer.consume_right();
                     match entry {
                         ListRow::Group { name, .. } => {
-                            state.context_menu = Some(FriendContextMenu::Group {
-                                group: name.clone(),
-                                pos: menu_pos,
-                            });
+                            let items = build_group_context_items(name);
+                            state.pending_context =
+                                Some(FriendContextTarget::Group { group: name.clone() });
+                            kit.ctx_menu.open(FRIEND_CTX_TAG, logical, items);
                         }
                         ListRow::Member { name, unit, .. } => {
                             state.selected = Some(name.clone());
-                            state.context_menu = Some(FriendContextMenu::Member {
+                            let items = build_member_context_items(*unit, name);
+                            state.pending_context = Some(FriendContextTarget::Member {
                                 name: name.clone(),
                                 unit: *unit,
-                                pos: menu_pos,
+                                pos: logical,
                             });
+                            kit.ctx_menu.open(FRIEND_CTX_TAG, logical, items);
                         }
                     }
                     audio.play_ui(UiSound::OverOutgameBtn);
@@ -1543,7 +1405,7 @@ pub(crate) fn sync_friend_ui(
     f: Res<Form>,
     pointer: Res<UiPointerState>,
     state: Res<FriendState>,
-    mut panel_q: Query<&mut Node, (With<FriendPanelRoot>, Without<FriendScrollThumb>)>,
+    mut panel_q: Query<(&mut UiWindow, &mut Node), (With<FriendPanelRoot>, Without<FriendScrollThumb>)>,
     mut thumb_q: Query<&mut Node, (With<FriendScrollThumb>, Without<FriendPanelRoot>)>,
     mut unit_q: Query<
         (&FriendUnitTab, &ComputedNode, &UiGlobalTransform, &mut BitmapText),
@@ -1560,20 +1422,20 @@ pub(crate) fn sync_friend_ui(
     >,
 ) {
     let phys_cursor = pointer.cursor_phys;
+    let open = f.in_game && state.open;
 
-    for mut node in &mut panel_q {
-        node.display = if f.in_game && state.open {
-            Display::Flex
-        } else {
-            Display::None
-        };
+    for (mut win, mut node) in &mut panel_q {
+        if win.open != open {
+            win.open = open;
+        }
+        node.display = if open { Display::Flex } else { Display::None };
     }
 
-    if f.in_game && state.open {
+    if open {
         let allow_panel_hover = pointer.allows(UiSurfaceKind::FriendPanel);
         for (tab, cn, tf, mut txt) in &mut unit_q {
             let sel = state.active_unit == tab.0;
-            let hot = allow_panel_hover && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
+            let hot = allow_panel_hover && hit_test_opt(phys_cursor, cn, tf);
             txt.color = if sel {
                 COLOR_UNIT_SEL
             } else if hot {
@@ -1589,7 +1451,7 @@ pub(crate) fn sync_friend_ui(
         }
 
         for (btn, frames, cn, tf, mut img) in &mut btn_q {
-            let hot = allow_panel_hover && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
+            let hot = allow_panel_hover && hit_test_opt(phys_cursor, cn, tf);
             let frame_idx = match btn {
                 FriendPanelBtn::Invisible => usize::from(state.invisible),
                 _ => if hot && frames.0.len() > 2 { 2 } else { 0 },
@@ -1600,14 +1462,16 @@ pub(crate) fn sync_friend_ui(
         }
 
         let rows = state.visible_rows();
-        let max_scroll = rows.len().saturating_sub(VISIBLE_ROWS);
+        let mut list = state.list.clone();
+        list.set_total(rows.len());
+        let max_scroll = list.max_offset();
         let track_inner_h = (s(TAIL_Y) - s(TOP_H) - 6.0).max(1.0);
         let thumb_h = s(SCROLL_THUMB_H).min(track_inner_h);
         let travel = (track_inner_h - thumb_h).max(0.0);
         let thumb_top = if max_scroll == 0 {
             0.0
         } else {
-            ((state.scroll.min(max_scroll) as f32 / max_scroll as f32) * travel).round()
+            ((list.offset as f32 / max_scroll as f32) * travel).round()
         };
         for mut tn in &mut thumb_q {
             tn.top = Val::Px(thumb_top);
@@ -1616,11 +1480,11 @@ pub(crate) fn sync_friend_ui(
 
         let mut hovered_slot = None;
         for (bg_slot, cn, tf, mut bg, mut img) in &mut row_bg_q {
-            let hot = allow_panel_hover && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
+            let hot = allow_panel_hover && hit_test_opt(phys_cursor, cn, tf);
             if hot {
                 hovered_slot = Some(bg_slot.0);
             }
-            match rows.get(state.scroll + bg_slot.0) {
+            match rows.get(list.offset + bg_slot.0) {
                 Some(ListRow::Group { .. }) => {
                     img.color = Color::WHITE;
                     bg.0 = Color::NONE;
@@ -1641,7 +1505,7 @@ pub(crate) fn sync_friend_ui(
         }
         for (slot, mut txt) in &mut row_txt_q {
             let hot = hovered_slot == Some(slot.0);
-            match rows.get(state.scroll + slot.0) {
+            match rows.get(list.offset + slot.0) {
                 Some(ListRow::Group {
                     name,
                     online_count,
@@ -1675,80 +1539,13 @@ pub(crate) fn sync_friend_ui(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sync_friend_overlays(
     f: Res<Form>,
-    pointer: Res<UiPointerState>,
     state: Res<FriendState>,
-    mut invite_root_q: Query<
-        &mut Node,
-        (
-            With<FriendInviteRoot>,
-            Without<FriendContextMenuRoot>,
-            Without<FriendContextMenuRow>,
-            Without<FriendPromptRoot>,
-        ),
-    >,
-    mut invite_txt_q: Query<
-        &mut BitmapText,
-        (
-            With<FriendInviteText>,
-            Without<FriendContextMenuRow>,
-            Without<FriendPromptTitle>,
-            Without<FriendPromptInput>,
-        ),
-    >,
-    mut ctx_root_q: Query<
-        &mut Node,
-        (
-            With<FriendContextMenuRoot>,
-            Without<FriendInviteRoot>,
-            Without<FriendContextMenuRow>,
-            Without<FriendPromptRoot>,
-        ),
-    >,
-    mut ctx_row_q: Query<
-        (&FriendContextMenuRow, &ComputedNode, &UiGlobalTransform, &mut Node, &mut BitmapText, &mut BackgroundColor),
-        (
-            Without<FriendInviteRoot>,
-            Without<FriendContextMenuRoot>,
-            Without<FriendPromptRoot>,
-            Without<FriendInviteText>,
-            Without<FriendPromptTitle>,
-            Without<FriendPromptInput>,
-        ),
-    >,
-    mut prompt_root_q: Query<
-        &mut Node,
-        (
-            With<FriendPromptRoot>,
-            Without<FriendInviteRoot>,
-            Without<FriendContextMenuRoot>,
-            Without<FriendContextMenuRow>,
-        ),
-    >,
-    mut prompt_title_q: Query<
-        &mut BitmapText,
-        (
-            With<FriendPromptTitle>,
-            Without<FriendInviteText>,
-            Without<FriendContextMenuRow>,
-            Without<FriendPromptInput>,
-        ),
-    >,
-    mut prompt_input_q: Query<
-        &mut BitmapText,
-        (
-            With<FriendPromptInput>,
-            Without<FriendInviteText>,
-            Without<FriendContextMenuRow>,
-            Without<FriendPromptTitle>,
-        ),
-    >,
+    mut invite_root_q: Query<&mut Node, With<FriendInviteRoot>>,
+    mut invite_txt_q: Query<&mut BitmapText, With<FriendInviteText>>,
 ) {
-    let phys_cursor = pointer.cursor_phys;
-
-    // Incoming Friend Invite Prompt.
+    // Incoming Friend Invite Prompt (context menu & text prompt are rendered by `ui_kit`).
     let show_invite = f.in_game && !state.pending_invites.is_empty();
     for mut node in &mut invite_root_q {
         node.display = if show_invite { Display::Flex } else { Display::None };
@@ -1756,48 +1553,6 @@ pub(crate) fn sync_friend_overlays(
     if let Some(req) = state.pending_invites.front() {
         for mut txt in &mut invite_txt_q {
             txt.text = format!("{req} hy vọng cùng với Bạn trở thành hảo hữu");
-        }
-    }
-
-    // Context Menu.
-    let ctx_items = if f.in_game { context_menu_items(&state) } else { Vec::new() };
-    let show_ctx = !ctx_items.is_empty();
-    for mut node in &mut ctx_root_q {
-        node.display = if show_ctx { Display::Flex } else { Display::None };
-        if let Some(
-            FriendContextMenu::Member { pos, .. }
-            | FriendContextMenu::Group { pos, .. }
-            | FriendContextMenu::MoveGroup { pos, .. },
-        ) = &state.context_menu
-        {
-            node.left = Val::Px(pos.x);
-            node.top = Val::Px(pos.y);
-        }
-    }
-    let allow_popup_hover = pointer.allows(UiSurfaceKind::FriendPopup);
-    for (row, cn, tf, mut node, mut txt, mut bg) in &mut ctx_row_q {
-        if let Some((label, _)) = ctx_items.get(row.0) {
-            node.display = Display::Flex;
-            txt.text = label.clone();
-            let hot = allow_popup_hover && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
-            bg.0 = if hot { HOVER_BG } else { Color::NONE };
-            txt.color = if hot { COLOR_UNIT_SEL } else { COLOR_UNIT_TEXT };
-        } else {
-            node.display = Display::None;
-        }
-    }
-
-    // Inline Text Prompt.
-    let show_prompt = f.in_game && state.text_prompt.is_some();
-    for mut node in &mut prompt_root_q {
-        node.display = if show_prompt { Display::Flex } else { Display::None };
-    }
-    if let Some(prompt) = &state.text_prompt {
-        for mut t in &mut prompt_title_q {
-            t.text = prompt.title();
-        }
-        for mut i in &mut prompt_input_q {
-            i.text = format!("{}_", prompt.draft);
         }
     }
 }
@@ -1913,7 +1668,7 @@ mod tests {
         chat.prefill_whisper("Bob");
         assert_eq!(chat.draft, "/Bob ");
         assert!(chat.typing);
-        assert!(!st.blocks_keyboard());
+        assert!(st.pending_prompt.is_none());
     }
 
     #[test]

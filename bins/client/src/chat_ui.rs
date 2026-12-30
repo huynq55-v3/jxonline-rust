@@ -1287,7 +1287,7 @@ pub fn update_chat_ui(
     res: ChatUiRes,
     mut chat: ResMut<ChatState>,
     mut ui_pointer: ResMut<UiPointerState>,
-    friend: Res<crate::friend_ui::FriendState>,
+    kb_focus: Option<Res<crate::ui_kit::UiKeyboardFocus>>,
     mut inv: ResMut<crate::inv_ui::InventoryState>,
     mut team: ResMut<crate::team_ui::TeamState>,
 ) {
@@ -1449,7 +1449,7 @@ pub fn update_chat_ui(
     if dialog.open
         || minimap.blocks_keyboard()
         || p0.blocks_keyboard()
-        || friend.blocks_keyboard()
+        || kb_focus.as_deref().is_some_and(|k| k.owner().is_some())
         || ui_pointer.active_modal.is_some()
     {
         kb.clear();

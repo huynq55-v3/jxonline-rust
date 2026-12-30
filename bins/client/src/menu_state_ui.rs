@@ -7,17 +7,18 @@
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::ButtonState;
 use bevy::prelude::*;
 
-use crate::bitmap_font::BitmapText;
 use crate::chat_ui::ChatState;
 use crate::files::Files;
 use crate::hud_ui::PlayerStats;
 use crate::ui::load_spr_frames;
-use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
+use crate::ui_kit::{
+    truncate_utf8_bytes, ModalPromptResult, ModalPromptState, PromptValue, TextField,
+};
 use crate::{fnv1a_acct, Form, Net, Player, RemotePlayerMark};
+
+pub const TRADE_BANNER_PROMPT_TAG: &str = "trade_banner";
 
 pub const MENU_STATE_NORMAL: u8 = 0;
 pub const MENU_STATE_TEAM_OPEN: u8 = 1;
@@ -68,23 +69,21 @@ pub struct MenuStates {
     pub self_state: u8,
     pub self_banner: String,
     pub others: HashMap<u32, (u8, String)>,
-    /// Open trade-banner input prompt (`#621`).
-    pub banner_prompt_open: bool,
-    pub banner_draft: String,
 }
 
 /// Truncate a trade banner cleanly on a UTF-8 character boundary to at most `255` bytes.
 pub fn truncate_banner(input: &str) -> String {
-    let cleaned = input.replace(['\r', '\n'], " ");
-    let trimmed = cleaned.trim();
-    if trimmed.len() <= 255 {
-        return trimmed.to_string();
+    truncate_utf8_bytes(input, 255)
+}
+
+/// Build the `trade_open [banner]` wire command from a user-entered banner string.
+pub fn trade_open_command(banner: &str) -> String {
+    let cleaned = truncate_banner(banner);
+    if cleaned.is_empty() {
+        "trade_open".to_string()
+    } else {
+        format!("trade_open {cleaned}")
     }
-    let mut end = 255;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    trimmed[..end].to_string()
 }
 
 impl MenuStates {
@@ -92,8 +91,6 @@ impl MenuStates {
         self.self_state = MENU_STATE_NORMAL;
         self.self_banner.clear();
         self.others.clear();
-        self.banner_prompt_open = false;
-        self.banner_draft.clear();
     }
 
     /// Consume `menu_state <player_id> <state> [banner]` lines.
@@ -140,240 +137,53 @@ impl MenuStates {
         }
     }
 
-    /// Open or toggle the trade-open banner prompt (`#621`).
+    /// Open or toggle the trade-open banner prompt via `ui_kit::ModalPrompt` (`#621`).
     /// Returns `Some("trade_close_flag")` when turning off an active trade-open flag.
-    pub fn toggle_trade_open_prompt(&mut self) -> Option<String> {
+    pub fn toggle_trade_open_prompt(&self, modal: &mut ModalPromptState) -> Option<String> {
         if self.self_state == MENU_STATE_TRADE_OPEN {
-            self.banner_prompt_open = false;
-            self.banner_draft.clear();
+            if modal
+                .active
+                .as_ref()
+                .is_some_and(|a| a.tag == TRADE_BANNER_PROMPT_TAG)
+            {
+                modal.cancel();
+            }
             return Some("trade_close_flag".to_string());
         }
-        self.banner_prompt_open = true;
-        self.banner_draft = self.self_banner.clone();
+        let prompt = modal.open_text(
+            TRADE_BANNER_PROMPT_TAG,
+            "Mở giao dịch - Nhập lời rao (tối đa 255 byte):",
+            TextField::new()
+                .with_max_bytes(255)
+                .with_initial(self.self_banner.clone()),
+        );
+        prompt.confirm_label = "Mở giao dịch".into();
         None
     }
-
-    /// Submit the banner draft (UTF-8 truncated to `<= 255` bytes) and produce `trade_open [banner]`.
-    pub fn submit_trade_banner(&mut self) -> String {
-        let banner = truncate_banner(&self.banner_draft);
-        self.banner_prompt_open = false;
-        self.banner_draft.clear();
-        if banner.is_empty() {
-            "trade_open".to_string()
-        } else {
-            format!("trade_open {banner}")
-        }
-    }
-
-    /// Cancel the open trade-banner prompt without changing server state.
-    pub fn cancel_trade_banner(&mut self) {
-        self.banner_prompt_open = false;
-        self.banner_draft.clear();
-    }
-
-    pub fn blocks_keyboard(&self) -> bool {
-        self.banner_prompt_open
-    }
-
-    /// Apply one keyboard event while the trade-banner prompt is open.
-    /// Returns `Some(cmd)` when `Enter` submits the banner.
-    pub fn edit_banner_key(&mut self, ev: &KeyboardInput) -> Option<String> {
-        if !self.banner_prompt_open || ev.state != ButtonState::Pressed {
-            return None;
-        }
-        match &ev.logical_key {
-            Key::Enter => Some(self.submit_trade_banner()),
-            Key::Backspace => {
-                self.banner_draft.pop();
-                None
-            }
-            Key::Space => {
-                if self.banner_draft.len() < 255 {
-                    self.banner_draft.push(' ');
-                }
-                None
-            }
-            Key::Character(s) => {
-                for ch in s.chars() {
-                    if !ch.is_control() && self.banner_draft.len() + ch.len_utf8() <= 255 {
-                        self.banner_draft.push(ch);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
 }
 
-#[derive(Component)]
-pub struct TradeBannerPromptRoot;
-
-#[derive(Component)]
-pub struct TradeBannerDraftText;
-
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum TradeBannerBtn {
-    Confirm,
-    Cancel,
-}
-
-const PROMPT_BG: Color = Color::srgba(0.08, 0.07, 0.05, 0.96);
-const PROMPT_BORDER: Color = Color::srgb_u8(168, 138, 82);
-const INPUT_BG: Color = Color::srgba(0.03, 0.03, 0.03, 0.92);
-const BTN_BG: Color = Color::srgb_u8(54, 44, 30);
-const BTN_HOVER: Color = Color::srgb_u8(84, 68, 44);
-
-/// Spawn the trade-open banner input modal (`#621`).
-pub fn spawn_trade_banner_prompt(commands: &mut Commands) {
-    commands
-        .spawn((
-            Node {
-                display: Display::None,
-                position_type: PositionType::Absolute,
-                left: Val::Percent(35.0),
-                top: Val::Percent(34.0),
-                width: Val::Px(320.0),
-                padding: UiRect::all(Val::Px(12.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            GlobalZIndex(UiLayer::POPUP + 2),
-            UiSurface::new(UiSurfaceKind::TradeBannerPrompt, UiLayer::POPUP + 2),
-            BackgroundColor(PROMPT_BG),
-            BorderColor::all(PROMPT_BORDER),
-            TradeBannerPromptRoot,
-        ))
-        .with_children(|root| {
-            root.spawn(BitmapText::label(
-                "Mở giao dịch - Nhập lời rao (tối đa 255 byte):",
-                12.0,
-                Color::srgb_u8(255, 232, 128),
-            ));
-            root.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    min_height: Val::Px(26.0),
-                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(INPUT_BG),
-                BorderColor::all(PROMPT_BORDER),
-            ))
-            .with_children(|box_node| {
-                box_node.spawn((
-                    BitmapText::label("", 12.0, Color::WHITE),
-                    TradeBannerDraftText,
-                ));
-            });
-            root.spawn(Node {
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::FlexEnd,
-                column_gap: Val::Px(8.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for (btn, title) in [
-                    (TradeBannerBtn::Confirm, "Mở giao dịch"),
-                    (TradeBannerBtn::Cancel, "Hủy"),
-                ] {
-                    row.spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BTN_BG),
-                        BorderColor::all(PROMPT_BORDER),
-                        btn,
-                    ))
-                    .with_children(|b| {
-                        b.spawn(BitmapText::label(title, 12.0, Color::srgb_u8(255, 250, 196)));
-                    });
-                }
-            });
-        });
-}
-
-/// Handle `/giaodich` toggle, keyboard input, and Confirm/Cancel clicks for the trade-banner prompt.
+/// Handle `/giaodich` toggle and `ui_kit::ModalPromptResult` for the trade-banner prompt.
 pub fn update_trade_banner_prompt(
     form: Res<Form>,
     net: Res<Net>,
-    pointer: Res<UiPointerState>,
-    mouse: Res<ButtonInput<MouseButton>>,
     mut chat: ResMut<ChatState>,
-    mut states: ResMut<MenuStates>,
-    mut keyboard: MessageReader<KeyboardInput>,
-    mut btn_q: Query<(&TradeBannerBtn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor)>,
+    states: Res<MenuStates>,
+    mut modal: ResMut<ModalPromptState>,
+    mut prompt_results: MessageReader<ModalPromptResult>,
 ) {
     if !form.in_game {
-        states.banner_prompt_open = false;
-        keyboard.clear();
+        prompt_results.clear();
         return;
     }
     if std::mem::take(&mut chat.trade_open_toggle) {
-        if let Some(cmd) = states.toggle_trade_open_prompt() {
+        if let Some(cmd) = states.toggle_trade_open_prompt(&mut modal) {
             let _ = net.tx.send(cmd);
         }
     }
-    if !states.banner_prompt_open {
-        keyboard.clear();
-        return;
-    }
-    for ev in keyboard.read() {
-        if let Some(cmd) = states.edit_banner_key(ev) {
-            let _ = net.tx.send(cmd);
-            return;
-        }
-    }
-    if !pointer.allows(UiSurfaceKind::TradeBannerPrompt) {
-        for (_, _, _, mut bg) in &mut btn_q {
-            bg.0 = BTN_BG;
-        }
-        return;
-    }
-    let cursor = pointer.cursor_phys;
-    let released = mouse.just_released(MouseButton::Left);
-    for (btn, node, tf, mut bg) in &mut btn_q {
-        let hot = cursor.is_some_and(|pt| node.size.x > 0.0 && node.contains_point(*tf, pt));
-        bg.0 = if hot { BTN_HOVER } else { BTN_BG };
-        if hot && released {
-            match btn {
-                TradeBannerBtn::Confirm => {
-                    let cmd = states.submit_trade_banner();
-                    let _ = net.tx.send(cmd);
-                }
-                TradeBannerBtn::Cancel => states.cancel_trade_banner(),
-            }
-            return;
-        }
-    }
-}
-
-/// Synchronize trade-banner prompt visibility and draft text with `MenuStates`.
-pub fn sync_trade_banner_prompt(
-    states: Res<MenuStates>,
-    mut root_q: Query<&mut Node, With<TradeBannerPromptRoot>>,
-    mut text_q: Query<&mut BitmapText, With<TradeBannerDraftText>>,
-) {
-    let display = if states.banner_prompt_open {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    for mut node in &mut root_q {
-        if node.display != display {
-            node.display = display;
-        }
-    }
-    if states.banner_prompt_open {
-        let shown = format!("{}_", states.banner_draft);
-        for mut txt in &mut text_q {
-            if txt.text != shown {
-                txt.text = shown.clone();
+    for res in prompt_results.read() {
+        if res.tag == TRADE_BANNER_PROMPT_TAG {
+            if let Some(PromptValue::Text(banner)) = &res.value {
+                let _ = net.tx.send(trade_open_command(banner));
             }
         }
     }
@@ -534,17 +344,30 @@ mod tests {
     #[test]
     fn trade_banner_prompt_toggle_submit_and_truncate_621() {
         let mut st = MenuStates::default();
-        assert_eq!(st.toggle_trade_open_prompt(), None);
-        assert!(st.banner_prompt_open);
+        let mut modal = ModalPromptState::default();
+        assert_eq!(st.toggle_trade_open_prompt(&mut modal), None);
+        assert!(modal.is_open());
+        assert_eq!(modal.active.as_ref().unwrap().tag, TRADE_BANNER_PROMPT_TAG);
 
-        st.banner_draft = "đ".repeat(200);
-        let cmd = st.submit_trade_banner();
+        if let Some(crate::ui_kit::PromptKind::Text { field, .. }) =
+            modal.active.as_mut().map(|a| &mut a.kind)
+        {
+            field.push_str(&"đ".repeat(200));
+        }
+        let (res, _) = modal.submit().unwrap();
+        let PromptValue::Text(banner) = res.value.unwrap() else {
+            panic!("expected text value");
+        };
+        let cmd = trade_open_command(&banner);
         assert!(cmd.starts_with("trade_open "));
         assert!(cmd.len() - "trade_open ".len() <= 255);
-        assert!(!st.banner_prompt_open);
+        assert!(!modal.is_open());
 
         st.self_state = MENU_STATE_TRADE_OPEN;
-        assert_eq!(st.toggle_trade_open_prompt().as_deref(), Some("trade_close_flag"));
+        assert_eq!(
+            st.toggle_trade_open_prompt(&mut modal).as_deref(),
+            Some("trade_close_flag")
+        );
     }
 
     #[cfg_attr(no_client_data, ignore = "cần data/client")]

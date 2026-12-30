@@ -7,11 +7,8 @@
 use bevy::prelude::*;
 
 use crate::chat_ui::ChatState;
-use crate::friend_ui::FriendState;
-use crate::menu_state_ui::MenuStates;
 use crate::minimap::MinimapState;
 use crate::p0_ui::P0State;
-use crate::tong_ui::TongState;
 
 /// Logical owner currently holding text/numeric keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,9 +17,7 @@ pub enum KeyboardFocusOwner {
     ModalPrompt,
     MinimapCoord,
     P0Input,
-    FriendPrompt,
     TongPrompt,
-    TradeBanner,
     Inline(Entity),
     Custom(&'static str),
 }
@@ -81,16 +76,10 @@ pub fn sync_keyboard_focus(
     chat: Option<Res<ChatState>>,
     minimap: Option<Res<MinimapState>>,
     p0: Option<Res<P0State>>,
-    friend: Option<Res<FriendState>>,
-    tong: Option<Res<TongState>>,
-    menu_states: Option<Res<MenuStates>>,
 ) {
     let legacy = chat.as_deref().is_some_and(|c| c.typing)
         || minimap.as_deref().is_some_and(|m| m.blocks_keyboard())
-        || p0.as_deref().is_some_and(|p| p.blocks_keyboard())
-        || friend.as_deref().is_some_and(|f| f.blocks_keyboard())
-        || tong.as_deref().is_some_and(|t| t.open && t.prompt.is_some())
-        || menu_states.as_deref().is_some_and(|m| m.blocks_keyboard());
+        || p0.as_deref().is_some_and(|p| p.blocks_keyboard());
     focus.set_legacy_blocked(legacy);
 }
 
@@ -128,18 +117,12 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<UiKeyboardFocus>();
         world.insert_resource(ChatState::welcome("JX"));
-        world.init_resource::<MenuStates>();
         let mut schedule = Schedule::default();
         schedule.add_systems(sync_keyboard_focus);
 
         schedule.run(&mut world);
         assert!(!world.resource::<UiKeyboardFocus>().is_blocked());
 
-        world.resource_mut::<MenuStates>().banner_prompt_open = true;
-        schedule.run(&mut world);
-        assert!(world.resource::<UiKeyboardFocus>().is_blocked());
-
-        world.resource_mut::<MenuStates>().banner_prompt_open = false;
         world.resource_mut::<ChatState>().typing = true;
         schedule.run(&mut world);
         assert!(world.resource::<UiKeyboardFocus>().is_blocked());

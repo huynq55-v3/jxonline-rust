@@ -12,14 +12,25 @@
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 use crate::bitmap_font::BitmapText;
 use crate::ui::{parse_ini, Rect4, Section};
+use crate::ui_kit::{
+    hit_test_opt, wheel_line_delta, InputOutcome, KeyboardFocusOwner, ModalPromptResult,
+    ModalPromptState, PromptValue, ScrollListState, TextField, UiKeyboardFocus, UiWindow,
+    UiWindowClosed,
+};
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::{Form, Net};
+
+pub const TONG_MAIN_WINDOW_ID: &str = "tong_main";
+pub const TONG_APPOINT_WINDOW_ID: &str = "tong_appoint";
+pub const TONG_CREATE_WINDOW_ID: &str = "tong_create";
+const TONG_APPLY_PROMPT_TAG: &str = "tong_apply";
+const TONG_CONFIRM_PROMPT_TAG: &str = "tong_confirm";
 
 const SCALE: f32 = 1.0;
 const ROWS: usize = 20;
@@ -89,7 +100,7 @@ pub(crate) enum Prompt {
     Confirm { text: String, command: String },
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct TongState {
     pub open: bool,
     pub(crate) prompt: Option<Prompt>,
@@ -98,8 +109,27 @@ pub struct TongState {
     tab: usize,
     selected: Option<String>,
     applicant: Option<String>,
-    left_scroll: usize,
-    right_scroll: usize,
+    left_list: ScrollListState,
+    right_list: ScrollListState,
+    /// Tracks whether `ModalPromptState` is currently synced for `Prompt::Apply` / `Prompt::Confirm`.
+    modal_dispatched: bool,
+}
+
+impl Default for TongState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            prompt: None,
+            guild: None,
+            building: None,
+            tab: 0,
+            selected: None,
+            applicant: None,
+            left_list: ScrollListState::new(ROWS),
+            right_list: ScrollListState::new(ROWS),
+            modal_dispatched: false,
+        }
+    }
 }
 
 fn wire_name(name: &str) -> Option<String> {
@@ -220,8 +250,8 @@ impl TongState {
     fn clear_selection(&mut self) {
         self.selected = None;
         self.applicant = None;
-        self.left_scroll = 0;
-        self.right_scroll = 0;
+        self.left_list.offset = 0;
+        self.right_list.offset = 0;
     }
     fn mine(&self, me: &str) -> Option<Rank> {
         self.guild
@@ -556,6 +586,7 @@ pub fn spawn_tong_ui(
             root_node(w, h),
             GlobalZIndex(UiLayer::POPUP),
             UiSurface::new(UiSurfaceKind::TongPanel, UiLayer::POPUP),
+            UiWindow::new(TONG_MAIN_WINDOW_ID, UiSurfaceKind::TongPanel, UiLayer::POPUP),
             Root(0),
         ))
         .with_children(|p| {
@@ -641,7 +672,9 @@ pub fn spawn_tong_ui(
         .spawn((
             root_node(mw, mh),
             GlobalZIndex(UiLayer::POPUP + 3),
-            UiSurface::new(UiSurfaceKind::TongModal, UiLayer::POPUP + 3),
+            UiSurface::new(UiSurfaceKind::KitWindow, UiLayer::POPUP + 3),
+            UiWindow::new(TONG_APPOINT_WINDOW_ID, UiSurfaceKind::KitWindow, UiLayer::POPUP + 3)
+                .modal(true),
             Root(1),
         ))
         .with_children(|p| {
@@ -657,13 +690,14 @@ pub fn spawn_tong_ui(
                 add_button(p, &appoint, files, images, 1, section, btn, label);
             }
         });
-    // Creation, application and confirmation use a separate prompt from the
-    // SHXT appointment window, which has its own rank controls.
+    // Creation modal (guild name + 3 camp choices); Apply & Confirm use shared `ui_kit::ModalPrompt`.
     commands
         .spawn((
             root_node(280.0, 165.0),
             GlobalZIndex(UiLayer::POPUP + 3),
-            UiSurface::new(UiSurfaceKind::TongModal, UiLayer::POPUP + 3),
+            UiSurface::new(UiSurfaceKind::KitWindow, UiLayer::POPUP + 3),
+            UiWindow::new(TONG_CREATE_WINDOW_ID, UiSurfaceKind::KitWindow, UiLayer::POPUP + 3)
+                .modal(true),
             Root(2),
             BackgroundColor(BG),
         ))
@@ -729,8 +763,12 @@ impl TongState {
         match root {
             0 => true,
             1 => matches!(self.prompt, Some(Prompt::Appoint { .. })),
-            _ => self.prompt.is_some() && !matches!(self.prompt, Some(Prompt::Appoint { .. })),
+            _ => matches!(self.prompt, Some(Prompt::Create { .. })),
         }
+    }
+
+    fn is_kit_modal_prompt(&self) -> bool {
+        matches!(self.prompt, Some(Prompt::Apply(_) | Prompt::Confirm { .. }))
     }
 
     fn button_visible(&self, root: u8, b: Button, me: &str, modal: bool) -> bool {
@@ -804,34 +842,19 @@ impl TongState {
     }
 
     fn edit(&mut self, key: &KeyboardInput) -> Option<String> {
-        if !key.state.is_pressed() {
+        let Some(Prompt::Create { name, .. }) = self.prompt.as_mut() else {
             return None;
-        }
-        if key.logical_key == Key::Enter {
-            return self.confirm();
-        }
-        let name = match self.prompt.as_mut()? {
-            Prompt::Create { name, .. } | Prompt::Apply(name) => name,
-            _ => return None,
         };
-        match &key.logical_key {
-            Key::Backspace => {
-                name.pop();
+        let mut field = TextField::new().with_max_chars(16).with_initial(name.clone());
+        match field.handle_key(key) {
+            InputOutcome::Submit => self.confirm(),
+            InputOutcome::Changed => {
+                field.value.retain(|c| c != '_');
+                *name = field.value;
+                None
             }
-            _ => {
-                for c in key
-                    .text
-                    .iter()
-                    .flat_map(|s| s.chars())
-                    .filter(|c| !c.is_control() && *c != '_')
-                {
-                    if name.chars().count() < 16 {
-                        name.push(c);
-                    }
-                }
-            }
+            InputOutcome::Cancel | InputOutcome::Unchanged => None,
         }
-        None
     }
 
     fn row_text(&self, right: bool, row: usize, me: &str) -> (String, bool) {
@@ -842,13 +865,13 @@ impl TongState {
             let name = self
                 .guild
                 .as_ref()
-                .and_then(|g| g.applicants.get(row + self.right_scroll));
+                .and_then(|g| g.applicants.get(row + self.right_list.offset));
             (
                 name.cloned().unwrap_or_default(),
                 name.is_some_and(|n| self.applicant.as_ref() == Some(n)),
             )
         } else {
-            let member = self.members().get(row + self.left_scroll).copied();
+            let member = self.members().get(row + self.left_list.offset).copied();
             (
                 member.map(|m| m.name.clone()).unwrap_or_default(),
                 member.is_some_and(|m| self.selected.as_ref() == Some(&m.name)),
@@ -861,7 +884,7 @@ impl TongState {
                 self.applicant = self
                     .guild
                     .as_ref()
-                    .and_then(|g| g.applicants.get(row + self.right_scroll))
+                    .and_then(|g| g.applicants.get(row + self.right_list.offset))
                     .cloned();
                 if self.applicant.is_some() {
                     self.selected = None;
@@ -870,7 +893,7 @@ impl TongState {
         } else {
             self.selected = self
                 .members()
-                .get(row + self.left_scroll)
+                .get(row + self.left_list.offset)
                 .map(|m| m.name.clone());
             if self.selected.is_some() {
                 self.applicant = None;
@@ -886,12 +909,14 @@ pub fn update_tong_ui(
     mouse: Res<ButtonInput<MouseButton>>,
     mut keyboard: MessageReader<KeyboardInput>,
     mut wheel: MessageReader<MouseWheel>,
+    mut prompt_results: MessageReader<ModalPromptResult>,
+    mut win_closed: MessageReader<UiWindowClosed>,
     mut pointer: ResMut<UiPointerState>,
+    mut kb_focus: ResMut<UiKeyboardFocus>,
+    mut modal_prompt: ResMut<ModalPromptState>,
     net: Res<Net>,
     mut chat: ResMut<crate::chat_ui::ChatState>,
     dialog: Res<crate::dialog_ui::DialogState>,
-    minimap: Res<crate::minimap::MinimapState>,
-    p0: Res<crate::p0_ui::P0State>,
     mut state: ResMut<TongState>,
     buttons: Query<(&Action, &ComputedNode, &UiGlobalTransform)>,
     rows: Query<(&Row, &ComputedNode, &UiGlobalTransform)>,
@@ -899,41 +924,126 @@ pub fn update_tong_ui(
     if !f.in_game {
         state.open = false;
         state.prompt = None;
+        state.modal_dispatched = false;
+        kb_focus.release(KeyboardFocusOwner::TongPrompt);
         keyboard.clear();
         wheel.clear();
+        prompt_results.clear();
+        win_closed.clear();
         return;
     }
+
+    // Handle `Esc` closures for Tong `UiWindow`s (main panel, Appoint modal, Create modal).
+    for ev in win_closed.read() {
+        match ev.id {
+            TONG_MAIN_WINDOW_ID => {
+                state.open = false;
+                state.prompt = None;
+                state.modal_dispatched = false;
+            }
+            TONG_APPOINT_WINDOW_ID | TONG_CREATE_WINDOW_ID => {
+                state.prompt = None;
+                state.modal_dispatched = false;
+            }
+            _ => {}
+        }
+    }
+
+    // Consume shared `ui_kit::ModalPrompt` results for `Apply` and `Confirm`.
+    for ev in prompt_results.read() {
+        if ev.tag == TONG_APPLY_PROMPT_TAG {
+            state.modal_dispatched = false;
+            if let Some(PromptValue::Text(name)) = &ev.value {
+                state.prompt = Some(Prompt::Apply(name.clone()));
+                if let Some(cmd) = state.confirm() {
+                    let _ = net.tx.send(cmd);
+                }
+            } else {
+                state.prompt = None;
+            }
+        } else if ev.tag == TONG_CONFIRM_PROMPT_TAG {
+            state.modal_dispatched = false;
+            if matches!(ev.value, Some(PromptValue::Confirmed)) {
+                if let Some(cmd) = state.confirm() {
+                    let _ = net.tx.send(cmd);
+                }
+            } else {
+                state.prompt = None;
+            }
+        }
+    }
+
+    // If membership changed externally and cleared `state.prompt`, dismiss our active ModalPrompt.
+    if !state.is_kit_modal_prompt() && state.modal_dispatched {
+        state.modal_dispatched = false;
+        if modal_prompt
+            .active
+            .as_ref()
+            .is_some_and(|a| matches!(a.tag, TONG_APPLY_PROMPT_TAG | TONG_CONFIRM_PROMPT_TAG))
+        {
+            modal_prompt.cancel();
+        }
+    }
+
     let toggle_requested = std::mem::take(&mut chat.tong_toggle);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let requested = ctrl
         && keys.just_pressed(KeyCode::KeyP)
-        && !chat.typing
+        && !kb_focus.is_blocked()
         && !dialog.open
         && !dialog.dead
-        && !minimap.blocks_keyboard()
-        && !p0.blocks_keyboard()
         && pointer.active_modal.is_none();
     if requested || toggle_requested {
         if state.open {
             state.open = false;
             state.prompt = None;
+            state.modal_dispatched = false;
         } else {
             let cmd = state.open_panel();
             let _ = net.tx.send(cmd.into());
         }
     }
-    if state.open && state.prompt.is_some() {
+
+    // Sync `Prompt::Create` keyboard focus via `UiKeyboardFocus`.
+    let creating = state.open && matches!(state.prompt, Some(Prompt::Create { .. }));
+    if creating {
+        kb_focus.claim(KeyboardFocusOwner::TongPrompt);
         for key in keyboard.read() {
             if let Some(cmd) = state.edit(key) {
                 let _ = net.tx.send(cmd);
             }
         }
     } else {
+        kb_focus.release(KeyboardFocusOwner::TongPrompt);
         keyboard.clear();
     }
+
+    // Dispatch `Prompt::Apply` / `Prompt::Confirm` into shared `ui_kit::ModalPrompt`.
+    if state.open && state.is_kit_modal_prompt() && !state.modal_dispatched {
+        match &state.prompt {
+            Some(Prompt::Apply(initial)) => {
+                modal_prompt.open_text(
+                    TONG_APPLY_PROMPT_TAG,
+                    "Tên bang muốn xin vào",
+                    TextField::new().with_max_chars(16).with_initial(initial.clone()),
+                );
+                state.modal_dispatched = true;
+            }
+            Some(Prompt::Confirm { text, .. }) => {
+                modal_prompt.open_confirm(TONG_CONFIRM_PROMPT_TAG, "Bang hội", text.clone());
+                state.modal_dispatched = true;
+            }
+            _ => {}
+        }
+    }
+
     let modal = state.prompt.is_some();
+    if state.is_kit_modal_prompt() {
+        wheel.clear();
+        return;
+    }
     let surface = if modal {
-        UiSurfaceKind::TongModal
+        UiSurfaceKind::KitWindow
     } else {
         UiSurfaceKind::TongPanel
     };
@@ -941,42 +1051,26 @@ pub fn update_tong_ui(
         wheel.clear();
         return;
     }
-    let Some(cursor) = pointer.cursor_phys else {
-        wheel.clear();
-        return;
-    };
-    let hit = |node: &ComputedNode, tf: &UiGlobalTransform| {
-        node.size.x > 0.0 && node.contains_point(*tf, cursor)
-    };
+    let phys_cursor = pointer.cursor_phys;
     if !modal {
-        let scroll_side = rows.iter().find(|(_, n, t)| hit(n, t)).map(|(r, _, _)| r.0);
-        let delta: f32 = wheel
-            .read()
-            .map(|w| {
-                if w.unit == MouseScrollUnit::Line {
-                    w.y
-                } else {
-                    w.y / 20.0
-                }
-            })
-            .sum();
+        let scroll_side = rows
+            .iter()
+            .find(|(_, n, t)| hit_test_opt(phys_cursor, n, t))
+            .map(|(r, _, _)| r.0);
+        let delta = wheel_line_delta(&mut wheel);
         if let Some(right) = scroll_side {
             let total = if right {
                 state.guild.as_ref().map_or(0, |g| g.applicants.len())
             } else {
                 state.members().len()
             };
-            let offset = if right {
-                &mut state.right_scroll
+            let list = if right {
+                &mut state.right_list
             } else {
-                &mut state.left_scroll
+                &mut state.left_list
             };
-            if delta > 0.0 {
-                *offset = offset.saturating_sub(delta.ceil() as usize);
-            }
-            if delta < 0.0 {
-                *offset = (*offset + (-delta).ceil() as usize).min(total.saturating_sub(ROWS));
-            }
+            list.set_total(total);
+            list.scroll_wheel(delta);
         }
     } else {
         wheel.clear();
@@ -987,14 +1081,14 @@ pub fn update_tong_ui(
     if let Some((a, _, _)) = buttons.iter().find(|(a, n, t)| {
         state.button_visible(a.0, a.1, &f.role, modal)
             && state.button_enabled(a.1, &f.role)
-            && hit(n, t)
+            && hit_test_opt(phys_cursor, n, t)
     }) {
         pointer.consume_left();
         if let Some(cmd) = state.click(a.1, &f.role) {
             let _ = net.tx.send(cmd);
         }
     } else if !modal {
-        if let Some((r, _, _)) = rows.iter().find(|(_, n, t)| hit(n, t)) {
+        if let Some((r, _, _)) = rows.iter().find(|(_, n, t)| hit_test_opt(phys_cursor, n, t)) {
             pointer.consume_left();
             state.select_row(r.0, r.1, &f.role);
         }
@@ -1005,7 +1099,7 @@ pub fn sync_tong_ui(
     f: Res<Form>,
     state: Res<TongState>,
     pointer: Res<UiPointerState>,
-    mut roots: Query<(&Root, &mut Node), (Without<Action>, Without<Label>)>,
+    mut roots: Query<(&Root, &mut UiWindow, &mut Node), (Without<Action>, Without<Label>)>,
     mut buttons: Query<
         (
             &Action,
@@ -1028,12 +1122,12 @@ pub fn sync_tong_ui(
         (Without<Root>, Without<Action>),
     >,
 ) {
-    for (root, mut node) in &mut roots {
-        node.display = if state.root_visible(root.0) {
-            Display::Flex
-        } else {
-            Display::None
-        };
+    for (root, mut win, mut node) in &mut roots {
+        let vis = state.root_visible(root.0);
+        if win.open != vis {
+            win.open = vis;
+        }
+        node.display = if vis { Display::Flex } else { Display::None };
     }
     for (action, mut node, art, image, bg, bounds, transform) in &mut buttons {
         let root = action.0;
@@ -1263,12 +1357,21 @@ mod tests {
         assert!(t.button_visible(1, Button::Confirm, "Master", true));
         assert!(!t.button_visible(2, Button::Confirm, "Master", true));
 
+        t.prompt = Some(Prompt::Create {
+            name: "Hoa Son".into(),
+            camp: 1,
+        });
+        assert!(!t.button_visible(1, Button::Confirm, "Master", true));
+        assert!(t.button_visible(2, Button::Confirm, "Master", true));
+
+        // Apply & Confirm are delegated to shared `ui_kit::ModalPrompt`, so neither legacy modal root shows.
         t.prompt = Some(Prompt::Confirm {
             text: "Confirm".into(),
             command: "tong_leave".into(),
         });
+        assert!(t.is_kit_modal_prompt());
         assert!(!t.button_visible(1, Button::Confirm, "Master", true));
-        assert!(t.button_visible(2, Button::Confirm, "Master", true));
+        assert!(!t.button_visible(2, Button::Confirm, "Master", true));
 
         t.action(Button::Close, "Master");
         assert!(!t.open);

@@ -1014,16 +1014,19 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         (skill_ui::update_skill_ui, hud_ui::sync_button_states).chain(),
                         hud_ui::update_ui_input,
                         minimap::update_minimap_input,
-                        (chat_ui::update_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>), tong_ui::update_tong_ui, menu_state_ui::update_trade_banner_prompt).chain(),
-                        team_ui::update_team_ui,
-                        (team_ui::update_team_panel, nearby_ui::update, friend_ui::update_friend_ui, sysmsg_ui::update_sysmsg_ui).chain(),
                         (
-                            esc_menu::update_esc_menu,
                             ui_kit::update_modal_prompt,
                             ui_kit::update_context_menu,
                             ui_kit::update_spr_buttons,
                             ui_kit::update_tab_bars,
                             ui_kit::update_item_slots,
+                        )
+                            .chain(),
+                        (chat_ui::update_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>), tong_ui::update_tong_ui, menu_state_ui::update_trade_banner_prompt).chain(),
+                        team_ui::update_team_ui,
+                        (team_ui::update_team_panel, nearby_ui::update, friend_ui::update_friend_ui, sysmsg_ui::update_sysmsg_ui).chain(),
+                        (
+                            esc_menu::update_esc_menu,
                             ui_manager::handle_escape_key,
                             ui_kit::sync_keyboard_focus,
                         )
@@ -1073,10 +1076,11 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                             chat_ui::sync_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>),
                             esc_menu::sync_esc_menu,
                             team_ui::sync_team_ui,
-            menu_state_ui::sync_menu_state_overhead,
-            menu_state_ui::sync_trade_banner_prompt,
+                            menu_state_ui::sync_menu_state_overhead,
                             team_ui::sync_team_panel,
                             tong_ui::sync_tong_ui,
+                            (team_ui::sync_team_hp, friend_ui::sync_friend_ui, friend_ui::sync_friend_overlays, sysmsg_ui::sync_sysmsg_ui).chain(),
+                            nearby_ui::sync.run_if(resource_exists::<nearby_ui::NearbyLayout>),
                             (
                                 view_equip_ui::sync_view_equip_ui,
                                 ui_kit::sync_ui_windows,
@@ -1085,8 +1089,6 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                                 ui_kit::sync_context_menu,
                             )
                                 .chain(),
-                            (team_ui::sync_team_hp, friend_ui::sync_friend_ui, friend_ui::sync_friend_overlays, sysmsg_ui::sync_sysmsg_ui).chain(),
-                            nearby_ui::sync.run_if(resource_exists::<nearby_ui::NearbyLayout>),
                         )
                             .chain(),
                     )
@@ -2428,7 +2430,6 @@ fn enter_game(
     esc_menu::spawn_esc_menu(&mut commands, &files, &mut images);
     let icons = menu_state_ui::MenuStateIcons::load(&files, &mut images);
     commands.insert_resource(icons);
-    menu_state_ui::spawn_trade_banner_prompt(&mut commands);
     ui_kit::spawn_modal_prompt(&mut commands);
     ui_kit::spawn_context_menu(&mut commands);
     team_ui::spawn_team_ui(&mut commands, &files, &mut images, &modules);

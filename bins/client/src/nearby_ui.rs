@@ -2,29 +2,34 @@
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
-use crate::module::ModulesOn;
 use crate::audio::{Audio, UiSound};
 use crate::bitmap_font::BitmapText;
 use crate::files::Files;
+use crate::module::ModulesOn;
 use crate::team_ui::TeamState;
-use crate::ui::{load_spr_frame, load_spr_frames, Ini, Rect4};
+use crate::ui::{load_spr_frame, Ini, Rect4};
+use crate::ui_kit::{
+    hit_test_opt, spawn_spr_button_from_ini, wheel_line_delta, ScrollListState, UiButtonClicked,
+    UiWindow, UiWindowCloseBtn, UiWindowClosed,
+};
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::{Form, Net};
+
+pub const NEARBY_WINDOW_ID: &str = "nearby";
+const REFRESH_BTN_TAG: &str = "nearby_refresh";
 
 const ROWS: usize = 9;
 const COLUMNS: usize = 3;
 const CELLS: usize = ROWS * COLUMNS;
 
 pub(crate) fn scroll_offset(current: usize, count: usize, delta: f32) -> usize {
-    let step = if delta > 0.0 {
-        1
-    } else if delta < 0.0 {
-        -1
-    } else {
-        0
-    };
-    let max = count.saturating_sub(CELLS).div_ceil(COLUMNS);
-    (current as i32 - step).clamp(0, max as i32) as usize
+    let mut list = ScrollListState::new(ROWS);
+    list.offset = current;
+    list.set_total(count.div_ceil(COLUMNS));
+    if delta != 0.0 {
+        list.scroll_wheel(delta);
+    }
+    list.offset
 }
 
 #[derive(Component)]
@@ -34,7 +39,6 @@ pub struct NearbyRow(usize);
 #[derive(Component)]
 pub struct NearbyButton {
     action: i32,
-    frames: Vec<Handle<Image>>,
 }
 
 #[derive(Resource)]
@@ -69,19 +73,18 @@ const TRADE: i32 = 2;
 pub fn spawn(commands: &mut Commands, files: &Files, images: &mut Assets<Image>, modules: &ModulesOn) {
     let ini = Ini::load(files, "tuyen_trach_phu_can_ngoan_gia");
     let main = ini.rect("Main");
-    let image = |section: &str| ini.find(section).and_then(|s| s.str("Image"));
-    let bg = image("Main").and_then(|p| load_spr_frame(files, images, p, 0));
-    let mut buttons = Vec::new();
-    for (section, action) in [("Close", -1), ("Refresh", -2)] {
-        let frames = image(section)
-            .map(|p| load_spr_frames(files, images, p))
-            .unwrap_or_default();
-        buttons.push((ini.rect(section), NearbyButton { action, frames }));
-    }
+    let bg = ini
+        .find("Main")
+        .and_then(|s| s.str("Image"))
+        .and_then(|p| load_spr_frame(files, images, p, 0));
+    let close_rect = ini.rect("Close");
+    let refresh_rect = ini.rect("Refresh");
     // Main=300 nhưng nút cuối đến y=310 và sprite cao 314: vùng nhận chuột
     // phải chứa cả nút, không chỉ phần Main trong ini.
-    let h = buttons.iter().fold(main.h, |h, (r, _)| h.max(r.y + r.h));
-    commands
+    let h = [close_rect, refresh_rect]
+        .iter()
+        .fold(main.h, |h, r| h.max(r.y + r.h));
+    let win_ent = commands
         .spawn((
             Node {
                 left: Val::Percent(50.0),
@@ -99,66 +102,78 @@ pub fn spawn(commands: &mut Commands, files: &Files, images: &mut Assets<Image>,
             },
             GlobalZIndex(UiLayer::POPUP - 1),
             UiSurface::new(UiSurfaceKind::NearbyPanel, UiLayer::POPUP - 1),
+            UiWindow::new(NEARBY_WINDOW_ID, UiSurfaceKind::NearbyPanel, UiLayer::POPUP - 1),
             NearbyRoot,
         ))
-        .with_children(|panel| {
-            if let Some(bg) = bg {
-                panel.spawn((
-                    node(Rect4 {
-                        x: 0.0,
-                        y: 0.0,
-                        w: main.w,
-                        h: 314.0,
-                    }),
-                    ImageNode::new(bg),
-                ));
+        .id();
+    commands.entity(win_ent).with_children(|panel| {
+        if let Some(bg) = bg {
+            panel.spawn((
+                node(Rect4 {
+                    x: 0.0,
+                    y: 0.0,
+                    w: main.w,
+                    h: 314.0,
+                }),
+                ImageNode::new(bg),
+            ));
+        }
+        let list = ini.rect("PlayerList");
+        for i in 0..CELLS {
+            panel.spawn((
+                node(Rect4 {
+                    x: list.x + (i % COLUMNS) as f32 * list.w / COLUMNS as f32,
+                    y: list.y + (i / COLUMNS) as f32 * list.h / ROWS as f32,
+                    w: list.w / COLUMNS as f32,
+                    h: list.h / ROWS as f32,
+                }),
+                BitmapText::label("", 12.0, ini.color("PlayerList", "Color")),
+                BackgroundColor(Color::NONE),
+                NearbyRow(i),
+            ));
+        }
+        let close_btn = spawn_spr_button_from_ini(
+            panel,
+            files,
+            images,
+            ini.find("Close"),
+            close_rect,
+            "nearby_close",
+            UiSurfaceKind::NearbyPanel,
+        );
+        panel
+            .commands()
+            .entity(close_btn)
+            .insert(UiWindowCloseBtn { window: win_ent });
+        spawn_spr_button_from_ini(
+            panel,
+            files,
+            images,
+            ini.find("Refresh"),
+            refresh_rect,
+            REFRESH_BTN_TAG,
+            UiSurfaceKind::NearbyPanel,
+        );
+        let actions = ini.find("InterPlayerAction");
+        for i in 0..ini.num("InterPlayerAction", "Count") as usize {
+            let id = actions
+                .and_then(|s| s.num(&format!("{i}_Id")))
+                .unwrap_or(0.0) as i32;
+            if id == TRADE && !modules.has(crate::trade_ui::ID) {
+                continue;
             }
-            let list = ini.rect("PlayerList");
-            for i in 0..CELLS {
-                panel.spawn((
-                    node(Rect4 {
-                        x: list.x + (i % COLUMNS) as f32 * list.w / COLUMNS as f32,
-                        y: list.y + (i / COLUMNS) as f32 * list.h / ROWS as f32,
-                        w: list.w / COLUMNS as f32,
-                        h: list.h / ROWS as f32,
-                    }),
-                    BitmapText::label("", 12.0, ini.color("PlayerList", "Color")),
-                    BackgroundColor(Color::NONE),
-                    NearbyRow(i),
-                ));
-            }
-            for (r, button) in buttons {
-                let image = button
-                    .frames
-                    .first()
-                    .cloned()
-                    .map(ImageNode::new)
-                    .unwrap_or_default();
-                panel.spawn((node(r), image, BackgroundColor(Color::NONE), button));
-            }
-            let actions = ini.find("InterPlayerAction");
-            for i in 0..ini.num("InterPlayerAction", "Count") as usize {
-                let id = actions
-                    .and_then(|s| s.num(&format!("{i}_Id")))
-                    .unwrap_or(0.0) as i32;
-                if id == TRADE && !modules.has(crate::trade_ui::ID) {
-                    continue;
-                }
-                let label = actions
-                    .and_then(|s| s.str(&format!("{i}_Name")))
-                    .unwrap_or("");
-                let section = format!("ActionBtn_{i}");
-                panel.spawn((
-                    node(ini.rect(&section)),
-                    BitmapText::label(label.trim(), 14.0, Color::WHITE),
-                    BackgroundColor(Color::NONE),
-                    NearbyButton {
-                        action: id,
-                        frames: Vec::new(),
-                    },
-                ));
-            }
-        });
+            let label = actions
+                .and_then(|s| s.str(&format!("{i}_Name")))
+                .unwrap_or("");
+            let section = format!("ActionBtn_{i}");
+            panel.spawn((
+                node(ini.rect(&section)),
+                BitmapText::label(label.trim(), 14.0, Color::WHITE),
+                BackgroundColor(Color::NONE),
+                NearbyButton { action: id },
+            ));
+        }
+    });
     commands.insert_resource(NearbyLayout { ini });
 }
 
@@ -167,6 +182,8 @@ pub fn update(
     f: Res<Form>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
+    mut btn_clicks: MessageReader<UiButtonClicked>,
+    mut win_closed: MessageReader<UiWindowClosed>,
     mut team: ResMut<TeamState>,
     mut pointer: ResMut<UiPointerState>,
     net: Res<Net>,
@@ -174,9 +191,22 @@ pub fn update(
     buttons: Query<(&NearbyButton, &ComputedNode, &UiGlobalTransform)>,
     rows: Query<(&NearbyRow, &ComputedNode, &UiGlobalTransform)>,
 ) {
-    let scroll: f32 = wheel.read().map(|w| w.y).sum();
+    let scroll = wheel_line_delta(&mut wheel);
     if !f.in_game {
         team.nearby_open = false;
+        btn_clicks.clear();
+        win_closed.clear();
+        return;
+    }
+    for ev in win_closed.read() {
+        if ev.id == NEARBY_WINDOW_ID {
+            team.nearby_open = false;
+        }
+    }
+    for ev in btn_clicks.read() {
+        if ev.tag == REFRESH_BTN_TAG && team.nearby_open {
+            let _ = net.tx.send("team_nearby".into());
+        }
     }
     if !team.nearby_open || !pointer.allows(UiSurfaceKind::NearbyPanel) {
         return;
@@ -185,13 +215,8 @@ pub fn update(
     if !mouse.just_released(MouseButton::Left) || !pointer.allows_left(UiSurfaceKind::NearbyPanel) {
         return;
     }
-    let hot = |cn: &ComputedNode, tf: &UiGlobalTransform| {
-        pointer
-            .cursor_phys
-            .is_some_and(|p| cn.contains_point(*tf, p))
-    };
     for (row, cn, tf) in &rows {
-        if hot(cn, tf) {
+        if hit_test_opt(pointer.cursor_phys, cn, tf) {
             team.near_selected = team
                 .nearby
                 .get(team.nearby_scroll * COLUMNS + row.0)
@@ -202,18 +227,10 @@ pub fn update(
     }
     let action = buttons
         .iter()
-        .find_map(|(b, cn, tf)| hot(cn, tf).then_some(b.action));
+        .find_map(|(b, cn, tf)| hit_test_opt(pointer.cursor_phys, cn, tf).then_some(b.action));
     if let Some(action) = action {
-        match action {
-            -1 => team.nearby_open = false,
-            -2 => {
-                let _ = net.tx.send("team_nearby".into());
-            }
-            a => {
-                if let Some(cmd) = command(a, team.near_selected, team.can_invite(&f.role)) {
-                    let _ = net.tx.send(cmd);
-                }
-            }
+        if let Some(cmd) = command(action, team.near_selected, team.can_invite(&f.role)) {
+            let _ = net.tx.send(cmd);
         }
         pointer.consume_left();
         audio.play_ui(UiSound::WndOpenClose);
@@ -224,28 +241,26 @@ pub fn sync(
     team: Res<TeamState>,
     layout: Res<NearbyLayout>,
     f: Res<Form>,
-    mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<UiPointerState>,
-    mut roots: Query<&mut Node, With<NearbyRoot>>,
+    mut roots: Query<(&mut UiWindow, &mut Node), With<NearbyRoot>>,
     mut rows: Query<(&NearbyRow, &mut BitmapText, &mut BackgroundColor), Without<NearbyButton>>,
     mut buttons: Query<
         (
             &NearbyButton,
             &ComputedNode,
             &UiGlobalTransform,
-            Option<&mut BitmapText>,
+            &mut BitmapText,
             &mut BackgroundColor,
-            Option<&mut ImageNode>,
         ),
         Without<NearbyRow>,
     >,
 ) {
-    for mut n in &mut roots {
-        let display = if team.nearby_open && f.in_game {
-            Display::Flex
-        } else {
-            Display::None
-        };
+    let open = team.nearby_open && f.in_game;
+    let display = if open { Display::Flex } else { Display::None };
+    for (mut win, mut n) in &mut roots {
+        if win.open != open {
+            win.open = open;
+        }
         if n.display != display {
             n.display = display;
         }
@@ -272,39 +287,21 @@ pub fn sync(
             bg.0 = color;
         }
     }
-    for (button, cn, tf, text, mut bg, image) in &mut buttons {
-        let enabled = button.action < 0
-            || command(button.action, team.near_selected, team.can_invite(&f.role)).is_some();
+    for (button, cn, tf, mut text, mut bg) in &mut buttons {
+        let enabled =
+            command(button.action, team.near_selected, team.can_invite(&f.role)).is_some();
         let hot = enabled
             && pointer.allows(UiSurfaceKind::NearbyPanel)
-            && pointer
-                .cursor_phys
-                .is_some_and(|p| cn.contains_point(*tf, p));
-        if let Some(mut image) = image {
-            let frame = if hot && mouse.pressed(MouseButton::Left) {
-                1
-            } else if hot {
-                2
-            } else {
-                0
-            };
-            if let Some(h) = button.frames.get(frame).or_else(|| button.frames.first()) {
-                if image.image != *h {
-                    image.image = h.clone();
-                }
-            }
-        }
-        if let Some(mut text) = text {
-            let color = if !enabled {
-                Color::srgb_u8(115, 115, 115)
-            } else if hot {
-                Color::srgb_u8(255, 247, 112)
-            } else {
-                Color::srgb_u8(202, 230, 171)
-            };
-            if text.color != color {
-                text.color = color;
-            }
+            && hit_test_opt(pointer.cursor_phys, cn, tf);
+        let color = if !enabled {
+            Color::srgb_u8(115, 115, 115)
+        } else if hot {
+            Color::srgb_u8(255, 247, 112)
+        } else {
+            Color::srgb_u8(202, 230, 171)
+        };
+        if text.color != color {
+            text.color = color;
         }
         let color = if hot {
             Color::srgba(0.6, 0.5, 0.3, 0.3)
