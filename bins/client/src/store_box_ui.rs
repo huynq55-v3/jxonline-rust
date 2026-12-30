@@ -1,8 +1,6 @@
 //! Chest window ("Rương chứa đồ", `KUiStoreBox`) and the "Số tiền" box (`KUiGetMoney`).
 //! Both are spawned once, hidden, and follow [`P0State`] every frame.
 
-use std::collections::HashMap;
-
 use bevy::input::keyboard::KeyboardInput;
 #[cfg(test)]
 use bevy::input::keyboard::Key;
@@ -368,7 +366,7 @@ pub fn sync_store_box(
     mouse: Res<ButtonInput<MouseButton>>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut roots: ParamSet<(
         Query<&mut Node, With<StoreBoxPanelRoot>>,
         Query<(&MoneyBoxRoot, &mut Node, &mut ImageNode)>,
@@ -649,6 +647,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(Files::scan(&root));
         world.init_resource::<Assets<Image>>();
+        world.init_resource::<crate::ui_kit::ItemIconCache>();
         world.init_resource::<P0State>();
         world.init_resource::<InventoryState>();
         world.init_resource::<UiLayoutMetrics>();

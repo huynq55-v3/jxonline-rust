@@ -12,7 +12,7 @@ use crate::bitmap_font::{text_columns, wrap_words, Align, BitmapText, UiFont};
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
 use crate::hud_ui::{
-    load_icon, quick_slot_icon, HudBtn, HudBtnAction, InGameUiState, MagicItemCatalog, PlayerStats,
+    quick_slot_icon, HudBtn, HudBtnAction, InGameUiState, MagicItemCatalog, PlayerStats,
     PotionCatalog, SkillCatalog, SkillSlotSide,
 };
 use crate::inv_ui::{
@@ -587,7 +587,7 @@ pub fn sync_carried_item(
     pointer: Res<UiPointerState>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut cache: Local<HashMap<String, Handle<Image>>>,
+    mut cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut icon: Query<(&mut Node, &mut ImageNode), With<CarriedItemIcon>>,
 ) {
     for (mut node, mut img) in &mut icon {
@@ -605,7 +605,7 @@ pub fn sync_carried_item(
         node.top = Val::Px((at.y - size.y / 2.0).floor());
         node.width = Val::Px(size.x);
         node.height = Val::Px(size.y);
-        if let Some(h) = load_icon(&files, &mut images, &mut cache, icon_path) {
+        if let Some(h) = cache.get_or_load(&files, &mut images, icon_path) {
             if img.image != h {
                 img.image = h;
             }
@@ -902,7 +902,7 @@ pub fn sync_item_hover(
     layout: Res<UiLayoutMetrics>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut cache: Local<HashMap<String, Handle<Image>>>,
+    mut cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut shown: Local<ShownPopup>,
     mut panel: Query<(Entity, &mut Node, &mut Visibility), With<ItemHoverPanel>>,
 ) {
@@ -927,8 +927,8 @@ pub fn sync_item_hover(
     if !moved && shown.tip == tip {
         return;
     }
-    let icon = load_icon(&files, &mut images, &mut cache, &tip.icon);
-    let border = load_icon(&files, &mut images, &mut cache, BORDER_IMAGE);
+    let icon = cache.get_or_load(&files, &mut images, &tip.icon);
+    let border = cache.get_or_load(&files, &mut images, BORDER_IMAGE);
     let parts = popup_layout(&tip.lines, icon.as_ref().map_or(Vec2::ZERO, |_| icon_size(tip.cells)));
     let at = popup_position(shown.cursor, parts.size, screen);
     node.display = Display::Flex;
@@ -1400,6 +1400,7 @@ mod tests {
             world.init_resource::<SkillTexts>();
             world.init_resource::<SkillLevelCache>();
             world.init_resource::<Assets<Image>>();
+            world.init_resource::<crate::ui_kit::ItemIconCache>();
             for side in [SkillSlotSide::Left, SkillSlotSide::Right] {
                 world.spawn(HudBtn::new(crate::hud_ui::PanelKind::Always, HudBtnAction::OpenSkillPicker(side)));
             }

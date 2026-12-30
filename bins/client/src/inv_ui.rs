@@ -1,20 +1,18 @@
 //! Client equipment (10 worn slots) and personal bag (30 slots) window (`I`).
 
-use std::collections::HashMap;
-
 use bevy::prelude::*;
 
 use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
-use crate::hud_ui::{load_icon, InGameUiState, MagicItemCatalog, PlayerStats, UiBlocker};
+use crate::hud_ui::{InGameUiState, MagicItemCatalog, PlayerStats, UiBlocker};
 use crate::bag_layout::{
-    item_rect, money_text, tab_colors, tab_rect, xu_text, BagBtn, BAG_IMG, CELL, GOLD_ICON, GOLD_RECT, GOLD_RGB,
-    GRID_LEFT, GRID_TOP, MONEY_FONT, MONEY_ICON, MONEY_RECT, MONEY_RGB, SCALE,
+    money_text, tab_colors, tab_rect, xu_text, BagBtn, BAG_IMG, GOLD_ICON, GOLD_RECT, GOLD_RGB,
+    MONEY_FONT, MONEY_ICON, MONEY_RECT, MONEY_RGB, SCALE,
     TAB_FONT, TAB_TEXT_RGB, TITLE_IMG, TITLE_LEFT, TITLE_TOP,
 };
-use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace, GRID_INSET};
+use crate::item_face::{item_back, item_glow, ItemFace};
 use crate::item_hover::{put_down_cell, DropPreview, CELL_MOUSE_OVER, CELL_PUT_DOWN, CELL_REFUSED};
 use crate::p0_ui::P0State;
 use crate::ui_manager::{
@@ -798,80 +796,27 @@ pub(crate) fn spawn_item_grid<C: Bundle, T: Bundle, I: Bundle, N: Bundle>(
     icon: impl Fn(usize) -> I,
     count: impl Fn(usize) -> N,
 ) {
-    spawn_item_grid_at(w, (GRID_LEFT, GRID_TOP), (BAG_GRID_W, BAG_GRID_H), cell, tile, icon, count);
+    crate::ui_kit::spawn_item_grid_nodes(w, crate::ui_kit::ItemGridSpec::shxt_bag(), cell, tile, icon, count);
 }
 
-/// A box of `cols` x `rows` cells at an ini place. The art draws the cells; the nodes take the
-/// hover, the held-item preview and a pool of item tiles.
+/// A box of `cols` x `rows` cells at an ini place. Delegates to [`crate::ui_kit::spawn_item_grid_nodes`].
 pub(crate) fn spawn_item_grid_at<C: Bundle, T: Bundle, I: Bundle, N: Bundle>(
     w: &mut ChildSpawnerCommands,
-    (left, top): (f32, f32),
+    origin: (f32, f32),
     (cols, rows): (usize, usize),
     cell: impl Fn(u8, u8) -> C,
     tile: impl Fn(usize) -> T,
     icon: impl Fn(usize) -> I,
     count: impl Fn(usize) -> N,
 ) {
-    w.spawn(Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(left * SCALE),
-        top: Val::Px(top * SCALE),
-        width: Val::Px(cols as f32 * CELL * SCALE),
-        height: Val::Px(rows as f32 * CELL * SCALE),
-        ..default()
-    })
-    .with_children(|grid| {
-        for gy in 0..rows {
-            for gx in 0..cols {
-                let (l, t, cw, ch) = item_rect(gx, gy, 1, 1);
-                grid.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(l * SCALE),
-                        top: Val::Px(t * SCALE),
-                        width: Val::Px(cw * SCALE),
-                        height: Val::Px(ch * SCALE),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    BorderColor::all(Color::NONE),
-                    cell(gx as u8, gy as u8),
-                ));
-            }
-        }
-        for idx in 0..cols * rows {
-            grid.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Px(CELL * SCALE),
-                    height: Val::Px(CELL * SCALE),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    overflow: Overflow::clip(),
-                    display: Display::None,
-                    ..default()
-                },
-                ItemFace::default(),
-                tile(idx),
-            ))
-            .with_children(|c| {
-                spawn_item_back(c, GRID_INSET);
-                c.spawn((
-                    ImageNode::default(),
-                    Node { width: Val::Px(CELL * SCALE), height: Val::Px(CELL * SCALE), ..default() },
-                    Visibility::Hidden,
-                    icon(idx),
-                ));
-                c.spawn((
-                    BitmapText::label("", 9.0 * SCALE, Color::WHITE),
-                    Node { position_type: PositionType::Absolute, right: Val::Px(1.0), bottom: Val::Px(0.0), ..default() },
-                    count(idx),
-                ));
-                spawn_item_ring(c, GRID_INSET);
-            });
-        }
-    });
+    crate::ui_kit::spawn_item_grid_nodes(
+        w,
+        crate::ui_kit::ItemGridSpec::shxt_grid(origin, cols, rows),
+        cell,
+        tile,
+        icon,
+        count,
+    );
 }
 
 /// Puts the tile of `it` on its cells of a grid of `cols` x `rows`. Returns its `(x, y, w, h)` in cells.
@@ -881,39 +826,21 @@ pub(crate) fn place_item_tile(
     idx: usize,
     (cols, rows): (usize, usize),
 ) -> (usize, usize, usize, usize) {
-    let (gx, gy) = item_grid_pos(it, idx, cols, rows);
-    let (w, h) = it.dims();
-    let (l, t, px_w, px_h) = item_rect(gx, gy, w, h);
-    node.display = Display::Flex;
-    node.left = Val::Px(l * SCALE);
-    node.top = Val::Px(t * SCALE);
-    node.width = Val::Px(px_w * SCALE);
-    node.height = Val::Px(px_h * SCALE);
-    (gx, gy, w, h)
+    let spec = crate::ui_kit::ItemGridSpec::shxt_grid((0.0, 0.0), cols, rows);
+    crate::ui_kit::place_grid_item_tile(node, it, idx, &spec)
 }
 
-/// Draws the item picture inside the 2 px grid lines (`UnitBorder=2`).
+/// Draws the item picture inside the 2 px grid lines (`UnitBorder=2`) via shared [`crate::ui_kit::ItemIconCache`].
 pub(crate) fn sync_item_icon(
     item: Option<&ClientItem>,
     files: &Files,
     images: &mut Assets<Image>,
-    cache: &mut HashMap<String, Handle<Image>>,
+    cache: &mut crate::ui_kit::ItemIconCache,
     node: &mut Node,
     img: &mut Mut<ImageNode>,
     vis: &mut Visibility,
 ) {
-    *vis = Visibility::Hidden;
-    let Some(it) = item else { return };
-    let (w, h) = it.dims();
-    let (_, _, px_w, px_h) = item_rect(0, 0, w, h);
-    node.width = Val::Px((px_w - 2.0) * SCALE);
-    node.height = Val::Px((px_h - 2.0) * SCALE);
-    if let Some(handle) = load_icon(files, images, cache, &it.icon) {
-        if img.image != handle {
-            img.image = handle;
-        }
-        *vis = Visibility::Inherited;
-    }
+    crate::ui_kit::sync_grid_item_icon(item, files, images, cache, SCALE, node, img, vis);
 }
 
 /// "x5" of a stack; empty for an item that does not stack.
@@ -1359,7 +1286,7 @@ pub struct InvSyncRes<'w> {
 pub fn sync_inventory_ui(
     res: InvSyncRes,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut panel_q: Query<&mut Node, (With<InventoryPanel>, Without<InvBagSlotBtn>, Without<InvBagIcon>, Without<InvEquipIcon>)>,
     mut tab_btns: Query<(&InvBagTabBtn, &mut BackgroundColor, &mut BorderColor), (Without<InvBagSlotBtn>, Without<InvBagCell>, Without<InvEquipSlotBtn>, Without<InventoryPanel>)>,
     mut eq_btns: Query<(&InvEquipSlotBtn, &mut ItemFace), (Without<InvBagSlotBtn>, Without<InvBagCell>, Without<InvBagTabBtn>, Without<InventoryPanel>)>,
@@ -1448,7 +1375,7 @@ pub fn sync_inventory_ui(
 
     for (icon, mut node, mut img, mut vis) in &mut eq_icons {
         let item = inv.equipped_in_slot(icon.0);
-        if let Some(h) = item.and_then(|it| load_icon(&files, &mut images, &mut icon_cache, &it.icon)) {
+        if let Some(h) = item.and_then(|it| icon_cache.get_or_load(files, &mut images, &it.icon)) {
             if let Some(tex) = images.get(&h) {
                 let (w, h_px) = equip_icon_size(icon.0, tex.size_f32());
                 node.width = Val::Px(w);
@@ -1761,6 +1688,7 @@ mod tests {
         let mut world = wearing(UiSurfaceKind::SkillsPanel, ());
         world.insert_resource(Files::scan_with_pak(&root, None));
         world.init_resource::<Assets<Image>>();
+        world.init_resource::<crate::ui_kit::ItemIconCache>();
         world.init_resource::<PlayerStats>();
         let back = || (Node::default(), ItemFace::default());
         let worn = world.spawn((InvEquipSlotBtn(2), back())).id();

@@ -808,7 +808,7 @@ pub fn sync_enchase(
     mouse: Res<ButtonInput<MouseButton>>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut nodes: ParamSet<(
         Query<&mut Node, With<EnchaseRoot>>,
         Query<(&PageRoot, &mut Node)>,

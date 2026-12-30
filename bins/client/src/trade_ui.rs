@@ -2,8 +2,6 @@
 //! original pixels (800x600 UI); the window scales them by `bag_layout::SCALE`. It is spawned
 //! once, hidden, and follows [`TradeState`] every frame.
 
-use std::collections::HashMap;
-
 use bevy::input::keyboard::KeyboardInput;
 #[cfg(test)]
 use bevy::input::keyboard::Key;
@@ -690,7 +688,7 @@ pub fn sync_trade(
     mouse: Res<ButtonInput<MouseButton>>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut nodes: ParamSet<(
         Query<&mut Node, With<TradeRoot>>,
         Query<(&TradeTile, &mut Node, &mut ItemFace)>,
@@ -1032,6 +1030,7 @@ mod tests {
         let mut c = Client::new();
         c.world.insert_resource(files);
         c.world.init_resource::<Assets<Image>>();
+        c.world.init_resource::<crate::ui_kit::ItemIconCache>();
         let mut setup = Schedule::default();
         setup.add_systems(|mut c: Commands, f: Res<Files>, mut i: ResMut<Assets<Image>>| spawn_trade_ui(&mut c, &f, &mut i));
         setup.run(&mut c.world);

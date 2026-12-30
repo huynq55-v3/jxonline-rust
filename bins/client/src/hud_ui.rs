@@ -2846,7 +2846,7 @@ pub fn sync_top_and_bars(
     ui_state: Res<InGameUiState>,
     assets: HudSyncAssets,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut bars: Query<
         (&BarFill, &mut Node),
         (Without<TargetPanel>, Without<StatusPanel>, Without<HudTextTag>),
@@ -2932,7 +2932,7 @@ pub fn sync_top_and_bars(
         });
         let icon_path = stats.quick_potions[idx].and_then(|q| quick_slot_icon(q, &potions, &magics));
         if let Some(path) = icon_path.filter(|_| !being_dragged) {
-            if let Some(h) = load_icon(&files, &mut images, &mut icon_cache, path) {
+            if let Some(h) = icon_cache.get_or_load(&files, &mut images, path) {
                 if img.image != h {
                     img.image = h;
                 }
@@ -2956,7 +2956,7 @@ pub fn sync_top_and_bars(
         };
         if let Some(sid) = sid_opt {
             if let Some(meta) = catalog.0.get(&sid) {
-                if let Some(h) = load_icon(&files, &mut images, &mut icon_cache, &meta.icon) {
+                if let Some(h) = icon_cache.get_or_load(&files, &mut images, &meta.icon) {
                     if img.image != h {
                         img.image = h;
                     }
@@ -2979,7 +2979,7 @@ pub fn sync_buff_hud(
     catalog: Res<SkillCatalog>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut roots: Query<(&BuffSlotRoot, &mut Node)>,
     mut icons: Query<(&BuffSlotIcon, &mut ImageNode, &mut Visibility)>,
     mut timers: Query<(&BuffSlotTimer, &mut BitmapText)>,
@@ -3015,7 +3015,7 @@ pub fn sync_buff_hud(
                 .map(|s| s.to_string())
                 .or_else(|| catalog.0.get(&st.skill_id).map(|m| m.icon.clone()).filter(|s| !s.is_empty()));
             if let Some(p) = path {
-                if let Some(h) = load_icon(&files, &mut images, &mut icon_cache, &p) {
+                if let Some(h) = icon_cache.get_or_load(&files, &mut images, &p) {
                     if img.image != h {
                         img.image = h;
                     }

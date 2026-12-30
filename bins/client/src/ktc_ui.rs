@@ -3,8 +3,8 @@
 //! the windows scale them by `bag_layout::SCALE`. Both are spawned once, hidden, and follow
 //! [`KtcState`] every frame. The window is open while `ShopState::ktc_open` is true.
 
+#[cfg(test)]
 use std::collections::HashMap;
-
 use bevy::input::keyboard::KeyboardInput;
 #[cfg(test)]
 use bevy::input::keyboard::Key;
@@ -14,7 +14,7 @@ use crate::audio::{Audio, UiSound};
 use crate::bag_layout::{btn_frame, BtnSpec, SCALE};
 use crate::bitmap_font::{Align, BitmapText};
 use crate::files::Files;
-use crate::hud_ui::{load_icon, PlayerStats, UiBlocker};
+use crate::hud_ui::{PlayerStats, UiBlocker};
 use crate::inv_ui::rgb;
 use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace};
 use crate::jx_features::{ShopCatalog, ShopEntryView, ShopState};
@@ -690,7 +690,7 @@ pub fn sync_ktc(
     mouse: Res<ButtonInput<MouseButton>>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
+    mut icon_cache: ResMut<crate::ui_kit::ItemIconCache>,
     mut roots: Query<(&mut Node, Has<KtcCartRoot>), (Or<(With<KtcRoot>, With<KtcCartRoot>)>, Without<KtcIcon>)>,
     mut faces: Query<(&KtcItem, &mut ItemFace)>,
     mut icons: Query<(&KtcIcon, &mut Node, &mut ImageNode, &mut Visibility), Without<KtcBtnArt>>,
@@ -724,7 +724,7 @@ pub fn sync_ktc(
     }
     for (icon, mut node, mut img, mut vis) in &mut icons {
         let path = shown(icon.0).and_then(|e| e.icon_spr.as_deref());
-        let handle = path.and_then(|p| load_icon(&files, &mut images, &mut icon_cache, p));
+        let handle = path.and_then(|p| icon_cache.get_or_load(&files, &mut images, p));
         vis.set_if_neq(if handle.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         if let Some(h) = handle.filter(|h| img.image != *h) {
             if let Some((w, h)) = images.get(&h).map(icon_size) {
@@ -1152,6 +1152,7 @@ mod tests {
         let mut c = Client::new(25);
         c.world.insert_resource(files);
         c.world.init_resource::<Assets<Image>>();
+        c.world.init_resource::<crate::ui_kit::ItemIconCache>();
         let mut setup = Schedule::default();
         setup.add_systems(|mut c: Commands, f: Res<Files>, mut i: ResMut<Assets<Image>>| spawn_ktc_ui(&mut c, &f, &mut i));
         setup.run(&mut c.world);

@@ -27,7 +27,8 @@ pub use context_menu::{
 pub use focus::{sync_keyboard_focus, KeyboardFocusOwner, UiKeyboardFocus};
 pub use input::{truncate_utf8_bytes, InputOutcome, NumberField, TextField};
 pub use item_slot::{
-    spawn_item_slot, sync_item_slots, update_item_slots, ItemIconCache, ItemSlot,
+    place_grid_item_tile, spawn_item_grid_nodes, spawn_item_slot, sync_grid_item_icon,
+    sync_item_slots, update_item_slots, ItemGridSpec, ItemIconCache, ItemSlot,
 };
 pub use prompt::{
     spawn_modal_prompt, sync_modal_prompt, update_modal_prompt, ActivePrompt, ModalPromptResult,

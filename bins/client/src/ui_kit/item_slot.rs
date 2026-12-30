@@ -8,11 +8,12 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
+use crate::bag_layout::{item_rect, CELL, GRID_LEFT, GRID_TOP, SCALE};
 use crate::bitmap_font::BitmapText;
 use crate::files::Files;
 use crate::hud_ui::{load_icon, PlayerStats};
-use crate::inv_ui::ClientItem;
-use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace};
+use crate::inv_ui::{item_grid_pos, ClientItem, BAG_GRID_H, BAG_GRID_W};
+use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace, GRID_INSET};
 use crate::item_hover::CELL_MOUSE_OVER;
 use crate::ui::Rect4;
 use crate::ui_kit::hit_test;
@@ -49,6 +50,187 @@ impl ItemIconCache {
 
     pub fn contains(&self, vpath: &str) -> bool {
         self.handles.contains_key(vpath)
+    }
+}
+
+/// Geometry specification for a multi-cell SHXT item grid (`bag`, `store_box`, `trade`, etc.).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemGridSpec {
+    pub origin: (f32, f32),
+    pub cols: usize,
+    pub rows: usize,
+    pub scale: f32,
+    pub cell_px: f32,
+    pub inset: f32,
+    pub count_font_px: f32,
+}
+
+impl ItemGridSpec {
+    /// Standard SHXT grid at `(left, top)` in 800×600 ini pixels with `cols × rows` cells.
+    pub const fn shxt_grid(origin: (f32, f32), cols: usize, rows: usize) -> Self {
+        Self {
+            origin,
+            cols,
+            rows,
+            scale: SCALE,
+            cell_px: CELL,
+            inset: GRID_INSET,
+            count_font_px: 9.0 * SCALE,
+        }
+    }
+
+    /// Standard 6×10 `[ItemBox]` shared by the bag (`UiItem.ini`) and chest (`UiStoreBox.ini`).
+    pub const fn shxt_bag() -> Self {
+        Self::shxt_grid((GRID_LEFT, GRID_TOP), BAG_GRID_W, BAG_GRID_H)
+    }
+
+    pub const fn total_cells(&self) -> usize {
+        self.cols * self.rows
+    }
+
+    /// Scaled pixel rectangle for a tile spanning `w_cells × h_cells` starting at `(gx, gy)`.
+    pub fn tile_rect(&self, gx: usize, gy: usize, w_cells: usize, h_cells: usize) -> Rect4 {
+        let (l, t, px_w, px_h) = item_rect(gx, gy, w_cells, h_cells);
+        Rect4 {
+            x: l * self.scale,
+            y: t * self.scale,
+            w: px_w * self.scale,
+            h: px_h * self.scale,
+        }
+    }
+
+    /// Inner icon pixel size respecting SHXT `UnitBorder=2`.
+    pub fn icon_inner_size(&self, dims: (usize, usize)) -> Vec2 {
+        let (_, _, px_w, px_h) = item_rect(0, 0, dims.0, dims.1);
+        Vec2::new(
+            (px_w - 2.0).max(1.0) * self.scale,
+            (px_h - 2.0).max(1.0) * self.scale,
+        )
+    }
+}
+
+/// Spawn a reusable SHXT multi-cell item grid (`cols × rows` hit cells + pooled item tiles).
+pub fn spawn_item_grid_nodes<C: Bundle, T: Bundle, I: Bundle, N: Bundle>(
+    parent: &mut ChildSpawnerCommands,
+    spec: ItemGridSpec,
+    cell: impl Fn(u8, u8) -> C,
+    tile: impl Fn(usize) -> T,
+    icon: impl Fn(usize) -> I,
+    count: impl Fn(usize) -> N,
+) {
+    let cell_scaled = spec.cell_px * spec.scale;
+    parent
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(spec.origin.0 * spec.scale),
+            top: Val::Px(spec.origin.1 * spec.scale),
+            width: Val::Px(spec.cols as f32 * cell_scaled),
+            height: Val::Px(spec.rows as f32 * cell_scaled),
+            ..default()
+        })
+        .with_children(|grid| {
+            for gy in 0..spec.rows {
+                for gx in 0..spec.cols {
+                    let r = spec.tile_rect(gx, gy, 1, 1);
+                    grid.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(r.x),
+                            top: Val::Px(r.y),
+                            width: Val::Px(r.w),
+                            height: Val::Px(r.h),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::NONE),
+                        BorderColor::all(Color::NONE),
+                        cell(gx as u8, gy as u8),
+                    ));
+                }
+            }
+            for idx in 0..spec.total_cells() {
+                grid.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Px(cell_scaled),
+                        height: Val::Px(cell_scaled),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        overflow: Overflow::clip(),
+                        display: Display::None,
+                        ..default()
+                    },
+                    ItemFace::default(),
+                    tile(idx),
+                ))
+                .with_children(|c| {
+                    spawn_item_back(c, spec.inset);
+                    c.spawn((
+                        ImageNode::default(),
+                        Node {
+                            width: Val::Px(cell_scaled),
+                            height: Val::Px(cell_scaled),
+                            ..default()
+                        },
+                        Visibility::Hidden,
+                        icon(idx),
+                    ));
+                    c.spawn((
+                        BitmapText::label("", spec.count_font_px, Color::WHITE),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            right: Val::Px(1.0),
+                            bottom: Val::Px(0.0),
+                            ..default()
+                        },
+                        count(idx),
+                    ));
+                    spawn_item_ring(c, spec.inset);
+                });
+            }
+        });
+}
+
+/// Position a pooled grid tile `node` for `it` inside `spec`. Returns `(gx, gy, w, h)` in cells.
+pub fn place_grid_item_tile(
+    node: &mut Node,
+    it: &ClientItem,
+    idx: usize,
+    spec: &ItemGridSpec,
+) -> (usize, usize, usize, usize) {
+    let (gx, gy) = item_grid_pos(it, idx, spec.cols, spec.rows);
+    let (w, h) = it.dims();
+    let r = spec.tile_rect(gx, gy, w, h);
+    node.display = Display::Flex;
+    node.left = Val::Px(r.x);
+    node.top = Val::Px(r.y);
+    node.width = Val::Px(r.w);
+    node.height = Val::Px(r.h);
+    (gx, gy, w, h)
+}
+
+/// Synchronize a grid item's icon image, size (`UnitBorder=2`), and visibility via shared [`ItemIconCache`].
+pub fn sync_grid_item_icon(
+    item: Option<&ClientItem>,
+    files: &Files,
+    images: &mut Assets<Image>,
+    cache: &mut ItemIconCache,
+    scale: f32,
+    node: &mut Node,
+    img: &mut ImageNode,
+    vis: &mut Visibility,
+) {
+    *vis = Visibility::Hidden;
+    let Some(it) = item else { return };
+    let (w, h) = it.dims();
+    let (_, _, px_w, px_h) = item_rect(0, 0, w, h);
+    node.width = Val::Px((px_w - 2.0).max(1.0) * scale);
+    node.height = Val::Px((px_h - 2.0).max(1.0) * scale);
+    if let Some(handle) = cache.get_or_load(files, images, &it.icon) {
+        if img.image != handle {
+            img.image = handle;
+        }
+        *vis = Visibility::Inherited;
     }
 }
 
@@ -348,5 +530,67 @@ mod tests {
         assert_eq!(h1, h2);
         assert_eq!(images.len(), count_after_first, "second lookup must not allocate new Image");
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn item_grid_spec_computes_exact_shxt_cell_and_icon_geometry() {
+        let bag = ItemGridSpec::shxt_bag();
+        assert_eq!((bag.cols, bag.rows, bag.total_cells()), (BAG_GRID_W, BAG_GRID_H, 60));
+
+        let c00 = bag.tile_rect(0, 0, 1, 1);
+        let c23 = bag.tile_rect(2, 3, 2, 3);
+        assert!((c23.x - 2.0 * CELL * SCALE).abs() < 1e-4);
+        assert!((c23.y - 3.0 * CELL * SCALE).abs() < 1e-4);
+        assert!((c23.w - 2.0 * c00.w).abs() < 1e-4);
+        assert!((c23.h - 3.0 * c00.h).abs() < 1e-4);
+
+        let icon = bag.icon_inner_size((2, 3));
+        assert!((icon.x - (2.0 * CELL - 2.0) * SCALE).abs() < 1e-4);
+        assert!((icon.y - (3.0 * CELL - 2.0) * SCALE).abs() < 1e-4);
+    }
+
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    #[test]
+    fn item_icon_cache_shared_across_multiple_systems() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<Handle<Image>>);
+
+        fn sys_a(
+            files: Res<Files>,
+            mut images: ResMut<Assets<Image>>,
+            mut cache: ResMut<ItemIconCache>,
+            mut seen: ResMut<Seen>,
+        ) {
+            if let Some(h) = cache.get_or_load(&files, &mut images, r"\spr\ui3\ky_nang\ky_nang-quan_be.spr") {
+                seen.0.push(h);
+            }
+        }
+        fn sys_b(
+            files: Res<Files>,
+            mut images: ResMut<Assets<Image>>,
+            mut cache: ResMut<ItemIconCache>,
+            mut seen: ResMut<Seen>,
+        ) {
+            if let Some(h) = cache.get_or_load(&files, &mut images, r"\spr\ui3\ky_nang\ky_nang-quan_be.spr") {
+                seen.0.push(h);
+            }
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let mut world = World::new();
+        world.insert_resource(Files::scan(&root));
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<ItemIconCache>();
+        world.init_resource::<Seen>();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems((sys_a, sys_b).chain());
+        schedule.run(&mut world);
+
+        let seen = &world.resource::<Seen>().0;
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0], seen[1], "both systems must receive the exact same cached Handle<Image>");
+        assert_eq!(world.resource::<Assets<Image>>().len(), 1);
+        assert_eq!(world.resource::<ItemIconCache>().len(), 1);
     }
 }
