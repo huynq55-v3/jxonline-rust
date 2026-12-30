@@ -1,23 +1,25 @@
 //! View-other-player equipment window (`data/client/ui/ui3/khan_doi_phuong_ngoan_gia_trang_bi.ini`).
 //!
+//! Reference consumer of `bins/client/src/ui_kit/` (`UiWindow`, `SprButton`, `ItemSlot`, `ItemIconCache`):
+//! - Window chrome, `[Close]` button, `UiSurface` occlusion, and `Esc` closing are handled by `ui_kit::window` + `ui_kit::button`.
+//! - All 11 equipment cells delegate icon caching, aspect-ratio fit, quality glow, hover state,
+//!   and SHXT tooltips directly to `ui_kit::ItemSlot` + `item_hover`.
+//!
 //! Wire protocol from gameserver (`c2sViewEquip` `0x080f31d0`, `SendEquipItemInfo` `0x080c2560`):
 //! - `equip_view_begin <player_id> <wire_name> <level> <series> <sex> <world_stat> <pk_display> <mate_wire_name>`
 //! - `equip_view_item <slot> <item_protocol_fields...>`
 //! - `equip_view_end`
-//!
-//! Snapshots are committed atomically on `equip_view_end`.
-
-use std::collections::HashMap;
 
 use bevy::prelude::*;
 
 use crate::bitmap_font::BitmapText;
 use crate::files::Files;
-use crate::hud_ui::load_icon;
 use crate::inv_ui::{format_magic_line_with_param3, ClientItem, EQUIP_SLOT_COUNT, EQUIP_SLOT_LABELS};
-use crate::item_hover::CELL_MOUSE_OVER;
-use crate::ui::{load_spr_frames, parse_ini, Rect4};
-use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
+use crate::ui::{load_spr_frames, parse_ini, Ini, Rect4};
+use crate::ui_kit::{
+    spawn_item_slot, spawn_shxt_window, ItemSlot, UiWindow, UiWindowClosed, UiWindowSpec,
+};
+use crate::ui_manager::{UiLayer, UiSurfaceKind};
 
 /// SHXT 2006 INI section names ordered strictly by server/client equipment slot index (`0..11`).
 ///
@@ -37,12 +39,13 @@ pub const SLOT_SECTIONS: [&str; EQUIP_SLOT_COUNT] = [
     "Horse",
 ];
 
+pub const VIEW_EQUIP_WINDOW_ID: &str = "view_equip";
 pub const MALE_BG_SPR: &str = r"\spr\ui3\trang_thai_du_trang_bi\khan_doi_phuong_trang_bi-nam.spr";
 pub const FEMALE_BG_SPR: &str = r"\spr\ui3\trang_thai_du_trang_bi\khan_doi_phuong_trang_bi-nu.spr";
 pub const CLOSE_BTN_SPR: &str = r"\spr\ui3\ky_nang\ky_nang-quan_be.spr";
 
+const LAYOUT_INI_NAME: &str = "khan_doi_phuong_ngoan_gia_trang_bi";
 const LAYOUT_INI_PATH: &str = r"\ui\ui3\khan_doi_phuong_ngoan_gia_trang_bi.ini";
-const SCALE: f32 = 1.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct ViewEquipLayout {
@@ -57,22 +60,7 @@ pub struct ViewEquipLayout {
 }
 
 fn rect_of(sec: Option<&crate::ui::Section>) -> Rect4 {
-    let Some(s) = sec else {
-        return Rect4 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-    };
-    let get = |key: &str| {
-        s.keys
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-            .and_then(|(_, v)| v.parse().ok())
-            .unwrap_or(0.0)
-    };
-    Rect4 {
-        x: get("Left"),
-        y: get("Top"),
-        w: get("Width"),
-        h: get("Height"),
-    }
+    sec.map(crate::ui::Section::rect).unwrap_or_default()
 }
 
 impl ViewEquipLayout {
@@ -101,7 +89,7 @@ pub struct ViewedEquipItem {
 }
 
 impl ViewedEquipItem {
-    /// Build a plain-text Vietnamese summary for this equipped item (in-game hover uses `item_hover`).
+    /// Plain-text Vietnamese summary for unit tests / fallback (in-game hover uses `ui_kit::ItemSlot` + `item_hover`).
     pub fn tooltip_text(&self) -> String {
         if let Some(it) = &self.parsed {
             let mut lines = vec![format!("{} (Cấp {})", it.name, it.level)];
@@ -136,9 +124,6 @@ pub struct ViewedPlayerEquip {
 pub struct ViewEquipState {
     pub open: bool,
     pub current: Option<ViewedPlayerEquip>,
-    pub hovered_slot: Option<usize>,
-    close_hovered: bool,
-    close_pressed: bool,
     building: Option<ViewedPlayerEquip>,
 }
 
@@ -146,7 +131,6 @@ pub struct ViewEquipState {
 pub struct ViewEquipAssets {
     pub male_bg: Option<Handle<Image>>,
     pub female_bg: Option<Handle<Image>>,
-    pub close_frames: Vec<Handle<Image>>,
 }
 
 #[derive(Component)]
@@ -156,17 +140,7 @@ pub struct ViewEquipRoot;
 pub struct ViewEquipBg;
 
 #[derive(Component, Clone, Copy)]
-pub struct ViewEquipSlot(pub usize);
-
-#[derive(Component, Clone, Copy)]
-pub struct ViewEquipSlotIcon {
-    pub slot: usize,
-    pub max_w: f32,
-    pub max_h: f32,
-}
-
-#[derive(Component)]
-pub struct ViewEquipCloseBtn;
+pub struct ViewEquipSlotTag(pub usize);
 
 #[derive(Component)]
 pub enum ViewEquipLabel {
@@ -187,9 +161,6 @@ fn decode_wire(s: &str) -> String {
 impl ViewEquipState {
     pub fn close(&mut self) {
         self.open = false;
-        self.hovered_slot = None;
-        self.close_hovered = false;
-        self.close_pressed = false;
         self.building = None;
     }
 
@@ -261,7 +232,6 @@ impl ViewEquipState {
             "equip_view_end" => {
                 if let Some(done) = self.building.take() {
                     self.current = Some(done);
-                    self.hovered_slot = None;
                     self.open = true;
                 }
                 true
@@ -271,60 +241,60 @@ impl ViewEquipState {
     }
 }
 
-fn px(v: f32) -> Val {
-    Val::Px(v * SCALE)
-}
-
-/// Spawn the SHXT 2006 view-other-player equipment window.
+/// Spawn the SHXT 2006 view-other-player equipment window using `ui_kit` building blocks.
 pub fn spawn_view_equip_ui(commands: &mut Commands, files: &Files, images: &mut Assets<Image>) {
     let layout = files
         .text(LAYOUT_INI_PATH)
         .map(|t| ViewEquipLayout::parse(&t))
         .unwrap_or_default();
+    let ini = Ini::load(files, LAYOUT_INI_NAME);
     let male_bg = load_spr_frames(files, images, MALE_BG_SPR).into_iter().next();
     let female_bg = load_spr_frames(files, images, FEMALE_BG_SPR).into_iter().next();
-    let close_frames = load_spr_frames(files, images, CLOSE_BTN_SPR);
     let bg_handle = male_bg.clone().or_else(|| female_bg.clone());
     let win = if layout.male_window.w > 0.0 {
         layout.male_window
     } else {
         Rect4 { x: 297.0, y: 80.0, w: 205.0, h: 448.0 }
     };
-    let close_img = close_frames.first().cloned();
-    commands.insert_resource(ViewEquipAssets { male_bg, female_bg, close_frames });
+    commands.insert_resource(ViewEquipAssets { male_bg, female_bg });
 
     let label = |parent: &mut ChildSpawnerCommands, r: Rect4, tag: ViewEquipLabel| {
         parent.spawn((
             BitmapText::label("", 12.0, Color::srgb_u8(255, 250, 180)),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(r.x),
-                top: px(r.y),
-                width: px(r.w.max(24.0)),
-                height: px(r.h.max(14.0)),
+                left: Val::Px(r.x),
+                top: Val::Px(r.y),
+                width: Val::Px(r.w.max(24.0)),
+                height: Val::Px(r.h.max(14.0)),
                 ..default()
             },
             tag,
         ));
     };
 
-    commands
-        .spawn((
-            Node {
-                display: Display::None,
-                position_type: PositionType::Absolute,
-                left: px(win.x),
-                top: px(win.y),
-                width: px(win.w),
-                height: px(win.h),
-                ..default()
+    let (win_ent, _) = spawn_shxt_window(
+        commands,
+        files,
+        images,
+        &ini,
+        UiWindowSpec {
+            id: VIEW_EQUIP_WINDOW_ID,
+            surface: UiSurfaceKind::ViewEquipPanel,
+            layer: UiLayer::POPUP,
+            // Background is swapped dynamically between Male and Female sprites below.
+            main_section: "__dynamic_sex_bg__",
+            close_section: Some("Close"),
+            fallback_rect: win,
+            fallback_bg: if bg_handle.is_some() {
+                Color::NONE
+            } else {
+                Color::srgba(0.10, 0.08, 0.06, 0.94)
             },
-            GlobalZIndex(UiLayer::POPUP),
-            UiSurface::new(UiSurfaceKind::ViewEquipPanel, UiLayer::POPUP),
-            BackgroundColor(Color::srgba(0.10, 0.08, 0.06, 0.94)),
-            ViewEquipRoot,
-        ))
-        .with_children(|root| {
+            closable_by_esc: true,
+            modal: false,
+        },
+        |root| {
             if let Some(bg) = bg_handle {
                 root.spawn((
                     ImageNode::new(bg),
@@ -332,8 +302,8 @@ pub fn spawn_view_equip_ui(commands: &mut Commands, files: &Files, images: &mut 
                         position_type: PositionType::Absolute,
                         left: Val::Px(0.0),
                         top: Val::Px(0.0),
-                        width: px(win.w),
-                        height: px(win.h),
+                        width: Val::Px(win.w),
+                        height: Val::Px(win.h),
                         ..default()
                     },
                     ViewEquipBg,
@@ -345,112 +315,44 @@ pub fn spawn_view_equip_ui(commands: &mut Commands, files: &Files, images: &mut 
             label(root, layout.mate_rect, ViewEquipLabel::Mate);
 
             for (slot, r) in layout.slots.iter().enumerate() {
-                let max_w = (r.w - 2.0).max(16.0);
-                let max_h = (r.h - 2.0).max(16.0);
-                root.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(r.x),
-                        top: px(r.y),
-                        width: px(r.w),
-                        height: px(r.h),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                    ViewEquipSlot(slot),
-                ))
-                .with_children(|cell| {
-                    cell.spawn((
-                        Node {
-                            width: px(max_w),
-                            height: px(max_h),
-                            display: Display::None,
-                            ..default()
-                        },
-                        ImageNode::default(),
-                        ViewEquipSlotIcon { slot, max_w, max_h },
-                    ));
-                });
+                let slot_ent = spawn_item_slot(
+                    root,
+                    *r,
+                    ItemSlot::new(
+                        UiSurfaceKind::ViewEquipPanel,
+                        (r.w - 2.0).max(16.0),
+                        (r.h - 2.0).max(16.0),
+                    )
+                    .with_worn_slot(slot),
+                );
+                root.commands().entity(slot_ent).insert(ViewEquipSlotTag(slot));
             }
-
-            let mut close_cmd = root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(layout.close_rect.x),
-                    top: px(layout.close_rect.y),
-                    width: px(layout.close_rect.w.max(40.0)),
-                    height: px(layout.close_rect.h.max(20.0)),
-                    ..default()
-                },
-                ViewEquipCloseBtn,
-            ));
-            if let Some(img) = close_img {
-                close_cmd.insert(ImageNode::new(img));
-            }
-        });
+        },
+    );
+    commands.entity(win_ent).insert(ViewEquipRoot);
 }
 
-/// Handle close button clicks and slot hover (Esc is handled centrally by `ui_manager::handle_escape_key`).
-pub fn update_view_equip_ui(
-    pointer: Res<UiPointerState>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    mut state: ResMut<ViewEquipState>,
-    close_q: Query<(&ComputedNode, &UiGlobalTransform), With<ViewEquipCloseBtn>>,
-    slot_q: Query<(&ViewEquipSlot, &ComputedNode, &UiGlobalTransform)>,
-) {
-    if !state.open {
-        return;
-    }
-    if !pointer.allows(UiSurfaceKind::ViewEquipPanel) {
-        state.hovered_slot = None;
-        state.close_hovered = false;
-        state.close_pressed = false;
-        return;
-    }
-    let Some(cursor) = pointer.cursor_phys else {
-        state.hovered_slot = None;
-        state.close_hovered = false;
-        state.close_pressed = false;
-        return;
-    };
-    let hit = |n: &ComputedNode, tf: &UiGlobalTransform| n.size.x > 0.0 && n.contains_point(*tf, cursor);
-    let over_close = close_q.iter().any(|(n, tf)| hit(n, tf));
-    state.close_hovered = over_close;
-    state.close_pressed = over_close && mouse.pressed(MouseButton::Left);
-    if over_close && mouse.just_released(MouseButton::Left) {
-        state.close();
-        return;
-    }
-    state.hovered_slot = slot_q
-        .iter()
-        .find(|(_, n, tf)| hit(n, tf))
-        .map(|(s, _, _)| s.0);
-}
-
-/// Synchronize ECS widgets with `ViewEquipState`.
-#[allow(clippy::too_many_arguments)]
+/// Synchronizes `ViewEquipState` with its `UiWindow` shell, dynamic Male/Female background,
+/// text labels, and `ui_kit::ItemSlot` items.
 pub fn sync_view_equip_ui(
-    state: Res<ViewEquipState>,
+    mut state: ResMut<ViewEquipState>,
     assets: Option<Res<ViewEquipAssets>>,
-    files: Option<Res<Files>>,
-    mut images: ResMut<Assets<Image>>,
-    mut icon_cache: Local<HashMap<String, Handle<Image>>>,
-    mut root_q: Query<&mut Node, With<ViewEquipRoot>>,
-    mut bg_q: Query<&mut ImageNode, (With<ViewEquipBg>, Without<ViewEquipSlotIcon>, Without<ViewEquipCloseBtn>)>,
-    mut close_q: Query<&mut ImageNode, (With<ViewEquipCloseBtn>, Without<ViewEquipBg>, Without<ViewEquipSlotIcon>)>,
-    mut slot_bg_q: Query<(&ViewEquipSlot, &mut BackgroundColor)>,
+    mut closed_msgs: MessageReader<UiWindowClosed>,
+    mut win_q: Query<&mut UiWindow, With<ViewEquipRoot>>,
+    mut bg_q: Query<&mut ImageNode, With<ViewEquipBg>>,
     mut label_q: Query<(&ViewEquipLabel, &mut BitmapText)>,
-    mut icon_q: Query<
-        (&ViewEquipSlotIcon, &mut Node, &mut ImageNode),
-        (Without<ViewEquipRoot>, Without<ViewEquipBg>, Without<ViewEquipCloseBtn>),
-    >,
+    mut slot_q: Query<(&ViewEquipSlotTag, &mut ItemSlot)>,
 ) {
-    let display = if state.open { Display::Flex } else { Display::None };
-    for mut node in &mut root_q {
-        if node.display != display {
-            node.display = display;
+    // Reflect Esc or `[Close]` button closure emitted by `ui_kit`.
+    for ev in closed_msgs.read() {
+        if ev.id == VIEW_EQUIP_WINDOW_ID {
+            state.close();
+        }
+    }
+
+    for mut win in &mut win_q {
+        if win.open != state.open {
+            win.open = state.open;
         }
     }
     if !state.open {
@@ -472,21 +374,6 @@ pub fn sync_view_equip_ui(
                 }
             }
         }
-        // `Close`: Up=0, Down=1, Over=2
-        let frame_idx = if state.close_pressed {
-            1
-        } else if state.close_hovered {
-            2
-        } else {
-            0
-        };
-        if let Some(handle) = assets.close_frames.get(frame_idx).or_else(|| assets.close_frames.first()) {
-            for mut img in &mut close_q {
-                if img.image != *handle {
-                    img.image = handle.clone();
-                }
-            }
-        }
     }
     for (tag, mut text) in &mut label_q {
         let want = match tag {
@@ -499,42 +386,17 @@ pub fn sync_view_equip_ui(
             text.text = want;
         }
     }
-    for (slot_tag, mut bg) in &mut slot_bg_q {
-        let hovered_occupied = state.hovered_slot == Some(slot_tag.0) && state.item_in_slot(slot_tag.0).is_some();
-        let want = if hovered_occupied { CELL_MOUSE_OVER } else { Color::NONE };
-        if bg.0 != want {
-            bg.0 = want;
-        }
-    }
-    for (slot_tag, mut node, mut img) in &mut icon_q {
-        if let Some(item) = state.item_in_slot(slot_tag.slot) {
-            if let (Some(parsed), Some(files)) = (item.parsed.as_ref(), files.as_deref()) {
-                let (dw, dh) = parsed.dims();
-                let target_w = ((dw as f32) * 26.0).min(slot_tag.max_w);
-                let target_h = ((dh as f32) * 26.0).min(slot_tag.max_h);
-                if node.width != px(target_w) {
-                    node.width = px(target_w);
-                }
-                if node.height != px(target_h) {
-                    node.height = px(target_h);
-                }
-                if !parsed.icon.is_empty() {
-                    if let Some(handle) = load_icon(files, &mut images, &mut icon_cache, &parsed.icon) {
-                        if img.image != handle {
-                            img.image = handle;
-                        }
-                        if node.display != Display::Flex {
-                            node.display = Display::Flex;
-                        }
-                        continue;
-                    }
-                }
-            }
-            if node.display != Display::None {
-                node.display = Display::None;
-            }
-        } else if node.display != Display::None {
-            node.display = Display::None;
+    for (slot_tag, mut slot) in &mut slot_q {
+        let want = state
+            .item_in_slot(slot_tag.0)
+            .and_then(|it| it.parsed.clone());
+        let same = match (&slot.item, &want) {
+            (Some(a), Some(b)) => a.uid == b.uid && a.active_count == b.active_count && a.icon == b.icon,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            slot.item = want;
         }
     }
 }
@@ -610,6 +472,47 @@ mod tests {
         assert_eq!(st.current.as_ref().unwrap().pk_display, 10);
     }
 
+    #[test]
+    fn sync_view_equip_populates_kit_item_slots_and_closes_on_window_closed() {
+        let mut world = World::new();
+        let mut st = ViewEquipState::default();
+        st.handle_line("equip_view_begin 42 Tieu_Phong 80 0 0 3 7 A_Chau");
+        st.handle_line("equip_view_item 2 101 0 1 0 80 80 -1 2 2 45 95 0 50000 85:180:0 \\spr\\item\\equip\\closeweapon\\obj-weapon-blade01.spr g0:1:50:50:2:3:255:255:0:120:60:-1:10:0:0:0:50000:0:0 Huyen_Thiet_Dao");
+        st.handle_line("equip_view_end");
+        world.insert_resource(st);
+        world.init_resource::<Messages<UiWindowClosed>>();
+
+        let win_ent = world
+            .spawn((
+                UiWindow::new(VIEW_EQUIP_WINDOW_ID, UiSurfaceKind::ViewEquipPanel, UiLayer::POPUP),
+                ViewEquipRoot,
+            ))
+            .id();
+        let slot2_ent = world
+            .spawn((
+                ItemSlot::new(UiSurfaceKind::ViewEquipPanel, 48.0, 100.0).with_worn_slot(2),
+                ViewEquipSlotTag(2),
+            ))
+            .id();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_view_equip_ui);
+
+        // Open -> UiWindow opens and slot 2 receives the parsed weapon item.
+        schedule.run(&mut world);
+        assert!(world.get::<UiWindow>(win_ent).unwrap().open);
+        assert_eq!(world.get::<ItemSlot>(slot2_ent).unwrap().item.as_ref().unwrap().uid, 101);
+
+        // UiWindowClosed event from Esc / Close button closes ViewEquipState and UiWindow.
+        world.write_message(UiWindowClosed {
+            entity: win_ent,
+            id: VIEW_EQUIP_WINDOW_ID,
+        });
+        schedule.run(&mut world);
+        assert!(!world.resource::<ViewEquipState>().open);
+        assert!(!world.get::<UiWindow>(win_ent).unwrap().open);
+    }
+
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     #[test]
     fn loads_shxt_view_equip_layout_and_spr_files() {
@@ -622,7 +525,7 @@ mod tests {
         assert_eq!(layout.male_window.w, 205.0);
         assert_eq!(layout.male_window.h, 448.0);
         assert_eq!(layout.female_window.w, 205.0);
-        // Verify exact INI geometry of swapped slots so Weapon(2) is 50x102 and Necklace(1) is 50x24.
+        // Verify exact INI geometry of slots so Weapon(2) is 50x102 and Necklace(1) is 50x24.
         assert_eq!((layout.slots[1].w, layout.slots[1].h), (50.0, 24.0), "slot 1 must be Necklace");
         assert_eq!((layout.slots[2].w, layout.slots[2].h), (50.0, 102.0), "slot 2 must be Weapon");
         assert_eq!((layout.slots[3].w, layout.slots[3].h), (50.0, 76.0), "slot 3 must be Cloth");

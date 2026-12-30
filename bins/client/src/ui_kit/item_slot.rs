@@ -1,0 +1,352 @@
+//! Reusable item slot building block (`ItemSlot`) and client-wide icon cache (`ItemIconCache`).
+//!
+//! Automatically renders `.spr` item icons with aspect-preserving fit, SHXT quality/usability
+//! backgrounds & animated gold/purple borders (`item_face`), stack counts, hover detection,
+//! and direct tooltip integration with `item_hover`.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+
+use crate::bitmap_font::BitmapText;
+use crate::files::Files;
+use crate::hud_ui::{load_icon, PlayerStats};
+use crate::inv_ui::ClientItem;
+use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace};
+use crate::item_hover::CELL_MOUSE_OVER;
+use crate::ui::Rect4;
+use crate::ui_kit::hit_test;
+use crate::ui_manager::{UiPointerState, UiSurfaceKind};
+use crate::Form;
+
+/// Single shared cache of loaded item `.spr` icon textures across all UI screens.
+#[derive(Resource, Default)]
+pub struct ItemIconCache {
+    handles: HashMap<String, Handle<Image>>,
+}
+
+impl ItemIconCache {
+    /// Load (or fetch cached) frame 0 of an item icon `.spr`.
+    pub fn get_or_load(
+        &mut self,
+        files: &Files,
+        images: &mut Assets<Image>,
+        vpath: &str,
+    ) -> Option<Handle<Image>> {
+        if vpath.is_empty() {
+            return None;
+        }
+        load_icon(files, images, &mut self.handles, vpath)
+    }
+
+    pub fn len(&self) -> usize {
+        self.handles.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.handles.is_empty()
+    }
+
+    pub fn contains(&self, vpath: &str) -> bool {
+        self.handles.contains_key(vpath)
+    }
+}
+
+/// Reusable item-slot component managed automatically by [`update_item_slots`] and [`sync_item_slots`].
+///
+/// Any hovered [`ItemSlot`] containing `Some(item)` is picked up automatically by `item_hover`
+/// to display the authentic SHXT item tooltip without adding screen-specific branches.
+#[derive(Component, Clone, Debug)]
+pub struct ItemSlot {
+    pub surface: UiSurfaceKind,
+    pub max_w: f32,
+    pub max_h: f32,
+    pub show_stack_count: bool,
+    pub show_quality_frame: bool,
+    /// When `Some(equip_slot)`, tooltips light up hidden magic lines using `item.active_count`.
+    pub worn_slot: Option<usize>,
+    pub item: Option<ClientItem>,
+    pub hovered: bool,
+}
+
+impl ItemSlot {
+    pub fn new(surface: UiSurfaceKind, max_w: f32, max_h: f32) -> Self {
+        Self {
+            surface,
+            max_w: max_w.max(16.0),
+            max_h: max_h.max(16.0),
+            show_stack_count: true,
+            show_quality_frame: true,
+            worn_slot: None,
+            item: None,
+            hovered: false,
+        }
+    }
+
+    pub fn with_worn_slot(mut self, slot: usize) -> Self {
+        self.worn_slot = Some(slot);
+        self.show_stack_count = false;
+        self
+    }
+
+    pub fn with_stack_count(mut self, show: bool) -> Self {
+        self.show_stack_count = show;
+        self
+    }
+
+    pub fn with_quality_frame(mut self, show: bool) -> Self {
+        self.show_quality_frame = show;
+        self
+    }
+
+    /// Compute icon display size for grid dimensions `dims` (`(cols, rows)`),
+    /// preserving aspect ratio while fitting inside `(max_w, max_h)`.
+    pub fn fit_icon_size(dims: (usize, usize), max_w: f32, max_h: f32) -> Vec2 {
+        let cell_px = 26.0;
+        let desired_w = (dims.0.max(1) as f32) * cell_px;
+        let desired_h = (dims.1.max(1) as f32) * cell_px;
+        let scale = (max_w / desired_w).min(max_h / desired_h).min(1.0);
+        Vec2::new((desired_w * scale).floor().max(1.0), (desired_h * scale).floor().max(1.0))
+    }
+}
+
+#[derive(Component, Clone, Copy)]
+pub struct ItemSlotIcon {
+    pub slot_entity: Entity,
+}
+
+#[derive(Component, Clone, Copy)]
+pub struct ItemSlotCount {
+    pub slot_entity: Entity,
+}
+
+/// Spawns a positioned [`ItemSlot`] cell with `item_face` backdrop/glow, icon node, and stack counter.
+pub fn spawn_item_slot(
+    parent: &mut ChildSpawnerCommands,
+    rect: Rect4,
+    slot: ItemSlot,
+) -> Entity {
+    let max_w = slot.max_w;
+    let max_h = slot.max_h;
+    let mut cell_cmd = parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(rect.x),
+            top: Val::Px(rect.y),
+            width: Val::Px(rect.w.max(16.0)),
+            height: Val::Px(rect.h.max(16.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        ItemFace::default(),
+        slot,
+    ));
+    let slot_entity = cell_cmd.id();
+    cell_cmd.with_children(|cell| {
+        spawn_item_back(cell, 0.0);
+        spawn_item_ring(cell, 0.0);
+        cell.spawn((
+            Node {
+                width: Val::Px(max_w),
+                height: Val::Px(max_h),
+                display: Display::None,
+                ..default()
+            },
+            ImageNode::default(),
+            ItemSlotIcon { slot_entity },
+        ));
+        cell.spawn((
+            BitmapText::label("", 12.0, Color::WHITE),
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(2.0),
+                bottom: Val::Px(1.0),
+                display: Display::None,
+                ..default()
+            },
+            ItemSlotCount { slot_entity },
+        ));
+    });
+    slot_entity
+}
+
+/// Updates `ItemSlot::hovered` for all visible slots via [`UiPointerState`] and [`hit_test`].
+pub fn update_item_slots(
+    form: Res<Form>,
+    pointer: Res<UiPointerState>,
+    mut slots: Query<(
+        &mut ItemSlot,
+        &ComputedNode,
+        &UiGlobalTransform,
+        Option<&InheritedVisibility>,
+    )>,
+) {
+    for (mut slot, cn, tf, vis) in &mut slots {
+        let visible = form.in_game && vis.is_none_or(|v| v.get());
+        if !visible || !pointer.allows(slot.surface) {
+            slot.hovered = false;
+            continue;
+        }
+        slot.hovered = pointer
+            .cursor_phys
+            .is_some_and(|pt| hit_test(cn, tf, pt));
+    }
+}
+
+/// Synchronizes `ItemFace`, cached `.spr` icon `ImageNode`, and stack counter for all [`ItemSlot`]s.
+pub fn sync_item_slots(
+    files: Option<Res<Files>>,
+    stats: Option<Res<PlayerStats>>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: ResMut<ItemIconCache>,
+    mut slot_q: Query<(&ItemSlot, &mut ItemFace)>,
+    mut icon_q: Query<(&ItemSlotIcon, &mut Node, &mut ImageNode), Without<ItemSlotCount>>,
+    mut count_q: Query<(&ItemSlotCount, &mut Node, &mut BitmapText), Without<ItemSlotIcon>>,
+) {
+    let default_stats = PlayerStats::default();
+    let stats_ref = stats.as_deref().unwrap_or(&default_stats);
+
+    for (slot, mut face) in &mut slot_q {
+        let want_face = if let Some(item) = slot.item.as_ref() {
+            if slot.show_quality_frame {
+                ItemFace {
+                    back: item_back(item, stats_ref, slot.hovered),
+                    glow: item_glow(item),
+                }
+            } else {
+                ItemFace {
+                    back: if slot.hovered { CELL_MOUSE_OVER } else { Color::NONE },
+                    glow: None,
+                }
+            }
+        } else {
+            ItemFace::default()
+        };
+        if *face != want_face {
+            *face = want_face;
+        }
+    }
+
+    for (icon_ref, mut node, mut img) in &mut icon_q {
+        let Ok((slot, _)) = slot_q.get(icon_ref.slot_entity) else {
+            continue;
+        };
+        if let (Some(item), Some(files)) = (slot.item.as_ref(), files.as_deref()) {
+            let sz = ItemSlot::fit_icon_size(item.dims(), slot.max_w, slot.max_h);
+            if node.width != Val::Px(sz.x) {
+                node.width = Val::Px(sz.x);
+            }
+            if node.height != Val::Px(sz.y) {
+                node.height = Val::Px(sz.y);
+            }
+            if let Some(handle) = cache.get_or_load(files, &mut images, &item.icon) {
+                if img.image != handle {
+                    img.image = handle;
+                }
+                if node.display != Display::Flex {
+                    node.display = Display::Flex;
+                }
+                continue;
+            }
+        }
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+    }
+
+    for (cnt_ref, mut node, mut txt) in &mut count_q {
+        let Ok((slot, _)) = slot_q.get(cnt_ref.slot_entity) else {
+            continue;
+        };
+        let show = slot
+            .item
+            .as_ref()
+            .filter(|it| slot.show_stack_count && it.count > 1)
+            .map(|it| it.count.to_string());
+        if let Some(want) = show {
+            if node.display != Display::Flex {
+                node.display = Display::Flex;
+            }
+            if txt.text != want {
+                txt.text = want;
+            }
+        } else if node.display != Display::None {
+            node.display = Display::None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_icon_size_preserves_aspect_ratio_inside_slot_bounds() {
+        // Tall 2x3 weapon in 48x100 weapon slot -> fits at natural 52x78 scaled by 48/52
+        let sz = ItemSlot::fit_icon_size((2, 3), 48.0, 100.0);
+        assert!(sz.x <= 48.0 && sz.y <= 100.0);
+        assert!((sz.y / sz.x - 1.5).abs() < 0.1, "sz={sz:?}");
+
+        // 1x1 ring in 22x22 slot -> square 22x22
+        let ring = ItemSlot::fit_icon_size((1, 1), 22.0, 22.0);
+        assert_eq!(ring, Vec2::new(22.0, 22.0));
+
+        // 2x1 necklace in 48x22 slot -> fits within height 22 while preserving 2:1
+        let neck = ItemSlot::fit_icon_size((2, 1), 48.0, 22.0);
+        assert!(neck.x <= 48.0 && neck.y <= 22.0);
+        assert!((neck.x / neck.y - 2.0).abs() < 0.1, "neck={neck:?}");
+    }
+
+    #[test]
+    fn update_item_slots_tracks_hover_respecting_surface() {
+        let mut world = World::new();
+        world.insert_resource(Form { in_game: true, ..Default::default() });
+        world.insert_resource(UiPointerState {
+            cursor_phys: Some(Vec2::new(100.0, 100.0)),
+            top_surface: Some(UiSurfaceKind::ViewEquipPanel),
+            pointer_over_ui: true,
+            ..Default::default()
+        });
+
+        let mut cn = ComputedNode::default();
+        cn.size = Vec2::new(48.0, 48.0);
+        let tf = UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(100.0, 100.0)));
+        let ent = world
+            .spawn((
+                ItemSlot::new(UiSurfaceKind::ViewEquipPanel, 48.0, 48.0).with_worn_slot(2),
+                cn,
+                tf,
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_item_slots);
+
+        schedule.run(&mut world);
+        assert!(world.get::<ItemSlot>(ent).unwrap().hovered);
+
+        // Another surface covers ViewEquipPanel -> hover clears
+        world.resource_mut::<UiPointerState>().top_surface = Some(UiSurfaceKind::ModalPrompt);
+        schedule.run(&mut world);
+        assert!(!world.get::<ItemSlot>(ent).unwrap().hovered);
+    }
+
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    #[test]
+    fn item_icon_cache_loads_once_and_reuses_handle() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan(&root);
+        let mut images = Assets::<Image>::default();
+        let mut cache = ItemIconCache::default();
+        let path = r"\spr\ui3\ky_nang\ky_nang-quan_be.spr";
+        let h1 = cache.get_or_load(&files, &mut images, path).expect("first load");
+        let count_after_first = images.len();
+        let h2 = cache.get_or_load(&files, &mut images, path).expect("cached load");
+        assert_eq!(h1, h2);
+        assert_eq!(images.len(), count_after_first, "second lookup must not allocate new Image");
+        assert_eq!(cache.len(), 1);
+    }
+}

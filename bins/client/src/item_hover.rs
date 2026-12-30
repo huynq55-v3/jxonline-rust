@@ -628,7 +628,7 @@ pub enum HoverTarget {
     Shop(i32, usize),
     Skill(SkillPlace, u16),
     ChatItem(Entity),
-    ViewedEquip(usize),
+    KitSlot(Entity),
 }
 
 /// Where the mouse finds a skill.
@@ -692,7 +692,7 @@ pub struct HoverSources<'w, 's> {
     potions: Res<'w, PotionCatalog>,
     magics: Res<'w, MagicItemCatalog>,
     stories: Res<'w, ItemStories>,
-    view_equip: Option<Res<'w, crate::view_equip_ui::ViewEquipState>>,
+    kit_slots: Query<'w, 's, (Entity, &'static crate::ui_kit::ItemSlot)>,
     hud_btns: Query<'w, 's, &'static HudBtn>,
     chat_items: Query<'w, 's, (Entity, &'static crate::chat_ui::ChatItemLink, &'static ComputedNode, &'static UiGlobalTransform)>,
     skill: SkillHover<'w>,
@@ -762,17 +762,14 @@ impl HoverSources<'_, '_> {
         if !self.f.in_game {
             return None;
         }
-        if self.pointer.allows(UiSurfaceKind::ViewEquipPanel) {
-            if let Some(ve) = self.view_equip.as_deref().filter(|v| v.open) {
-                if let Some(slot) = ve.hovered_slot {
-                    if let Some(item) = ve.item_in_slot(slot).and_then(|it| it.parsed.as_ref()) {
-                        let lines = item_lines(item, self.stories.of(item), Some(slot), &self.stats, false);
-                        let tip = Tip::of_item(&item.icon, item.dims(), wrap_lines(lines));
-                        return Some((HoverTarget::ViewedEquip(slot), tip));
-                    }
+        for (entity, slot) in &self.kit_slots {
+            if slot.hovered && self.pointer.allows(slot.surface) {
+                if let Some(item) = slot.item.as_ref() {
+                    let lines = item_lines(item, self.stories.of(item), slot.worn_slot, &self.stats, false);
+                    let tip = Tip::of_item(&item.icon, item.dims(), wrap_lines(lines));
+                    return Some((HoverTarget::KitSlot(entity), tip));
                 }
             }
-            return None;
         }
         if self.pointer.allows(UiSurfaceKind::Chat) && !self.chat.link_popup_open() {
             let cursor = self.pointer.cursor_phys?;

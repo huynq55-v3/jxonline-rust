@@ -10,6 +10,7 @@ pub mod button;
 pub mod context_menu;
 pub mod focus;
 pub mod input;
+pub mod item_slot;
 pub mod prompt;
 pub mod scroll_list;
 pub mod tab_bar;
@@ -25,6 +26,9 @@ pub use context_menu::{
 };
 pub use focus::{sync_keyboard_focus, KeyboardFocusOwner, UiKeyboardFocus};
 pub use input::{truncate_utf8_bytes, InputOutcome, NumberField, TextField};
+pub use item_slot::{
+    spawn_item_slot, sync_item_slots, update_item_slots, ItemIconCache, ItemSlot,
+};
 pub use prompt::{
     spawn_modal_prompt, sync_modal_prompt, update_modal_prompt, ActivePrompt, ModalPromptResult,
     ModalPromptState, PromptKind, PromptValue,

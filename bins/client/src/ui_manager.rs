@@ -644,7 +644,6 @@ pub struct EscapeParams<'w, 's> {
     team: ResMut<'w, crate::team_ui::TeamState>,
     tong: ResMut<'w, crate::tong_ui::TongState>,
     rank: Option<ResMut<'w, crate::rank_ui::RankState>>,
-    view_equip: Option<ResMut<'w, crate::view_equip_ui::ViewEquipState>>,
     menu_states: Option<ResMut<'w, crate::menu_state_ui::MenuStates>>,
     modal_prompt: Option<ResMut<'w, crate::ui_kit::ModalPromptState>>,
     modal_prompt_results: Option<ResMut<'w, Messages<crate::ui_kit::ModalPromptResult>>>,
@@ -679,7 +678,6 @@ fn close_windows_in_game(p: &mut EscapeParams<'_, '_>) -> bool {
         || p.tong.open
         || p.team.nearby_open
         || p.rank.as_ref().is_some_and(|rank| rank.open)
-        || p.view_equip.as_ref().is_some_and(|ve| ve.open)
         || any_kit_open;
     if !any_open {
         return false;
@@ -722,9 +720,6 @@ fn close_windows_in_game(p: &mut EscapeParams<'_, '_>) -> bool {
     p.team.nearby_open = false;
     if let Some(rank) = &mut p.rank {
         rank.open = false;
-    }
-    if let Some(view_equip) = &mut p.view_equip {
-        view_equip.close();
     }
     for (ent, mut win) in &mut p.kit_windows {
         if win.open && win.closable_by_esc {
@@ -1410,7 +1405,17 @@ mod tests {
     #[test]
     fn esc_closes_view_equip_without_opening_menu() {
         let (mut world, mut schedule, _sent) = esc_world();
+        schedule.add_systems(crate::view_equip_ui::sync_view_equip_ui.after(handle_escape_key));
         world.resource_mut::<crate::view_equip_ui::ViewEquipState>().open = true;
+        world.spawn((
+            crate::ui_kit::UiWindow::new(
+                crate::view_equip_ui::VIEW_EQUIP_WINDOW_ID,
+                UiSurfaceKind::ViewEquipPanel,
+                UiLayer::POPUP,
+            )
+            .initially_open(true),
+            crate::view_equip_ui::ViewEquipRoot,
+        ));
         press_esc(&mut world, &mut schedule);
         assert!(!world.resource::<crate::view_equip_ui::ViewEquipState>().open);
         assert!(!menu_open(&world));

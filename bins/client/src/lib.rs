@@ -932,6 +932,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
         .init_resource::<ui_kit::UiKeyboardFocus>()
         .init_resource::<ui_kit::ModalPromptState>()
         .init_resource::<ui_kit::ContextMenuState>()
+        .init_resource::<ui_kit::ItemIconCache>()
         .add_message::<ui_kit::UiButtonClicked>()
         .add_message::<ui_kit::UiWindowClosed>()
         .add_message::<ui_kit::ModalPromptResult>()
@@ -1013,7 +1014,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         (skill_ui::update_skill_ui, hud_ui::sync_button_states).chain(),
                         hud_ui::update_ui_input,
                         minimap::update_minimap_input,
-                        (chat_ui::update_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>), tong_ui::update_tong_ui, view_equip_ui::update_view_equip_ui, menu_state_ui::update_trade_banner_prompt).chain(),
+                        (chat_ui::update_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>), tong_ui::update_tong_ui, menu_state_ui::update_trade_banner_prompt).chain(),
                         team_ui::update_team_ui,
                         (team_ui::update_team_panel, nearby_ui::update, friend_ui::update_friend_ui, sysmsg_ui::update_sysmsg_ui).chain(),
                         (
@@ -1022,6 +1023,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                             ui_kit::update_context_menu,
                             ui_kit::update_spr_buttons,
                             ui_kit::update_tab_bars,
+                            ui_kit::update_item_slots,
                             ui_manager::handle_escape_key,
                             ui_kit::sync_keyboard_focus,
                         )
@@ -1075,8 +1077,14 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
             menu_state_ui::sync_trade_banner_prompt,
                             team_ui::sync_team_panel,
                             tong_ui::sync_tong_ui,
-            view_equip_ui::sync_view_equip_ui,
-                            (ui_kit::sync_ui_windows, ui_kit::sync_modal_prompt, ui_kit::sync_context_menu).chain(),
+                            (
+                                view_equip_ui::sync_view_equip_ui,
+                                ui_kit::sync_ui_windows,
+                                ui_kit::sync_item_slots,
+                                ui_kit::sync_modal_prompt,
+                                ui_kit::sync_context_menu,
+                            )
+                                .chain(),
                             (team_ui::sync_team_hp, friend_ui::sync_friend_ui, friend_ui::sync_friend_overlays, sysmsg_ui::sync_sysmsg_ui).chain(),
                             nearby_ui::sync.run_if(resource_exists::<nearby_ui::NearbyLayout>),
                         )
