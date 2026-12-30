@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::KeyboardInput;
+#[cfg(test)]
+use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -25,6 +27,7 @@ use crate::store_box_layout::{
     INPUT_RGB, MONEY_H, MONEY_IMG, MONEY_RECT, MONEY_W, PAGE_COUNT, PAGE_NAMES, PAGE_RECT, POINTS_IMG, POINTS_TITLE,
     TEXT_FONT, TEXT_RGB, TITLE_RECT, TITLE_RGB,
 };
+use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, UiKeyboardFocus};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::window_drag::{MovableWindow, MovedWindows};
 use crate::{Form, Net};
@@ -173,6 +176,7 @@ pub fn update_store_box(
     mut p0: ResMut<P0State>,
     mut inv: ResMut<InventoryState>,
     mut pointer: ResMut<UiPointerState>,
+    mut kb_focus: Option<ResMut<UiKeyboardFocus>>,
     btns: Query<(&BoxBtnArea, &ComputedNode, &UiGlobalTransform)>,
     tiles: Query<(&BoxTile, &ComputedNode, &UiGlobalTransform)>,
     cells: Query<(&BoxCell, &ComputedNode, &UiGlobalTransform)>,
@@ -182,6 +186,11 @@ pub fn update_store_box(
     if !f.in_game || !(p0.box_open || p0.money_prompt().is_some()) {
         p0.hovered_box_btn = None;
         p0.money_box = None;
+        if let Some(focus) = &mut kb_focus {
+            if p0.split.is_none() {
+                focus.release(KeyboardFocusOwner::P0Input);
+            }
+        }
         kb.clear();
         return;
     }
@@ -189,21 +198,30 @@ pub fn update_store_box(
     // `KUiGetMoney` is exclusive: the keys and the mouse go to it only.
     let money_on_top = pointer.allows(UiSurfaceKind::MoneyModal);
     if money_on_top {
+        if let Some(focus) = &mut kb_focus {
+            focus.claim(KeyboardFocusOwner::P0Input);
+        }
         let mut confirm = false;
-        for ev in kb.read().filter(|ev| ev.state.is_pressed()) {
+        for ev in kb.read() {
             let Some(m) = p0.money_box.as_mut() else { break };
-            match &ev.logical_key {
-                Key::Enter => confirm = true,
-                Key::Backspace => m.backspace(),
-                _ => ev.text.iter().flat_map(|t| t.chars()).filter_map(|c| c.to_digit(10)).for_each(|d| m.push_digit(d)),
+            if m.handle_key(ev) == InputOutcome::Submit {
+                confirm = true;
             }
         }
         if confirm {
             confirm_money(&mut p0, &net);
+            if let Some(focus) = &mut kb_focus {
+                focus.release(KeyboardFocusOwner::P0Input);
+            }
             audio.play_ui(UiSound::WndOpenClose);
             return;
         }
     } else {
+        if let Some(focus) = &mut kb_focus {
+            if p0.money_prompt().is_none() && p0.split.is_none() {
+                focus.release(KeyboardFocusOwner::P0Input);
+            }
+        }
         kb.clear();
     }
 

@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::KeyboardInput;
+#[cfg(test)]
+use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -20,6 +22,7 @@ use crate::item_face::{item_back, item_glow, ItemFace};
 use crate::item_hover::DropPreview;
 use crate::module::{add_lines, ClientSet, EnterGame, ModuleLines, ServerLine};
 use crate::p0_ui::{P0State, SplitPrompt};
+use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, NumberField, UiKeyboardFocus};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::window_drag::{MovableWindow, MovedWindows};
 use crate::{Form, Net};
@@ -234,8 +237,8 @@ pub struct TradeState {
     theirs: Offer,
     /// The shown page of my bag.
     tab: u8,
-    /// The money that I change now. The server gets it when I am ready.
-    editing: Option<i32>,
+    /// The money that I change now (`ui_kit::NumberField`). The server gets it when I am ready.
+    editing: Option<NumberField>,
     /// The held money button, and the time to its next step.
     step: Option<(TradeBtn, f32)>,
     /// A key of this frame went to the money.
@@ -380,12 +383,16 @@ impl TradeState {
     /// `KUiTrade::OnMoneyChanged` (`0x45e930`): one more or one less, up to the money in the bag.
     fn step_money(&mut self, btn: TradeBtn, max: i32) {
         let by = if btn == TradeBtn::AddMoney { 1 } else { -1 };
-        self.editing = Some((self.editing.unwrap_or(self.mine.cash) + by).clamp(0, max));
+        let field = self
+            .editing
+            .get_or_insert_with(|| NumberField::new(0, i64::from(max)).with_value(i64::from(self.mine.cash)));
+        field.set_max_bound(i64::from(max));
+        field.step(by);
     }
 
     /// Ends the change of the money. Returns the command for the server.
     fn commit_money(&mut self) -> Option<String> {
-        let amount = self.editing.take()?;
+        let amount = self.editing.take()?.value() as i32;
         (amount != self.mine.cash).then(|| format!("trade_cash {amount}"))
     }
 }
@@ -518,7 +525,9 @@ pub fn update_trade(
     mut p0: ResMut<P0State>,
     mut inv: ResMut<InventoryState>,
     mut pointer: ResMut<UiPointerState>,
+    mut kb_focus: Option<ResMut<UiKeyboardFocus>>,
 ) {
+    const TRADE_MONEY_FOCUS: KeyboardFocusOwner = KeyboardFocusOwner::Custom("trade_money");
     let p0 = &mut *p0;
     let state = &mut p0.trade;
     state.key_used = false;
@@ -526,6 +535,9 @@ pub fn update_trade(
         state.close();
     }
     if !state.open {
+        if let Some(focus) = &mut kb_focus {
+            focus.release(TRADE_MONEY_FOCUS);
+        }
         kb.clear();
         return;
     }
@@ -536,20 +548,23 @@ pub fn update_trade(
     };
 
     let max = stats.cash.clamp(0, MAX_MONEY);
-    for ev in kb.read().filter(|ev| ev.state.is_pressed()) {
-        let Some(amount) = state.editing.as_mut() else { break };
+    for ev in kb.read() {
+        if !ev.state.is_pressed() {
+            continue;
+        }
+        let Some(field) = state.editing.as_mut() else { break };
+        field.set_max_bound(i64::from(max));
         state.key_used = true;
-        match &ev.logical_key {
-            Key::Enter => {
-                send(state.commit_money());
-                audio.play_ui(UiSound::WndOpenClose);
-            }
-            Key::Backspace => *amount /= 10,
-            _ => {
-                for d in ev.text.iter().flat_map(|t| t.chars()).filter_map(|c| c.to_digit(10)) {
-                    *amount = (*amount as i64 * 10 + d as i64).min(max as i64) as i32;
-                }
-            }
+        if field.handle_key(ev) == InputOutcome::Submit {
+            send(state.commit_money());
+            audio.play_ui(UiSound::WndOpenClose);
+        }
+    }
+    if let Some(focus) = &mut kb_focus {
+        if state.editing.is_some() {
+            focus.claim(TRADE_MONEY_FOCUS);
+        } else {
+            focus.release(TRADE_MONEY_FOCUS);
         }
     }
 
@@ -633,7 +648,12 @@ pub fn update_trade(
             audio.play_ui(UiSound::PickPutItem);
         }
         Hot::Money if !state.mine.locked => {
-            state.editing.get_or_insert(state.mine.cash);
+            state.editing.get_or_insert_with(|| {
+                NumberField::new(0, i64::from(max)).with_value(i64::from(state.mine.cash))
+            });
+            if let Some(focus) = &mut kb_focus {
+                focus.claim(TRADE_MONEY_FOCUS);
+            }
         }
         Hot::Btn(btn) if state.enabled(btn) => {
             let cmd = match btn {
@@ -737,7 +757,10 @@ pub fn sync_trade(
         }
     }
 
-    let my_cash = state.editing.unwrap_or(state.mine.cash);
+    let my_cash = state
+        .editing
+        .as_ref()
+        .map_or(state.mine.cash, |f| f.value() as i32);
     for (kind, mut t) in &mut texts {
         let mut want = t.clone();
         want.border = rgb(TEXT_BORDER_RGB);

@@ -5,6 +5,7 @@
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::ButtonState;
+use bevy::prelude::{ButtonInput, KeyCode};
 
 /// Result of feeding one [`KeyboardInput`] event into [`TextField`] or [`NumberField`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +143,15 @@ impl TextField {
     }
 
     pub fn handle_key(&mut self, ev: &KeyboardInput) -> InputOutcome {
+        self.handle_key_filtered(ev, |_| true)
+    }
+
+    /// Process one [`KeyboardInput`] event, keeping only typed characters accepted by `allow_char`.
+    pub fn handle_key_filtered(
+        &mut self,
+        ev: &KeyboardInput,
+        mut allow_char: impl FnMut(char) -> bool,
+    ) -> InputOutcome {
         if ev.state != ButtonState::Pressed {
             return InputOutcome::Unchanged;
         }
@@ -156,20 +166,31 @@ impl TextField {
                 }
             }
             Key::Space => {
-                if self.push_char(' ') {
+                if allow_char(' ') && self.push_char(' ') {
                     InputOutcome::Changed
                 } else {
                     InputOutcome::Unchanged
                 }
             }
-            Key::Character(s) => {
-                if self.push_str(s.as_str()) {
+            _ => {
+                let text = ev.text.as_deref().or_else(|| match &ev.logical_key {
+                    Key::Character(s) => Some(s.as_str()),
+                    _ => None,
+                });
+                let mut changed = false;
+                if let Some(s) = text {
+                    for ch in s.chars().filter(|&c| allow_char(c)) {
+                        if self.push_char(ch) {
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
                     InputOutcome::Changed
                 } else {
                     InputOutcome::Unchanged
                 }
             }
-            _ => InputOutcome::Unchanged,
         }
     }
 }
@@ -185,6 +206,7 @@ pub struct NumberField {
     pub max: i64,
     pub raw: String,
     pristine: bool,
+    max_digits: Option<usize>,
 }
 
 impl NumberField {
@@ -195,6 +217,7 @@ impl NumberField {
             max,
             raw: String::new(),
             pristine: true,
+            max_digits: None,
         }
     }
 
@@ -202,6 +225,34 @@ impl NumberField {
         self.set_value(value);
         self.pristine = true;
         self
+    }
+
+    /// Initialize with `value` ready for direct appending (`pristine = false`).
+    pub fn with_value(mut self, value: i64) -> Self {
+        self.set_value(value);
+        self
+    }
+
+    /// Initialize from an existing raw digit draft (`pristine = false`), preserving empty drafts.
+    pub fn with_raw(mut self, raw: impl Into<String>) -> Self {
+        self.raw = raw.into();
+        self.pristine = false;
+        self
+    }
+
+    /// Restrict the maximum number of digits accepted by [`Self::push_digit`] (e.g. `MaxLen=2`).
+    pub fn with_max_digits(mut self, max_digits: usize) -> Self {
+        self.max_digits = Some(max_digits.max(1));
+        self
+    }
+
+    /// Update the upper bound cleanly (e.g. when player cash changes mid-edit).
+    pub fn set_max_bound(&mut self, max: i64) {
+        self.max = max.max(self.min);
+        if !self.raw.is_empty() {
+            let v = self.value();
+            self.raw = v.to_string();
+        }
     }
 
     pub fn value(&self) -> i64 {
@@ -242,6 +293,11 @@ impl NumberField {
     pub fn push_digit(&mut self, ch: char) -> bool {
         if !ch.is_ascii_digit() {
             return false;
+        }
+        if let Some(limit) = self.max_digits {
+            if !self.pristine && self.raw != "0" && self.raw.len() >= limit {
+                return false;
+            }
         }
         let digit = (ch as u8 - b'0') as i64;
         let current = if self.pristine || self.raw.is_empty() {
@@ -306,11 +362,17 @@ impl NumberField {
                     InputOutcome::Unchanged
                 }
             }
-            Key::Character(s) => {
+            _ => {
+                let text = ev.text.as_deref().or_else(|| match &ev.logical_key {
+                    Key::Character(s) => Some(s.as_str()),
+                    _ => None,
+                });
                 let mut changed = false;
-                for ch in s.chars() {
-                    if self.push_digit(ch) {
-                        changed = true;
+                if let Some(s) = text {
+                    for ch in s.chars() {
+                        if self.push_digit(ch) {
+                            changed = true;
+                        }
                     }
                 }
                 if changed {
@@ -319,7 +381,48 @@ impl NumberField {
                     InputOutcome::Unchanged
                 }
             }
-            _ => InputOutcome::Unchanged,
+        }
+    }
+
+    /// Apply digit/backspace/arrow presses from [`ButtonInput<KeyCode>`] (for systems without `KeyboardInput`).
+    pub fn apply_keycodes(&mut self, keys: &ButtonInput<KeyCode>) -> InputOutcome {
+        const DIGITS: [(KeyCode, char); 20] = [
+            (KeyCode::Digit0, '0'), (KeyCode::Numpad0, '0'),
+            (KeyCode::Digit1, '1'), (KeyCode::Numpad1, '1'),
+            (KeyCode::Digit2, '2'), (KeyCode::Numpad2, '2'),
+            (KeyCode::Digit3, '3'), (KeyCode::Numpad3, '3'),
+            (KeyCode::Digit4, '4'), (KeyCode::Numpad4, '4'),
+            (KeyCode::Digit5, '5'), (KeyCode::Numpad5, '5'),
+            (KeyCode::Digit6, '6'), (KeyCode::Numpad6, '6'),
+            (KeyCode::Digit7, '7'), (KeyCode::Numpad7, '7'),
+            (KeyCode::Digit8, '8'), (KeyCode::Numpad8, '8'),
+            (KeyCode::Digit9, '9'), (KeyCode::Numpad9, '9'),
+        ];
+        if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+            return InputOutcome::Submit;
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            return InputOutcome::Cancel;
+        }
+        let mut changed = false;
+        for (kc, ch) in DIGITS {
+            if keys.just_pressed(kc) && self.push_digit(ch) {
+                changed = true;
+            }
+        }
+        if keys.just_pressed(KeyCode::Backspace) && self.pop() {
+            changed = true;
+        }
+        if keys.just_pressed(KeyCode::ArrowUp) && self.step(1) {
+            changed = true;
+        }
+        if keys.just_pressed(KeyCode::ArrowDown) && self.step(-1) {
+            changed = true;
+        }
+        if changed {
+            InputOutcome::Changed
+        } else {
+            InputOutcome::Unchanged
         }
     }
 }
@@ -407,5 +510,35 @@ mod tests {
         assert_eq!(nf.value(), 1);
         assert_eq!(nf.handle_key(&key_event(Key::Enter)), InputOutcome::Submit);
         assert_eq!(nf.handle_key(&key_event(Key::Escape)), InputOutcome::Cancel);
+    }
+
+    #[test]
+    fn number_field_max_digits_with_value_and_keycodes() {
+        // KTC / Split style: existing value appends up to 2 digits, 3rd digit ignored
+        let mut nf = NumberField::new(0, 99).with_value(1).with_max_digits(2);
+        assert_eq!(nf.handle_key(&key_event(Key::Character("5".into()))), InputOutcome::Changed);
+        assert_eq!(nf.value(), 15);
+        assert_eq!(nf.handle_key(&key_event(Key::Character("7".into()))), InputOutcome::Unchanged);
+        assert_eq!(nf.value(), 15);
+
+        // ButtonInput<KeyCode> path used by ShopConfirm
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Backspace);
+        assert_eq!(nf.apply_keycodes(&keys), InputOutcome::Changed);
+        assert_eq!(nf.value(), 1);
+        keys.clear();
+        keys.press(KeyCode::Digit8);
+        assert_eq!(nf.apply_keycodes(&keys), InputOutcome::Changed);
+        assert_eq!(nf.value(), 18);
+
+        // Filtered TextField path used by minimap coord input
+        let mut coord = TextField::new().with_max_chars(24);
+        assert_eq!(
+            coord.handle_key_filtered(&key_event(Key::Character("478,x999".into())), |c| {
+                c.is_ascii_digit() || matches!(c, ' ' | ',' | '/' | '-' | '(' | ')')
+            }),
+            InputOutcome::Changed
+        );
+        assert_eq!(coord.value, "478,999");
     }
 }

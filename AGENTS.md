@@ -119,6 +119,15 @@ If a PR is not shared, do not push to its branch. Pick another issue, or ask its
 - **Fix during review (when able):** if the reviewer finds unambiguous, self-contained issues (e.g., missing tests, failed checks, small bugs, or unverified `Kiểm chứng ("Hoàn thành khi")` conditions) and has push access to the PR branch plus any needed data/tools, the reviewer may fix them directly on the PR branch (never force-pushing), run the relevant checks, post a Vietnamese review/comment listing what changed and the verification proof, and tick verified boxes on the linked issue if it has write access. Leave the author's PR description untouched unless updating `Closes #<N>` or verification proof is needed. Once CI (`test`) is green, follow **On approve** below. For design choices, scope changes, ambiguous decisions, or real blockers (missing access, data, tools, or manual verification), do not guess: leave a comment or `REQUEST_CHANGES` instead.
 - **On approve:** keep detailed review feedback as needed. If the reviewer has merge access, CI is green, and the PR is mergeable, **approve and merge** directly. If an approved PR has merge conflicts, the reviewer's agent may resolve the conflicts (merging `main`, never force-pushing), wait for CI (`test`) to go green, and merge it if it has merge access. After merging a PR, delete its remote branch (e.g. `gh pr merge --delete-branch`). Otherwise (no merge access or intentionally holding merge), approve with a short line like `OK, can merge` and mention `@<author>` (or owner).
 
+## Client UI building blocks (`ui_kit`)
+
+- For all new client UI features (windows, `.spr` buttons, text/number inputs, modal prompts, scroll lists, tab bars, item slots, right-click context menus), compose from `bins/client/src/ui_kit/` instead of writing ad-hoc UI systems:
+  - **Window shell & Esc:** `UiWindow` / `spawn_shxt_window` + `UiWindowClosed` (do not add new per-screen `Esc` branches in `ui_manager.rs`).
+  - **Buttons & hit-testing:** `SprButton` / `spawn_spr_button_from_ini` + `UiButtonClicked` and `hit_test` / `hit_test_opt`.
+  - **Inputs & focus:** `TextField`, `NumberField`, `ModalPromptState` (`open_text` / `open_number` / `open_confirm`), and `UiKeyboardFocus` (do not duplicate raw `KeyboardInput` loops or scattered `blocks_keyboard()` chains).
+  - **Lists, tabs, menus, items:** `ScrollListState` + `wheel_line_delta`, `TabBarState`, `ContextMenuState`, `ItemSlot` + `ItemIconCache` (auto-wired into `item_hover.rs`).
+- Keep authentic SHXT 2006 `.ini`/`.spr` layout geometry and pixel coordinates intact when migrating or creating screens.
+
 ## Runtime data
 
 - Do not commit runtime data such as `data/client/skill_binds/` (already in `.gitignore`).

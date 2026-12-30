@@ -5,7 +5,9 @@
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::KeyboardInput;
+#[cfg(test)]
+use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -17,6 +19,7 @@ use crate::inv_ui::rgb;
 use crate::item_face::{item_back, item_glow, spawn_item_back, spawn_item_ring, ItemFace};
 use crate::jx_features::{ShopCatalog, ShopEntryView, ShopState};
 use crate::p0_ui::P0State;
+use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, NumberField, UiKeyboardFocus};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::window_drag::{MovableWindow, MovedWindows};
 use crate::{Form, Net};
@@ -567,10 +570,15 @@ pub fn update_ktc(
     mut shop: ResMut<ShopState>,
     mut p0: ResMut<P0State>,
     mut pointer: ResMut<UiPointerState>,
+    mut kb_focus: Option<ResMut<UiKeyboardFocus>>,
 ) {
+    const KTC_COUNT_FOCUS: KeyboardFocusOwner = KeyboardFocusOwner::Custom("ktc_count");
     if !f.in_game || !shop.ktc_open() {
         kb.clear();
         p0.ktc = KtcState::default();
+        if let Some(focus) = &mut kb_focus {
+            focus.release(KTC_COUNT_FOCUS);
+        }
         return;
     }
     let modal = pointer.active_modal.is_some();
@@ -587,20 +595,26 @@ pub fn update_ktc(
     };
 
     state.key_used = false;
-    for ev in kb.read().filter(|ev| ev.state.is_pressed()) {
-        if modal || !(state.cart_open && state.focus) {
+    for ev in kb.read() {
+        if !ev.state.is_pressed() || modal || !(state.cart_open && state.focus) {
             continue;
         }
         state.key_used = true;
-        match &ev.logical_key {
-            Key::Enter => buy(state),
-            Key::Backspace => state.change_count(|n| n / 10),
-            _ => {
-                for d in ev.text.iter().flat_map(|t| t.chars()).filter_map(|c| c.to_digit(10)) {
-                    // `MaxLen=2`: a third digit is not written.
-                    state.change_count(|n| if n < 10 { n * 10 + d as u16 } else { n });
-                }
-            }
+        let cur = state.good.map_or(0, |g| g.count);
+        let mut nf = NumberField::new(0, i64::from(MAX_COUNT))
+            .with_value(i64::from(cur))
+            .with_max_digits(2);
+        match nf.handle_key(ev) {
+            InputOutcome::Submit => buy(state),
+            InputOutcome::Changed => state.change_count(|_| nf.value() as u16),
+            InputOutcome::Cancel | InputOutcome::Unchanged => {}
+        }
+    }
+    if let Some(focus) = &mut kb_focus {
+        if !modal && state.cart_open && state.focus {
+            focus.claim(KTC_COUNT_FOCUS);
+        } else {
+            focus.release(KTC_COUNT_FOCUS);
         }
     }
 

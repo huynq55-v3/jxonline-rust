@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use jx_spr::Spr;
@@ -21,6 +21,7 @@ use crate::inv_ui::{ClientItem, HeldOrigin, InventoryState};
 use crate::chat_ui::ChatState;
 use crate::store_box_layout::{BoxBtn, MoneyPrompt};
 use crate::ui::{load_spr_frame, load_spr_frames, Ini, Rect4};
+use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, NumberField, TextField, UiKeyboardFocus};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 
 const PANEL_BG: Color = Color::srgba(0.08, 0.06, 0.04, 0.94);
@@ -252,6 +253,28 @@ impl SplitPrompt {
         // Worn items do not stack, so the stack is in the chest or the bag.
         let room = if self.origin == HeldOrigin::StoreBox { "box" } else { "bag" };
         format!("{room}_split {} {qty}", self.uid)
+    }
+
+    fn to_number_field(&self) -> NumberField {
+        NumberField::new(0, i64::from(self.max_qty.max(1)))
+            .with_raw(self.input.clone())
+            .with_max_digits(2)
+    }
+
+    pub fn handle_key(&mut self, ev: &KeyboardInput) -> InputOutcome {
+        let mut nf = self.to_number_field();
+        let outcome = nf.handle_key(ev);
+        if outcome == InputOutcome::Changed {
+            self.input = nf.raw;
+        }
+        outcome
+    }
+
+    pub fn step(&mut self, delta: i32) {
+        let cur = self.input.parse::<i64>().unwrap_or(1);
+        let mut nf = NumberField::new(1, i64::from(self.max_qty.max(1))).with_value(cur);
+        nf.step(i64::from(delta));
+        self.input = nf.value().to_string();
     }
 }
 
@@ -2203,6 +2226,7 @@ pub fn handle_p0_buttons_and_keys(
     mut inv: ResMut<InventoryState>,
     mut chat: ResMut<ChatState>,
     mut ui_pointer: ResMut<UiPointerState>,
+    mut kb_focus: Option<ResMut<UiKeyboardFocus>>,
     net: Res<crate::Net>,
     player_q: Query<&crate::Player>,
     btn_q: Query<(&P0Btn, &ComputedNode, &UiGlobalTransform)>,
@@ -2212,38 +2236,16 @@ pub fn handle_p0_buttons_and_keys(
     };
 
     if p0.split.is_some() {
+        if let Some(focus) = &mut kb_focus {
+            focus.claim(KeyboardFocusOwner::P0Input);
+        }
         let mut confirm_split = false;
         for ev in kb.read() {
-            if !ev.state.is_pressed() {
-                continue;
-            }
-            match &ev.logical_key {
-                Key::Enter => {
-                    confirm_split = true;
-                }
-                Key::Backspace => {
-                    if let Some(sp) = p0.split.as_mut() {
-                        if sp.input.pop().is_some() {
-                            p0.ui_dirty = true;
-                        }
-                    }
-                }
-                _ => {
-                    if let (Some(t), Some(sp)) = (&ev.text, p0.split.as_mut()) {
-                        let mut changed = false;
-                        for ch in t.chars().filter(|c| c.is_ascii_digit()) {
-                            if sp.input.len() < 2 {
-                                if sp.input == "0" {
-                                    sp.input.clear();
-                                }
-                                sp.input.push(ch);
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            p0.ui_dirty = true;
-                        }
-                    }
+            if let Some(sp) = p0.split.as_mut() {
+                match sp.handle_key(ev) {
+                    InputOutcome::Submit => confirm_split = true,
+                    InputOutcome::Changed => p0.ui_dirty = true,
+                    InputOutcome::Cancel | InputOutcome::Unchanged => {}
                 }
             }
         }
@@ -2261,37 +2263,33 @@ pub fn handle_p0_buttons_and_keys(
             }
         }
     } else if p0.auto.settings_open && p0.auto.preset_editing {
+        if let Some(focus) = &mut kb_focus {
+            focus.claim(KeyboardFocusOwner::P0Input);
+        }
+        let mut field = TextField::new()
+            .with_max_chars(28)
+            .with_initial(p0.auto.preset_name.clone());
+        let mut dirty = false;
         for ev in kb.read() {
-            if !ev.state.is_pressed() {
-                continue;
-            }
-            match &ev.logical_key {
-                Key::Enter | Key::Escape => {
+            match field.handle_key_filtered(ev, |c| !c.is_control() && c != '/' && c != '\\') {
+                InputOutcome::Submit | InputOutcome::Cancel => {
                     p0.auto.preset_editing = false;
-                    p0.ui_dirty = true;
+                    dirty = true;
                 }
-                Key::Backspace => {
-                    if p0.auto.preset_name.pop().is_some() {
-                        p0.ui_dirty = true;
-                    }
-                }
-                _ => {
-                    if let Some(t) = &ev.text {
-                        let mut changed = false;
-                        for ch in t.chars().filter(|c| !c.is_control() && *c != '/' && *c != '\\') {
-                            if p0.auto.preset_name.chars().count() < 28 {
-                                p0.auto.preset_name.push(ch);
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            p0.ui_dirty = true;
-                        }
-                    }
-                }
+                InputOutcome::Changed => dirty = true,
+                InputOutcome::Unchanged => {}
             }
         }
+        if dirty {
+            p0.auto.preset_name = field.value;
+            p0.ui_dirty = true;
+        }
     } else {
+        if let Some(focus) = &mut kb_focus {
+            if p0.money_prompt().is_none() {
+                focus.release(KeyboardFocusOwner::P0Input);
+            }
+        }
         kb.clear();
     }
 
@@ -2936,9 +2934,7 @@ pub fn handle_p0_buttons_and_keys(
             }
             P0Btn::SplitStep(delta) => {
                 if let Some(sp) = p0.split.as_mut() {
-                    let cur = sp.input.parse::<i32>().unwrap_or(1);
-                    let next = (cur + delta).clamp(1, sp.max_qty as i32);
-                    sp.input = next.to_string();
+                    sp.step(delta);
                     p0.ui_dirty = true;
                 }
             }

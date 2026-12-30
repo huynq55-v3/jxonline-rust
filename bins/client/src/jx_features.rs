@@ -1322,6 +1322,28 @@ impl ShopConfirmState {
         }
     }
 
+    pub(crate) fn apply_keycodes(&mut self, keys: &ButtonInput<KeyCode>) -> crate::ui_kit::InputOutcome {
+        let max_q = self.max_qty.max(1);
+        let max_digits = max_q.to_string().len();
+        let mut nf = crate::ui_kit::NumberField::new(0, i64::from(max_q))
+            .with_raw(self.input.clone())
+            .with_max_digits(max_digits);
+        let outcome = nf.apply_keycodes(keys);
+        if outcome == crate::ui_kit::InputOutcome::Changed {
+            self.input = nf.raw.clone();
+            self.qty = (nf.value() as u16).clamp(1, max_q);
+        }
+        outcome
+    }
+
+    pub(crate) fn step_qty(&mut self, delta: i32) {
+        let max_q = self.max_qty.max(1);
+        let mut nf = crate::ui_kit::NumberField::new(1, i64::from(max_q)).with_value(i64::from(self.qty));
+        nf.step(i64::from(delta));
+        self.qty = nf.value() as u16;
+        self.input = self.qty.to_string();
+    }
+
     pub(crate) fn selected_qty(&self) -> Option<u16> {
         if self.input.is_empty() || !self.input.bytes().all(|c| c.is_ascii_digit()) { return None; }
         let qty = self.input.parse::<u16>().ok()?;
@@ -2182,13 +2204,19 @@ pub fn update_shop_confirm_ui(
     net: Res<Net>,
     audio: Res<Audio>,
     mut ui_pointer: ResMut<UiPointerState>,
+    mut kb_focus: Option<ResMut<crate::ui_kit::UiKeyboardFocus>>,
     mut shop: ResMut<ShopState>,
     windows: Res<MovedWindows>,
     layout: Res<UiLayoutMetrics>,
     mut q: ShopConfirmQueries,
 ) {
     use crate::shop_layout::{ConfirmBtn, CONFIRM_CANT_BUY_RGB, CONFIRM_H, CONFIRM_PRICE_RGB, CONFIRM_W, SHOP_H, SHOP_W};
+    use crate::ui_kit::{InputOutcome, KeyboardFocusOwner};
+    const SHOP_CONFIRM_FOCUS: KeyboardFocusOwner = KeyboardFocusOwner::Custom("shop_confirm");
     if !f.in_game {
+        if let Some(focus) = &mut kb_focus {
+            focus.release(SHOP_CONFIRM_FOCUS);
+        }
         return;
     }
     let is_open = shop.open && shop.confirm.is_some();
@@ -2201,7 +2229,13 @@ pub fn update_shop_confirm_ui(
         node.top = Val::Px(shop_at.y + inset.y);
     }
     if !is_open || ui_pointer.active_modal != Some(UiSurfaceKind::ShopConfirm) {
+        if let Some(focus) = &mut kb_focus {
+            focus.release(SHOP_CONFIRM_FOCUS);
+        }
         return;
+    }
+    if let Some(focus) = &mut kb_focus {
+        focus.claim(SHOP_CONFIRM_FOCUS);
     }
 
     let left_held = mouse.pressed(MouseButton::Left);
@@ -2252,43 +2286,21 @@ pub fn update_shop_confirm_ui(
 
     if action_cancel {
         shop.confirm = None;
+        if let Some(focus) = &mut kb_focus {
+            focus.release(SHOP_CONFIRM_FOCUS);
+        }
         audio.play_ui(UiSound::WndOpenClose);
         return;
     }
 
     if let Some(cfg) = shop.confirm.as_mut() {
         if cfg.stackable {
-            // Giữ bản nháp khi nhập; chỉ xác nhận số lượng hợp lệ, khớp phần hiển thị.
-            let digits = [
-                (KeyCode::Digit0, '0'), (KeyCode::Numpad0, '0'),
-                (KeyCode::Digit1, '1'), (KeyCode::Numpad1, '1'),
-                (KeyCode::Digit2, '2'), (KeyCode::Numpad2, '2'),
-                (KeyCode::Digit3, '3'), (KeyCode::Numpad3, '3'),
-                (KeyCode::Digit4, '4'), (KeyCode::Numpad4, '4'),
-                (KeyCode::Digit5, '5'), (KeyCode::Numpad5, '5'),
-                (KeyCode::Digit6, '6'), (KeyCode::Numpad6, '6'),
-                (KeyCode::Digit7, '7'), (KeyCode::Numpad7, '7'),
-                (KeyCode::Digit8, '8'), (KeyCode::Numpad8, '8'),
-                (KeyCode::Digit9, '9'), (KeyCode::Numpad9, '9'),
-            ];
-            for (kc, ch) in digits {
-                if keys.just_pressed(kc) && cfg.input.len() < cfg.max_qty.max(1).to_string().len() {
-                    if cfg.input == "0" {
-                        cfg.input.clear();
-                    }
-                    cfg.input.push(ch);
-                    if let Ok(v) = cfg.input.parse::<u16>() {
-                        cfg.qty = v.clamp(1, cfg.max_qty.max(1));
-                    }
-                }
-            }
-            if keys.just_pressed(KeyCode::Backspace) {
-                cfg.input.pop();
-                cfg.qty = cfg.input.parse::<u16>().unwrap_or(1).clamp(1, cfg.max_qty.max(1));
+            // Dùng chung `ui_kit::NumberField` cho phím số/Backspace/mũi tên.
+            if cfg.apply_keycodes(&keys) == InputOutcome::Submit {
+                action_ok = true;
             }
             if qty_delta != 0 {
-                cfg.qty = (cfg.qty as i32 + qty_delta).clamp(1, i32::from(cfg.max_qty.max(1))) as u16;
-                cfg.input = cfg.qty.to_string();
+                cfg.step_qty(qty_delta);
                 audio.play_ui(UiSound::PickPutItem);
             }
         } else if !matches!(cfg.action, ShopConfirmAction::Sell(_)) {
@@ -2301,6 +2313,9 @@ pub fn update_shop_confirm_ui(
         if let Some(command) = shop.confirm.as_ref().and_then(|c| c.command(&inv, shop.sell_quantity_supported)) {
             let _ = net.tx.send(command);
             shop.confirm = None;
+            if let Some(focus) = &mut kb_focus {
+                focus.release(SHOP_CONFIRM_FOCUS);
+            }
             audio.play_ui(UiSound::PickPutItem);
             return;
         }

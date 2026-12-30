@@ -90,6 +90,9 @@ impl MoneyMove {
     }
 }
 
+use bevy::input::keyboard::KeyboardInput;
+use crate::ui_kit::{InputOutcome, NumberField};
+
 /// The open "Số tiền" box (`KUiGetMoney`): it starts at 0 and never holds more than `max`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MoneyPrompt {
@@ -103,14 +106,33 @@ impl MoneyPrompt {
         Self { kind, amount: 0, max: max.max(0) }
     }
 
-    /// `OnCheckInput` after a typed digit.
+    pub fn to_number_field(&self) -> NumberField {
+        NumberField::new(0, i64::from(self.max.max(0))).with_value(i64::from(self.amount.max(0)))
+    }
+
+    /// `OnCheckInput` after a typed digit (backed by [`NumberField`]).
     pub fn push_digit(&mut self, digit: u32) {
-        let next = self.amount as i64 * 10 + digit as i64;
-        self.amount = next.min(self.max as i64) as i32;
+        if let Some(ch) = char::from_digit(digit, 10) {
+            let mut nf = self.to_number_field();
+            nf.push_digit(ch);
+            self.amount = nf.value() as i32;
+        }
     }
 
     pub fn backspace(&mut self) {
-        self.amount /= 10;
+        let mut nf = self.to_number_field();
+        nf.pop();
+        self.amount = nf.value() as i32;
+    }
+
+    /// Process one [`KeyboardInput`] event via shared [`NumberField`].
+    pub fn handle_key(&mut self, ev: &KeyboardInput) -> InputOutcome {
+        let mut nf = self.to_number_field();
+        let outcome = nf.handle_key(ev);
+        if outcome == InputOutcome::Changed {
+            self.amount = nf.value() as i32;
+        }
+        outcome
     }
 
     /// The command of "Xác nhận"; nothing for 0 (`KUiStoreBox::OnGetMoney`).

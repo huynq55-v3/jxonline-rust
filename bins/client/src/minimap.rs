@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 
 use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
 use crate::npcres::NpcAction;
+use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, TextField, UiKeyboardFocus};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::world::MapView;
 use crate::{Form, NpcMark, Player};
@@ -871,6 +872,7 @@ pub struct MinimapInputCtx<'w, 's> {
     state: ResMut<'w, MinimapState>,
     wm: ResMut<'w, crate::jx_features::WorldMapState>,
     ui_pointer: ResMut<'w, UiPointerState>,
+    kb_focus: Option<ResMut<'w, UiKeyboardFocus>>,
 }
 
 /// Handles coordinate input focus/typing, `Tab` toggle, `Esc` collapse, toggle button click, and click-to-move on the minimap.
@@ -949,6 +951,7 @@ pub fn update_minimap_input(
         mut state,
         mut wm,
         mut ui_pointer,
+        mut kb_focus,
     } = ctx;
     state.coord_consumed_key = false;
     if !f.in_game || dialog.open || dialog.dead {
@@ -957,6 +960,9 @@ pub fn update_minimap_input(
         state.coord_box_hot = false;
         state.go_was_hot = false;
         state.toggle_was_hot = false;
+        if let Some(focus) = &mut kb_focus {
+            focus.release(KeyboardFocusOwner::MinimapCoord);
+        }
         for _ in key_ev.read() {}
         return;
     }
@@ -1007,6 +1013,9 @@ pub fn update_minimap_input(
     if chat.typing {
         state.hover_coords = None;
         state.coord_focused = false;
+        if let Some(focus) = &mut kb_focus {
+            focus.release(KeyboardFocusOwner::MinimapCoord);
+        }
         for _ in key_ev.read() {}
         return;
     }
@@ -1018,36 +1027,42 @@ pub fn update_minimap_input(
     }
 
     if state.coord_focused {
+        if let Some(focus) = &mut kb_focus {
+            focus.claim(KeyboardFocusOwner::MinimapCoord);
+        }
         state.coord_consumed_key = true;
+        let mut field = TextField::new()
+            .with_max_chars(24)
+            .with_initial(state.coord_input.clone());
+        let mut submitted = false;
         for e in key_ev.read() {
-            if !e.state.is_pressed() {
-                continue;
-            }
-            match &e.logical_key {
-                Key::Escape => {
+            match field.handle_key_filtered(e, |c| {
+                c.is_ascii_digit() || matches!(c, ' ' | ',' | '/' | '-' | '(' | ')')
+            }) {
+                InputOutcome::Cancel => {
                     state.coord_focused = false;
                 }
-                Key::Enter => {
+                InputOutcome::Submit => {
+                    state.coord_input = field.value.clone();
                     try_submit_coord(&mut state, &mut chat, &audio);
+                    submitted = true;
+                    break;
                 }
-                Key::Backspace => {
-                    state.coord_input.pop();
-                }
-                _ => {
-                    if let Some(t) = &e.text {
-                        for ch in t
-                            .chars()
-                            .filter(|c| c.is_ascii_digit() || matches!(c, ' ' | ',' | '/' | '-' | '(' | ')'))
-                        {
-                            if state.coord_input.len() < 24 {
-                                state.coord_input.push(ch);
-                            }
-                        }
-                    }
-                }
+                InputOutcome::Changed | InputOutcome::Unchanged => {}
+            }
+        }
+        if !submitted {
+            state.coord_input = field.value;
+        }
+        if !state.coord_focused {
+            if let Some(focus) = &mut kb_focus {
+                focus.release(KeyboardFocusOwner::MinimapCoord);
             }
         }
     } else {
+        if let Some(focus) = &mut kb_focus {
+            focus.release(KeyboardFocusOwner::MinimapCoord);
+        }
         for _ in key_ev.read() {}
         if hotkeys.pressed(crate::hotkeys::HotkeyAction::ToggleMinimap)
             && matches!(ui_pointer.active_modal, None | Some(UiSurfaceKind::Minimap))
