@@ -78,7 +78,7 @@ The user usually gives an issue URL ("implement this issue") or says "implement 
    ```
 
    - **Headless scenario harness (PvE & PvP/PK):** For gameplay rules that would otherwise require manual in-game testing (skills, weapon gates, safe zones, missile layouts, `IsUseAR`, level scaling, PK modes, PvP damage/death), add a scenario test in `bins/gameserver/src/listen/tests/scenario.rs` using `ScenarioWorld`, `PlayerCfg`, `DummyCfg`, `exec`, `tick`, and `ScenarioReport` (see `README.md`). Run it with `--nocapture` and paste the resulting Markdown table as proof in the PR. Reserve manual in-game checks for client rendering/VFX/UI.
-5. **Finish.** Do and verify every condition under "Hoàn thành khi" in the issue (see "Completion conditions" below). Then open the PR in Vietnamese with `gh pr create`. List every condition in the description with its proof, for example the command and its result. For UI tasks, post before/after in-game screenshots in the PR when possible. Write `Closes #<N>` only when all conditions are met. If not, write `Refs #<N>` and comment on the issue. The `test` check must be green. It does not run while the PR has merge conflicts: merge `main` first.
+5. **Finish.** Do and verify every condition under "Hoàn thành khi" in the issue (see "Completion conditions" below). Then open the PR in Vietnamese with `gh pr create`. List every condition in the description with its proof, for example the command and its result. For UI tasks, post before/after in-game screenshots in the PR when possible. Always write `Closes #<N>` for the task issue in PRs targeting `main` so it auto-closes on merge. Use `Refs #<N>` only for parent epics and PRs targeting a shared branch (see **Shared PR** below). If any condition is unmet, still comment on the issue. The `test` check must be green. It does not run while the PR has merge conflicts: merge `main` first.
 6. **Stop.** If the work stops before a PR, first comment on the issue which conditions are not met, then comment `/unclaim`.
 
 **Completion conditions.** These rules apply to every issue, also in a shared PR:
@@ -86,7 +86,7 @@ The user usually gives an issue URL ("implement this issue") or says "implement 
 - You must do and verify every condition under "Hoàn thành khi". Do not skip one, and do not change its text to make it pass.
 - With write access, tick the box of each condition that you verified in the issue. Without it, the list in the PR is sufficient. Never tick a condition that you did not verify.
 - A condition can stay unmet only because of a real blocker: missing data, a missing tool, or a decision or check that only a person can make. "Not tested" and "takes too long" are not blockers.
-- For each unmet condition, you must write a comment on the issue in Vietnamese: the condition, the blocker, what you tried, and the next step. A note in the PR or in the chat does not replace this comment. The issue stays open.
+- For each unmet condition, you must write a comment on the issue in Vietnamese: the condition, the blocker, what you tried, and the next step. A note in the PR or in the chat does not replace this comment.
 
 **Shared PR.** Sometimes several people work on one large PR, for example #161. A PR is shared when its author or someone with write access says so in the PR, or when the user tells you to work on it. Then these rules replace the steps above:
 
