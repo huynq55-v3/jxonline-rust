@@ -2084,6 +2084,19 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
     assert_eq!((item.detail, item.particular), (1, 1266));
     assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal_l.spr");
 
+    // Verify relog migration (`item_from_data`) converts empty / legacy obj_townportal.spr
+    // to Obj_TownPortal_l.spr instead of reverting it.
+    let mut legacy = super::item_to_data(&item);
+    legacy.icon = r"\spr\item\special\obj_townportal.spr".to_string();
+    let migrated = super::item_from_data(&legacy, &world.item_catalog);
+    assert_eq!(migrated.icon, jx_item::SHENXINGFU_ICON);
+    let mut empty = super::item_to_data(&item);
+    empty.icon.clear();
+    let migrated_empty = super::item_from_data(&empty, &world.item_catalog);
+    assert_eq!(migrated_empty.icon, jx_item::SHENXINGFU_ICON);
+    let kept = super::item_from_data(&super::item_to_data(&migrated), &world.item_catalog);
+    assert_eq!(kept.icon, jx_item::SHENXINGFU_ICON);
+
     // Verify shenxingfu.lua loads and opens main dialog in Lua VM for a level 10 player.
     let mut pv = crate::lua_vm::ScriptPlayerView {
         name: String::new(),
