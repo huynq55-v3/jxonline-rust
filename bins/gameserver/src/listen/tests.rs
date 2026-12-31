@@ -2082,7 +2082,7 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
         .expect("Thần Hành Phù (6, 1, 1266) must exist in 004/magicscript.txt");
     assert_eq!(item.genre, ITEM_GENRE_MAGIC);
     assert_eq!((item.detail, item.particular), (1, 1266));
-    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal.spr");
+    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal_l.spr");
 
     // Verify shenxingfu.lua loads and opens main dialog in Lua VM for a level 10 player.
     let mut pv = crate::lua_vm::ScriptPlayerView {
@@ -2108,6 +2108,55 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
     )
     .expect("shenxingfu.lua main must execute cleanly in Lua VM");
     assert!(out.dialog.is_some(), "shenxingfu.lua main must open a dialog");
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn virtual_map_scrolls_never_enter_bag_and_mat_do_stacks_to_99() {
+    let Some(world) = world_with_role("acc") else { return };
+
+    // 1. Mật đồ thần bí (6, 1, 196) stacks up to POTION_MAX_STACK (99).
+    let mut accounts = world.accounts.lock().unwrap();
+    let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+    let m1 = world
+        .item_catalog
+        .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 1, 0, 9001)
+        .expect("Mật đồ thần bí (6,1,196)");
+    let m2 = world
+        .item_catalog
+        .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 1, 0, 9002)
+        .expect("Mật đồ thần bí (6,1,196)");
+    assert!(m1.can_stack_with(&m2), "Mật đồ thần bí must be stackable");
+    role.stats.bag.clear();
+    assert!(role.stats.add_to_bag(m1).is_ok());
+    assert!(role.stats.add_to_bag(m2).is_ok());
+    assert_eq!(role.stats.bag.len(), 1, "two Mật đồ thần bí must merge into 1 stack");
+    assert_eq!(role.stats.bag[0].count, 2);
+
+    // 2. Thần bí đồ chí (6, 1, 206) and Thần Bí Lộ Chí / Mật chí (6, 1, 213) never enter bag.
+    assert!(jx_item::is_virtual_map_scroll(ITEM_GENRE_MAGIC, 1, 206));
+    assert!(jx_item::is_virtual_map_scroll(ITEM_GENRE_MAGIC, 1, 213));
+    assert!(!jx_item::is_virtual_map_scroll(ITEM_GENRE_MAGIC, 1, 196));
+
+    // Not on type-4 quest -> increments SHXT shard task 1027.
+    let mut out = String::new();
+    super::commands::apply_virtual_map_scroll(role, 206, &mut out);
+    assert_eq!(role.stats.tasks.get(&1027).copied().unwrap_or(0), 1);
+    assert!(out.contains("msg Công bố:"), "{out}");
+    assert!(out.contains("chat_sys Bạn nhận được một cái Thần bí đồ chí"), "{out}");
+
+    // Matching type-4 quest for Mật chí (sub=2) -> increments task 1025.
+    role.world = 53;
+    role.stats.tasks.insert(1021, 4);
+    role.stats.tasks.insert(1031, 53);
+    role.stats.tasks.insert(1032, 2);
+    out.clear();
+    super::commands::apply_virtual_map_scroll(role, 213, &mut out);
+    assert_eq!(role.stats.tasks.get(&1025).copied().unwrap_or(0), 1);
+    assert!(out.contains("Mật chí"), "{out}");
+    assert!(out.contains("chat_sys Bạn nhận được một cái Thần Bí Lộ Chí"), "{out}");
+    // Bag still only contains the single Mật đồ thần bí stack!
+    assert_eq!(role.stats.bag.len(), 1);
 }
 
 #[test]

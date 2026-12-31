@@ -131,6 +131,8 @@ struct ChatRow {
     sender: Option<String>,
     prefix_cols: usize,
     whisper_tone: WhisperTone,
+    /// Authentic SHXT system notice row in bottom chat (red `!` icon + red text).
+    is_sys: bool,
     line: ChatLine,
 }
 
@@ -308,9 +310,12 @@ impl ChatState {
     }
 }
 
-/// `MsgColor` of both lists.
-const SYSTEM_COLOR: Color = Color::srgb(1.0, 249.0 / 255.0, 148.0 / 255.0);
+/// Authentic SHXT `[CH_SYSTEM]` red (`255,0,0`) and red `!` channel sprite.
+const SYSTEM_COLOR: Color = Color::srgb_u8(255, 0, 0);
+const SPR_SYS_ICON: &str = r"\Spr\Ui3\chu_gioi_dien\lieu_thien_tan_dao_do_thi-gm_tan_dao.spr";
+const SYS_ICON_PX: f32 = 14.0;
 const LIST_COLUMNS: usize = (280.0 / CHAR_W) as usize;
+const SYS_LIST_COLUMNS: usize = ((280.0 - SYS_ICON_PX - 2.0) / CHAR_W) as usize;
 
 impl ChatState {
     pub fn is_dragging(&self) -> bool {
@@ -492,6 +497,7 @@ impl ChatState {
                 sender: (idx == 0).then(|| click_sender.clone()).flatten(),
                 prefix_cols: if idx == 0 { prefix_cols } else { 0 },
                 whisper_tone,
+                is_sys: false,
                 line,
             })
             .collect();
@@ -538,6 +544,7 @@ impl ChatState {
                     sender: (idx == 0).then(|| click_sender.clone()).flatten(),
                     prefix_cols: if idx == 0 { prefix_cols } else { 0 },
                     whisper_tone,
+                    is_sys: false,
                     line,
                 })
                 .collect();
@@ -546,11 +553,43 @@ impl ChatState {
         }
     }
 
+    /// Pushes a system announcement to the upper `SysRoom` box (red `!` icon + red text).
+    /// `channel == 0` marks the first line of the message (draws `!` icon); `channel == 1` is continuation.
     pub fn push_sys(&mut self, msg: impl AsRef<str>) {
         let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
-        if !chars.iter().all(|c| c.0.is_whitespace()) {
-            self.system.push(0, &chars, LIST_COLUMNS);
+        if chars.iter().all(|c| c.0.is_whitespace()) {
+            return;
         }
+        let wrapped = rich_text::wrap(&chars, SYS_LIST_COLUMNS.max(12));
+        for (idx, line) in wrapped.into_iter().enumerate() {
+            let tag = usize::from(idx > 0);
+            self.system.push_lines_filtered(tag, [line], true);
+        }
+    }
+
+    /// Pushes a personal system notification (EXP, pickup, level-up) to the bottom `ChatRoom`
+    /// (`Tất cả` tab) with the red `!` icon and red text, matching SHXT `KUiMsgCentrePad`.
+    pub fn push_chat_sys(&mut self, msg: impl AsRef<str>) {
+        let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
+        if chars.iter().all(|c| c.0.is_whitespace()) {
+            return;
+        }
+        let wrapped = rich_text::wrap(&chars, SYS_LIST_COLUMNS.max(12));
+        let rows: Vec<ChatRow> = wrapped
+            .into_iter()
+            .enumerate()
+            .map(|(idx, line)| ChatRow {
+                sender: None,
+                prefix_cols: 0,
+                whisper_tone: WhisperTone::None,
+                is_sys: idx == 0,
+                line: ChatLine {
+                    segments: vec![ChatSegment::Text(line.label(FONT, None).text)],
+                },
+            })
+            .collect();
+        let visible = tab_matches_channel(self.active_tab, 0);
+        self.chat.push_lines_filtered(0, rows, visible);
     }
 
     #[cfg(test)]
@@ -617,6 +656,7 @@ pub struct ChatLayout {
     picker: FacePickerConfig,
     emotes: ChatEmoteCatalog,
     emote_frames: Vec<Vec<Handle<Image>>>,
+    sys_icon: Option<Handle<Image>>,
     phrases: [String; QUICK_PHRASE_COUNT],
 }
 
@@ -629,6 +669,7 @@ impl ChatLayout {
             .iter()
             .map(|e| load_spr_frames(files, images, &e.spr))
             .collect();
+        layout.sys_icon = load_spr_frames(files, images, SPR_SYS_ICON).into_iter().next();
         layout
     }
 
@@ -710,6 +751,7 @@ impl ChatLayout {
             picker: FacePickerConfig::load(files),
             emotes: ChatEmoteCatalog::load(files),
             emote_frames: Vec::new(),
+            sys_icon: None,
             phrases: load_quick_phrases(files),
         }
     }
@@ -960,6 +1002,12 @@ pub struct ChatLineView {
     shown: Option<(usize, ChatRow)>,
 }
 
+/// Tracks what `ChatPart::SystemLine(i)` currently displays so its red `!` icon + text rebuild only on change.
+#[derive(Component, Default)]
+pub struct ChatSysLineView {
+    shown: Option<(usize, RichLine)>,
+}
+
 #[derive(Component, Clone)]
 pub struct ChatItemLink(pub crate::chat_emotes::ChatLinkedItem);
 
@@ -1020,7 +1068,21 @@ pub fn spawn_chat_ui(commands: &mut Commands, files: &Files, images: &mut Assets
         ));
     }
     let system = (0..(layout.system_list.h / LINE_H) as usize).map(ChatPart::SystemLine);
-    for part in system.chain([ChatPart::Input, ChatPart::Channel]) {
+    for part in system {
+        commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            z(1),
+            ChatSysLineView::default(),
+            part,
+        ));
+    }
+    for part in [ChatPart::Input, ChatPart::Channel] {
         commands.spawn((node(), BitmapText::default(), BackgroundColor(Color::NONE), z(1), part));
     }
     commands.spawn((node(), BitmapText::default(), BackgroundColor(Color::NONE), z(32), ChatPart::FaceTip));
@@ -1508,6 +1570,7 @@ pub fn sync_chat_ui(
         Option<&mut BackgroundColor>,
         Option<(&mut ImageNode, Option<&ChatFrames>)>,
         Option<&mut ChatLineView>,
+        Option<&mut ChatSysLineView>,
     )>,
 ) {
     let parts = layout.parts(&chat, Vec2::new(metrics.win_w, metrics.win_h));
@@ -1520,7 +1583,7 @@ pub fn sync_chat_ui(
         .face_picker
         .then(|| cursor.and_then(|p| parts.face_at(p)))
         .flatten();
-    for (entity, part, mut node, label, back, art, line_view) in &mut q {
+    for (entity, part, mut node, label, back, art, line_view, sys_line_view) in &mut q {
         let mut on = false;
         let mut text = None;
         let mut fill = None;
@@ -1549,8 +1612,32 @@ pub fn sync_chat_ui(
                         }
                         view.shown = line.cloned();
                         if let Some((channel, chat_row)) = line {
-                            let (body_color, border_color) =
-                                layout.row_colors(*channel, chat_row.whisper_tone);
+                            let (body_color, border_color) = if chat_row.is_sys {
+                                (SYSTEM_COLOR, Color::BLACK)
+                            } else {
+                                layout.row_colors(*channel, chat_row.whisper_tone)
+                            };
+                            if chat_row.is_sys {
+                                if let Some(icon_h) = layout.sys_icon.clone() {
+                                    commands.spawn((
+                                        Node {
+                                            width: Val::Px(SYS_ICON_PX),
+                                            height: Val::Px(SYS_ICON_PX),
+                                            margin: UiRect::right(Val::Px(2.0)),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                        ImageNode::new(icon_h),
+                                        ChildOf(entity),
+                                    ));
+                                } else {
+                                    commands.spawn((
+                                        Node { flex_shrink: 0.0, margin: UiRect::right(Val::Px(2.0)), ..default() },
+                                        BitmapText { text: "!".into(), size: FONT, color: SYSTEM_COLOR, border: Color::BLACK, ..default() },
+                                        ChildOf(entity),
+                                    ));
+                                }
+                            }
                             for seg in &chat_row.line.segments {
                                 match seg {
                                     ChatSegment::Text(s) => {
@@ -1630,7 +1717,49 @@ pub fn sync_chat_ui(
             ChatPart::SystemLine(i) => {
                 let rows = (parts.system_list.h / LINE_H) as usize;
                 let line = chat.system.row(i, rows).filter(|_| chat.system_open);
-                text = line.map(|(_, l)| l.label(FONT, None));
+                if let Some(mut sview) = sys_line_view {
+                    if sview.shown.as_ref() != line {
+                        if let Ok(children) = children_q.get(entity) {
+                            for child in children.iter() {
+                                commands.entity(child).despawn();
+                            }
+                        }
+                        sview.shown = line.cloned();
+                        if let Some((tag, rich_line)) = line {
+                            if *tag == 0 {
+                                if let Some(icon_h) = layout.sys_icon.clone() {
+                                    commands.spawn((
+                                        Node {
+                                            width: Val::Px(SYS_ICON_PX),
+                                            height: Val::Px(SYS_ICON_PX),
+                                            margin: UiRect::right(Val::Px(2.0)),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                        ImageNode::new(icon_h),
+                                        ChildOf(entity),
+                                    ));
+                                } else {
+                                    commands.spawn((
+                                        Node { flex_shrink: 0.0, margin: UiRect::right(Val::Px(2.0)), ..default() },
+                                        BitmapText { text: "!".into(), size: FONT, color: SYSTEM_COLOR, border: Color::BLACK, ..default() },
+                                        ChildOf(entity),
+                                    ));
+                                }
+                            } else {
+                                commands.spawn((
+                                    Node { width: Val::Px(SYS_ICON_PX + 2.0), flex_shrink: 0.0, ..default() },
+                                    ChildOf(entity),
+                                ));
+                            }
+                            commands.spawn((
+                                Node { flex_shrink: 0.0, ..default() },
+                                rich_line.label(FONT, None),
+                                ChildOf(entity),
+                            ));
+                        }
+                    }
+                }
                 line.map(|_| row_of(parts.system_list, i))
             }
             ChatPart::SystemUp => Some(parts.system_up),

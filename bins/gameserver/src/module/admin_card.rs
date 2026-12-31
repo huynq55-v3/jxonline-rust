@@ -1276,7 +1276,7 @@ fn handle_test_tool(world: &World, call: &Call) -> String {
                     req_faction: None,
                     quality: 0,
                     price: 0,
-                    icon: r"\spr\item\special\obj_townportal.spr".to_string(),
+                    icon: jx_item::SHENXINGFU_ICON.to_string(),
                     obj_idx: 38,
                     min_dmg: 0,
                     max_dmg: 0,

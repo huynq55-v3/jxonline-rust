@@ -521,7 +521,10 @@ pub struct MagicItemCatalog(pub HashMap<(u16, u16), ClientMagicItemDef>);
 impl MagicItemCatalog {
     pub fn load(files: &Files) -> Self {
         let mut map = HashMap::new();
-        let Some(txt) = files.text("settings/item/magicscript.txt") else {
+        let Some(txt) = files
+            .text("settings/item/004/magicscript.txt")
+            .or_else(|| files.text("settings/item/magicscript.txt"))
+        else {
             warn!("missing settings/item/magicscript.txt");
             return Self(map);
         };
@@ -579,6 +582,25 @@ impl MagicItemCatalog {
                 usable_script,
             });
         }
+        // Ensure Thần Hành Phù (6, 1, 1266) always uses Obj_TownPortal_l.spr and can bind to quick slots 1-9.
+        const SHENXINGFU_ICON: &str = r"\spr\item\special\Obj_TownPortal_l.spr";
+        map.entry((1, 1266))
+            .and_modify(|e| {
+                e.icon = SHENXINGFU_ICON.to_string();
+                e.width = 1;
+                e.height = 1;
+                e.quickbar_allowed = true;
+                e.usable_script = true;
+            })
+            .or_insert_with(|| ClientMagicItemDef {
+                name: "Thần Hành Phù".to_string(),
+                icon: SHENXINGFU_ICON.to_string(),
+                desc: "Thần Hành Thuật, đi bất cứ thành thị thôn trấn chỉ định nào.".to_string(),
+                width: 1,
+                height: 1,
+                quickbar_allowed: true,
+                usable_script: true,
+            });
         Self(map)
     }
 

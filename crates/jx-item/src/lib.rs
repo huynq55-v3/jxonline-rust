@@ -25,6 +25,29 @@ pub const ITEM_GENRE_TOWNPORTAL: u8 = 5;
 pub const ITEM_GENRE_MAGIC: u8 = 6;
 /// Conversion rate from Kỳ Trân Các coin (`铜钱`) to silver (`lượng`). Set to 1 for early testing.
 pub const KTC_COIN_TO_SILVER: i32 = 1;
+/// Authentic sprite path for Thần Hành Phù (`6, 1, 1266`).
+pub const SHENXINGFU_ICON: &str = r"\spr\item\special\Obj_TownPortal_l.spr";
+
+/// Returns `true` for virtual Dã Tẩu map-scroll items that are consumed immediately on pickup/grant
+/// to increment task counters (`1025` / `1027`) and must never occupy a bag slot in F4:
+/// - `(6, 1, 206)`: Thần bí đồ chí (`tasklink_goods.lua`)
+/// - `(6, 1, 213)`: Thần Bí Lộ Chí / Mật chí (`tasklink_goods_secret.lua`)
+pub fn is_virtual_map_scroll(genre: u8, detail: u16, particular: u16) -> bool {
+    genre == ITEM_GENRE_MAGIC && detail == 1 && matches!(particular, 206 | 213)
+}
+
+/// Returns the server Lua pickup script for virtual map-scroll items (`206`, `213`).
+pub fn virtual_map_scroll_script(genre: u8, detail: u16, particular: u16) -> Option<&'static str> {
+    if genre != ITEM_GENRE_MAGIC || detail != 1 {
+        return None;
+    }
+    match particular {
+        206 => Some(r"\script\item\tasklink_goods.lua"),
+        213 => Some(r"\script\item\tasklink_goods_secret.lua"),
+        _ => None,
+    }
+}
+
 pub const POTION_MAX_STACK: u16 = 99;
 /// Mirrors `#define BUY_SELL_SCALE 4` (`KBuySell.h:4`): NPCs buy items back at 25% of base price (min 1).
 pub const BUY_SELL_SCALE: i32 = 4;

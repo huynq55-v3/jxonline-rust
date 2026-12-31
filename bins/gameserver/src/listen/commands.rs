@@ -124,6 +124,43 @@ pub(super) fn try_use_town_portal(
     ))
 }
 
+/// Mirrors `tasklink_goods.lua` (206: Địa Đồ chí) and `tasklink_goods_secret.lua` (213: Mật chí)
+/// when granted directly without ground pickup: increments task `1025` (if on matching Dã Tẩu
+/// type-4 quest) or `1027` (SHXT map shard), emits authentic red `!` system messages, and NEVER
+/// adds a slot to the F4 bag.
+pub(super) fn apply_virtual_map_scroll(role: &mut Role, particular: u16, out: &mut String) {
+    let want_sub = if particular == 213 { 2 } else { 1 };
+    let task_type = role.stats.tasks.get(&1021).copied().unwrap_or(0);
+    let task_world = role.stats.tasks.get(&1031).copied().unwrap_or(0);
+    let task_sub = role.stats.tasks.get(&1032).copied().unwrap_or(0) & 0xff;
+    let is_matching = task_type == 4 && task_world == role.world && task_sub == want_sub;
+    let item_label = if particular == 213 {
+        "Thần Bí Lộ Chí"
+    } else {
+        "Thần bí đồ chí"
+    };
+    if is_matching {
+        let num = role.stats.tasks.get(&1025).copied().unwrap_or(0) + 1;
+        role.stats.tasks.insert(1025, num);
+        let kind_label = if particular == 213 { "Mật chí" } else { "Địa Đồ chí" };
+        out.push_str(&format!(
+            "msg Công bố: Bạn nhận được một tấm {kind_label}! Hiện tại bạn có tổng cộng {num} tấm.\n"
+        ));
+    } else {
+        let shards = role.stats.tasks.get(&1027).copied().unwrap_or(0) + 1;
+        role.stats.tasks.insert(1027, shards);
+        out.push_str(&format!(
+            "msg Công bố: Bạn nhận được một mảnh bản đồ Sơn Hà Xã Tắc! Hiện tại bạn có tổng cộng {shards} mảnh.\n"
+        ));
+    }
+    out.push_str(&format!("chat_sys Bạn nhận được một cái {item_label}\n"));
+    out.push_str(&format!(
+        "task 1025 {}\ntask 1027 {}\n",
+        role.stats.tasks.get(&1025).copied().unwrap_or(0),
+        role.stats.tasks.get(&1027).copied().unwrap_or(0)
+    ));
+}
+
 /// Shared execution path for usable `magicscript` (`genre == 6`) items from `useitem` and `usepotion`.
 /// Mirrors `KItemList::EatMecidine` (`0x0807c190`): runs Lua `"main"` with `nItemIdx` (`uid`),
 /// consumes 1 unit unless the script returns `1`, stands up if sitting, syncs `stat`/`inv`,
@@ -580,6 +617,10 @@ pub(super) fn give_script_items(
         }
     }
     for spec in &outcome.added_items {
+        if jx_item::is_virtual_map_scroll(spec.genre, spec.detail, spec.particular) {
+            apply_virtual_map_scroll(role, spec.particular, out);
+            continue;
+        }
         let uid = next_uid.fetch_add(1, Ordering::Relaxed);
         if let Some(item) = item_catalog.make_lua_item_with_levels(
             spec.genre,
@@ -606,6 +647,12 @@ pub(super) fn give_script_items(
         let g = genre.clamp(0, 255) as u8;
         let d = detail.clamp(0, u16::MAX as i32) as u16;
         let p = particular.clamp(0, u16::MAX as i32) as u16;
+        if jx_item::is_virtual_map_scroll(g, d, p) {
+            for _ in 0..count.max(1) {
+                apply_virtual_map_scroll(role, p, out);
+            }
+            continue;
+        }
         for _ in 0..count.max(1) {
             let uid = next_uid.fetch_add(1, Ordering::Relaxed);
             let item = item_catalog
@@ -7850,7 +7897,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             return "msg Ngân lượng mang theo đã đầy!\nfail cash_overflow\n".to_string();
                         };
                         role.stats.cash = next_cash;
-                        out.push_str(&format!("msg Nhặt được {amt} lượng bạc!\n"));
+                        out.push_str(&format!("chat_sys Nhặt được {amt} lượng bạc!\n"));
                         out.push_str(&role.stats.stat_line(&world.player_tables));
                         role.stat_dirty = false;
                         push_quest_lines_and_hash(world, role, &mut out);
@@ -7861,6 +7908,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         if let Some(script_vpath) = world
                             .item_catalog
                             .item_script(item.genre, item.detail, item.particular)
+                            .or_else(|| jx_item::virtual_map_scroll_script(item.genre, item.detail, item.particular))
                         {
                             PickupStep::RunScript {
                                 picked_meta: (
@@ -7880,7 +7928,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             let iname = item.name.clone();
                             match role.stats.add_to_bag(item) {
                                 Ok(_) => {
-                                    out.push_str(&format!("msg Nhặt được trang bị [{iname}]!\n"));
+                                    out.push_str(&format!("chat_sys Nhặt được trang bị [{iname}]!\n"));
                                     out.push_str(&role.stats.inv_lines());
                                     push_quest_lines_and_hash(world, role, &mut out);
                                     out.push_str(&format!("ok pickup {drop_id}\n"));
@@ -7915,16 +7963,22 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     item,
                     script,
                 } => {
+                    let is_virtual = jx_item::is_virtual_map_scroll(item.genre, item.detail, item.particular);
                     let script_res = run_role_script_arg(world, &name, &script, "PickUp", item.uid as i64);
                     let mut out = String::new();
-                    let (consumed, updated_stats, pickup_others) = match script_res {
+                    let (consumed, updated_stats, pickup_others, script_failed) = match script_res {
                         Ok((outcome, snap)) => {
                             for m in &outcome.messages {
                                 out.push_str(&format!("msg {}\n", clean_line(m)));
                             }
-                            (outcome.return_int == Some(0), Some(snap.stats), snap.others)
+                            (outcome.return_int == Some(0) || is_virtual, Some(snap.stats), snap.others, false)
                         }
-                        Err(_) => (false, None, Vec::new()),
+                        Err(err) => {
+                            if is_virtual {
+                                eprintln!("[pickup] virtual map scroll {} script error: {err}", item.particular);
+                            }
+                            (is_virtual, None, Vec::new(), true)
+                        }
                     };
                     let (out, other_deliveries) = {
                         let mut accounts = world.accounts.lock().expect("accounts");
@@ -7934,8 +7988,11 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         if let Some(new_stats) = updated_stats {
                             role.stats = new_stats;
                         }
+                        if is_virtual && script_failed {
+                            apply_virtual_map_scroll(role, item.particular, &mut out);
+                        }
                         if consumed {
-                            out.push_str(&format!("msg Nhặt được [{}]!\n", item.name));
+                            out.push_str(&format!("chat_sys Bạn nhận được một cái {}\n", item.name));
                             out.push_str(&role.stats.stat_line(&world.player_tables));
                             role.stat_dirty = false;
                             push_quest_lines_and_hash(world, role, &mut out);
@@ -7943,7 +8000,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             let iname = item.name.clone();
                             match role.stats.add_to_bag(item) {
                                 Ok(_) => {
-                                    out.push_str(&format!("msg Nhặt được [{iname}]!\n"));
+                                    out.push_str(&format!("chat_sys Bạn nhận được một cái {iname}\n"));
                                     out.push_str(&role.stats.inv_lines());
                                     push_quest_lines_and_hash(world, role, &mut out);
                                 }

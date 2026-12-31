@@ -483,18 +483,28 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
                     .get_int(row, "ParticularType", 0)
                     .clamp(0, u16::MAX as i32) as u16;
                 let price = tab.get_int(row, "价格", 100).max(1);
-                let icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
+                let mut icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
                 let obj_idx = tab.get_int(row, "对应物件索引", 41).max(1);
                 let width = tab.get_int(row, "宽度", 1).clamp(1, BAG_GRID_W as i32) as u8;
                 let height = tab.get_int(row, "高度", 1).clamp(1, BAG_GRID_H as i32) as u8;
                 let desc = tab.get(row, "说明文字").unwrap_or("").trim().to_string();
-                let stackable = tab.get_int(row, "是否叠放", 0) > 0;
+                let mut stackable = tab.get_int(row, "是否叠放", 0) > 0;
                 let script = tab
                     .get(row, "脚本名(参数1)")
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                let quickbar_allowed = tab.get_int(row, "参数5(是否可放快捷栏)", 0) != 0;
+                let mut quickbar_allowed = tab.get_int(row, "参数5(是否可放快捷栏)", 0) != 0;
+                if genre == ITEM_GENRE_MAGIC && detail == 1 {
+                    if particular == 196 {
+                        // Mật đồ thần bí stacks up to POTION_MAX_STACK (99).
+                        stackable = true;
+                    } else if particular == 1266 {
+                        // Thần Hành Phù sprite & quickbar override.
+                        icon = jx_item::SHENXINGFU_ICON.to_string();
+                        quickbar_allowed = true;
+                    }
+                }
                 simple_items.push(SimpleItemTemplate {
                     name,
                     genre,
