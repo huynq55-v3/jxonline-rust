@@ -747,6 +747,7 @@ pub struct HoverSources<'w, 's> {
     stats: Res<'w, PlayerStats>,
     inv: Res<'w, InventoryState>,
     p0: Res<'w, P0State>,
+    give: Option<Res<'w, crate::give_item_ui::GiveItemState>>,
     shop: Res<'w, ShopState>,
     catalog: Res<'w, ShopCatalog>,
     pointer: Res<'w, UiPointerState>,
@@ -889,6 +890,9 @@ impl HoverSources<'_, '_> {
         }
         if self.pointer.allows(UiSurfaceKind::TradePanel) {
             return of_item(self.p0.trade.hovered_item(&self.inv.bag)?);
+        }
+        if self.pointer.allows(UiSurfaceKind::GiveItemPanel) {
+            return of_item(self.give.as_deref()?.hovered_item(&self.inv.bag)?);
         }
         if self.p0.box_open && self.pointer.allows(UiSurfaceKind::StoreBoxPanel) {
             let uid = self.p0.hovered_box_uid?;

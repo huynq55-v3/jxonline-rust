@@ -52,13 +52,14 @@ pub enum MovableWindow {
     Enchase,
     Shop,
     Trade,
+    GiveItem,
     Ktc,
     KtcCart,
     Companion,
 }
 
 impl MovableWindow {
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Status,
         Self::Bag,
@@ -73,6 +74,7 @@ impl MovableWindow {
         Self::Enchase,
         Self::Shop,
         Self::Trade,
+        Self::GiveItem,
         Self::Ktc,
         Self::KtcCart,
         Self::Companion,
@@ -93,6 +95,7 @@ impl MovableWindow {
             Self::Enchase => "Enchase",
             Self::Shop => "Shop",
             Self::Trade => "Trade",
+            Self::GiveItem => "GiveItem",
             Self::Ktc => "Ktc",
             Self::KtcCart => "KtcCart",
             Self::Companion => "Companion",
@@ -114,6 +117,7 @@ impl MovableWindow {
             Self::Enchase => UiSurfaceKind::EnchasePanel,
             Self::Shop => UiSurfaceKind::ShopModal,
             Self::Trade => UiSurfaceKind::TradePanel,
+            Self::GiveItem => UiSurfaceKind::GiveItemPanel,
             Self::Ktc => UiSurfaceKind::KtcPanel,
             Self::KtcCart => UiSurfaceKind::KtcCart,
             Self::Companion => UiSurfaceKind::CompanionPanel,
@@ -135,6 +139,7 @@ impl MovableWindow {
             Self::Enchase => Vec2::new(enchase_ui::WINDOW.w, enchase_ui::WINDOW.h) * SCALE,
             Self::Shop => Vec2::new(shop_layout::SHOP_W, shop_layout::SHOP_H) * SCALE,
             Self::Trade => Vec2::new(trade_ui::MAIN.2, trade_ui::MAIN.3) * SCALE,
+            Self::GiveItem => crate::give_item_ui::GIVE_PANEL_SIZE,
             Self::Ktc => Vec2::new(ktc_ui::MAIN.2, ktc_ui::MAIN.3) * SCALE,
             Self::KtcCart => Vec2::new(ktc_ui::CART.2, ktc_ui::CART.3) * SCALE,
             Self::Companion => Vec2::new(companion_ui::PANEL_W, companion_ui::PANEL_H),
@@ -161,6 +166,7 @@ impl MovableWindow {
             }
             Self::Shop => return Vec2::new(shop_layout::SHOP_LEFT, shop_layout::SHOP_TOP) * SCALE,
             Self::Trade => return Vec2::new(trade_ui::MAIN.0, trade_ui::MAIN.1) * SCALE,
+            Self::GiveItem => return crate::give_item_ui::default_give_pos(m),
             Self::Ktc => return Vec2::new(ktc_ui::MAIN.0, ktc_ui::MAIN.1) * SCALE,
             Self::KtcCart => return Vec2::new(ktc_ui::CART.0, ktc_ui::CART.1) * SCALE,
             Self::Companion => return Vec2::new((m.win_w - 14.0 - companion_ui::PANEL_W).max(0.0), 190.0),
@@ -187,6 +193,7 @@ impl MovableWindow {
             Self::Activity => return activity_ui::is_bare_at(p_logical),
             Self::AutoSettings => return p0_ui::auto_is_bare_at(p_logical),
             Self::DaTau => return p0_ui::datau_is_bare_at(p_logical),
+            Self::GiveItem => return crate::give_item_ui::give_item_is_bare_at(p_logical),
             Self::Companion => return companion_ui::is_bare_at(p_logical),
             _ => {}
         }
@@ -224,7 +231,7 @@ impl MovableWindow {
                     || SkillBtn::ALL.into_iter().any(|b| on_btn(b.spec()))
                     || (0..skill_layout::CELLS).any(|i| inside(skill_layout::cell_rect(i)) || inside(skill_layout::plus_rect(i)))
             }
-            Self::Quest | Self::Team | Self::Rank | Self::Activity | Self::AutoSettings | Self::DaTau | Self::Companion => unreachable!(),
+            Self::Quest | Self::Team | Self::Rank | Self::Activity | Self::AutoSettings | Self::DaTau | Self::GiveItem | Self::Companion => unreachable!(),
         };
         !on_child
     }
@@ -376,6 +383,7 @@ impl MovedWindows {
 pub struct DragWindowsState<'w> {
     ui_state: Res<'w, InGameUiState>,
     p0: Res<'w, P0State>,
+    give: Option<Res<'w, crate::give_item_ui::GiveItemState>>,
     inv: Res<'w, InventoryState>,
     shop: Res<'w, ShopState>,
     quest: Option<Res<'w, QuestJournalState>>,
@@ -414,6 +422,7 @@ pub fn drag_windows(
             MovableWindow::Enchase => state.p0.enchase.open,
             MovableWindow::Shop => state.shop.open && !state.shop.ktc_open(),
             MovableWindow::Trade => state.p0.trade.open,
+            MovableWindow::GiveItem => state.give.as_deref().is_some_and(|g| g.open),
             MovableWindow::Ktc => state.shop.ktc_open(),
             MovableWindow::KtcCart => state.shop.ktc_open() && state.p0.ktc.cart_open,
             MovableWindow::Companion => state.companion.as_ref().is_some_and(|c| c.open),
@@ -472,6 +481,7 @@ pub fn place_windows(
                 With<EnchaseRoot>,
                 With<ShopOverlay>,
                 With<TradeRoot>,
+                With<crate::give_item_ui::GiveItemPanelRoot>,
                 With<KtcRoot>,
                 With<KtcCartRoot>,
                 With<CompanionRoot>,
@@ -516,6 +526,9 @@ mod tests {
             p0.enchase.show();
             p0.trade.open = true;
             world.insert_resource(p0);
+            let mut give = crate::give_item_ui::GiveItemState::default();
+            give.open = true;
+            world.insert_resource(give);
             world.insert_resource(QuestJournalState { open: true, ..Default::default() });
             let mut team = TeamState::default();
             team.panel_open = true;

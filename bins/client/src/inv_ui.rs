@@ -595,6 +595,8 @@ pub enum HeldOrigin {
     Worn,
     /// My box of the trade window.
     Trade,
+    /// The Dã Tẩu Give Item window (`UiGive.ini`).
+    GiveItem,
     /// A quickbar slot `1..=9` being moved, swapped, or dragged out to clear.
     QuickSlot(u8),
 }
@@ -607,6 +609,7 @@ impl HeldOrigin {
             HeldOrigin::StoreBox => p0.box_open,
             HeldOrigin::Worn => ui_state.status_open,
             HeldOrigin::Trade => p0.trade.open,
+            HeldOrigin::GiveItem => true,
             HeldOrigin::QuickSlot(_) => true,
         }
     }
@@ -676,6 +679,7 @@ impl InventoryState {
             HeldOrigin::Bag => self.bag.iter().find(|i| i.uid == held.uid),
             HeldOrigin::StoreBox => p0.box_items.iter().find(|i| i.uid == held.uid),
             HeldOrigin::Trade => p0.trade.mine.items.iter().find(|i| i.uid == held.uid),
+            HeldOrigin::GiveItem => self.bag.iter().find(|i| i.uid == held.uid),
             HeldOrigin::Worn => self.equipped[self.held_worn_slot()?].as_ref(),
             HeldOrigin::QuickSlot(_) => None,
         }
@@ -933,6 +937,7 @@ pub fn update_inventory_ui(
     mut p0: ResMut<P0State>,
     ui_state: Res<InGameUiState>,
     mut inv: ResMut<InventoryState>,
+    mut give: Option<ResMut<crate::give_item_ui::GiveItemState>>,
     mut ui_pointer: ResMut<UiPointerState>,
     tab_q: Query<(&InvBagTabBtn, &ComputedNode, &UiGlobalTransform), (Without<InvEquipSlotBtn>, Without<InvBagSlotBtn>, Without<InvBagCell>)>,
     eq_q: Query<(&InvEquipSlotBtn, &ComputedNode, &UiGlobalTransform), (Without<InvBagSlotBtn>, Without<InvBagCell>, Without<InvBagTabBtn>)>,
@@ -942,7 +947,10 @@ pub fn update_inventory_ui(
     inv.click_consumed = false;
 
     if let Some(held) = inv.held {
-        if !matches!(held.origin, HeldOrigin::QuickSlot(_))
+        let give_open = give.as_deref().is_some_and(|g| g.open);
+        if held.origin == HeldOrigin::GiveItem && !give_open {
+            inv.held = None;
+        } else if !matches!(held.origin, HeldOrigin::QuickSlot(_))
             && (!held.origin.window_open(&ui_state, &p0) || inv.find_held_item(&p0).is_none())
         {
             inv.held = None;
@@ -1045,7 +1053,7 @@ pub fn update_inventory_ui(
                         inv.pending_box_equip = Some((held.uid, Some(slot)));
                     }
                     // Only its own slot takes it back.
-                    HeldOrigin::Trade | HeldOrigin::QuickSlot(_) => return,
+                    HeldOrigin::Trade | HeldOrigin::GiveItem | HeldOrigin::QuickSlot(_) => return,
                     HeldOrigin::Worn if inv.held_worn_slot() != Some(slot) => {
                         ui_pointer.consume_left();
                         return;
@@ -1073,6 +1081,11 @@ pub fn update_inventory_ui(
                     }
                     HeldOrigin::StoreBox => {
                         inv.pending_box_take = Some((held.uid, Some((dst_tab, gx, gy))));
+                    }
+                    HeldOrigin::GiveItem => {
+                        if let Some(g) = give.as_mut() {
+                            g.remove_uid(held.uid);
+                        }
                     }
                     HeldOrigin::Trade | HeldOrigin::QuickSlot(_) => return,
                     HeldOrigin::Worn => {
@@ -1207,7 +1220,13 @@ pub fn update_inventory_ui(
                     {
                         inv.click_consumed = true;
                         ui_pointer.consume_right();
-                        if p0.box_open {
+                        if let Some(g) = give.as_mut().filter(|g| g.open) {
+                            if let Some(it) = inv.bag.get(idx) {
+                                if g.try_add_auto(it) {
+                                    audio.play_ui(UiSound::PickPutItem);
+                                }
+                            }
+                        } else if p0.box_open {
                             inv.pending_box_put = Some((uid, None));
                             audio.play_ui(UiSound::PickPutItem);
                         } else if shop.open {
@@ -1259,6 +1278,7 @@ pub struct InvSyncRes<'w> {
     ui_state: Res<'w, InGameUiState>,
     stats: Res<'w, PlayerStats>,
     inv: Res<'w, InventoryState>,
+    give: Option<Res<'w, crate::give_item_ui::GiveItemState>>,
     p0: Res<'w, P0State>,
     files: Res<'w, Files>,
 }
@@ -1281,6 +1301,7 @@ pub fn sync_inventory_ui(
     let ui_state = &res.ui_state;
     let stats = &res.stats;
     let inv = &res.inv;
+    let give = res.give.as_deref();
     let p0 = &res.p0;
     let files = &res.files;
     if !f.in_game {
@@ -1338,8 +1359,12 @@ pub fn sync_inventory_ui(
 
     let page = page_items(&inv.bag, inv.active_tab);
     for (btn, mut node, mut face) in &mut bag_btns {
-        // The carried item is on the mouse and a material in the khảm nạm window.
-        let carried = |it: &ClientItem| p0.enchase.holds(it.uid) || inv.held == Some(HeldItem { origin: HeldOrigin::Bag, uid: it.uid });
+        // The carried item is on the mouse, a material in khảm nạm, or staged in GiveItem.
+        let carried = |it: &ClientItem| {
+            p0.enchase.holds(it.uid)
+                || give.is_some_and(|g| g.open && g.contains_uid(it.uid))
+                || inv.held == Some(HeldItem { origin: HeldOrigin::Bag, uid: it.uid })
+        };
         let Some((idx, it)) = page.get(btn.0).map(|&i| (i, &inv.bag[i])).filter(|(_, it)| !carried(it)) else {
             if node.display != Display::None {
                 node.display = Display::None;
