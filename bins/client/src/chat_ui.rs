@@ -279,6 +279,127 @@ impl Default for ChatState {
     }
 }
 
+/// Classifies whether a system notice belongs to the lower `CH_SYSTEM` channel (`ChatRoom`,
+/// tab `Tất cả`, red `!` icon) rather than the upper `SysRoom` box, matching SHXT 2006:
+/// - `SysRoom` (returns `false`): personal warnings/quests/skills/Địa Đồ chí, and server-wide
+///   events/maintenance/lottery/announcements.
+/// - `CH_SYSTEM` (returns `true`): EXP gain/loss, silver gain, item pickup, level-up, stat/skill
+///   points, trade, team, bag/inventory, PK, tong, quickbar, horse, chat-ban, death.
+pub fn is_ch_system_notice(msg: &str) -> bool {
+    let lower_vi = msg.trim().to_lowercase();
+    let s = lower_vi.as_str();
+    if s.is_empty() {
+        return false;
+    }
+
+    // Explicit SysRoom categories: server events/announcements, quests, Địa Đồ chí, usage warnings.
+    if [
+        "chào mừng đến với",
+        "công bố:",
+        "địa đồ chí",
+        "thần bí đồ chí",
+        "thần bí lộ chí",
+        "mật chí",
+        "mảnh bản đồ sơn hà xã tắc",
+        "sự kiện",
+        "bảo trì",
+        "xổ số",
+        "hoa đăng",
+        "tống kim",
+        "thất thành đại chiến",
+        "nhiệm vụ",
+        "dã tẩu",
+        "bạn cần có ",
+        "không thể dùng ",
+        "không thể sử dụng ",
+    ]
+    .iter()
+    .any(|k| s.contains(k))
+    {
+        return false;
+    }
+
+    // Horse notices always go to CH_SYSTEM even if phrased as a skill-cast warning.
+    if ["lên ngựa", "xuống ngựa", "chiến mã", "thú cưỡi", "trên ngựa", "cưỡi ngựa", " ngựa"]
+        .iter()
+        .any(|k| s.contains(k))
+    {
+        return true;
+    }
+
+    // 14 authentic CH_SYSTEM categories.
+    [
+        // EXP gain/loss
+        "điểm kinh nghiệm",
+        "tổn thất",
+        // Silver/money
+        "lượng bạc",
+        "ngân lượng",
+        "vạn lượng",
+        "đồng tiền",
+        // Item pickup
+        "bạn nhận được",
+        "nhặt được",
+        // Level-up & points
+        "đẳng cấp đạt",
+        "lên cấp",
+        "điểm tiềm năng",
+        "điểm kỹ năng",
+        // Trade
+        "giao dịch",
+        "mở khóa trước khi",
+        // Team
+        "đội ngũ",
+        "tổ đội",
+        "lời mời vào nhóm",
+        "xin vào nhóm",
+        "đội trưởng",
+        "trục xuất khỏi đội",
+        // Bag / inventory / storage
+        "hành trang",
+        "túi đồ",
+        "rương",
+        "số lượng tách",
+        "xếp chồng",
+        "không đủ chỗ",
+        "sửa chữa",
+        "độ bền",
+        // PK
+        "điểm pk",
+        "chế độ pk",
+        "đồ sát",
+        "sát khí",
+        "trị pk",
+        "cừu sát",
+        "luyện công",
+        // Tong / guild
+        "bang hội",
+        "bang chủ",
+        "bang chúng",
+        "trưởng lão",
+        "đường chủ",
+        // Quickbar
+        "phím tắt",
+        "đã gán phím",
+        "ô phím",
+        // Chat ban / mute
+        "cấm chat",
+        "tắt nhận kênh",
+        "cấm nói",
+        "khóa chat",
+        // Death
+        "trọng thương",
+        "tử vong",
+        "đã chết",
+        "bị hạ gục",
+        "hồi sinh",
+        "đánh bại",
+    ]
+    .iter()
+    .any(|k| s.contains(k))
+        || s.contains(" exp")
+}
+
 impl ChatState {
     /// An empty chat with a greeting in the name of the game.
     pub fn welcome(game: &str) -> Self {
@@ -556,9 +677,23 @@ impl ChatState {
         }
     }
 
-    /// Pushes a system announcement to the upper `SysRoom` box (red `!` icon + red text).
-    /// `channel == 0` marks the first line of the message (draws `!` icon); `channel == 1` is continuation.
+    /// Pushes a system announcement to the upper `SysRoom` box (red `!` icon + red text),
+    /// routing SHXT `CH_SYSTEM` categories automatically to the lower `ChatRoom`.
     pub fn push_sys(&mut self, msg: impl AsRef<str>) {
+        let raw = msg.as_ref().trim();
+        if raw.is_empty() {
+            return;
+        }
+        if is_ch_system_notice(raw) {
+            self.push_chat_sys(raw);
+            return;
+        }
+        self.push_sys_room_only(raw);
+    }
+
+    /// Forces a server/event/announcement message directly into the upper `SysRoom` box.
+    /// `channel == 0` marks the first line of the message (draws `!` icon); `channel == 1` is continuation.
+    pub fn push_sys_room_only(&mut self, msg: impl AsRef<str>) {
         let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
         if chars.iter().all(|c| c.0.is_whitespace()) {
             return;
@@ -2442,5 +2577,58 @@ mod item_link_draft_tests {
                 (Color::srgb_u8(255, 244, 0), Color::srgb_u8(73, 0, 0))
             );
         }
+    }
+
+    #[test]
+    fn routes_sysroom_and_ch_system_per_shxt_rules() {
+        // SysRoom: cảnh báo / nhiệm vụ / kỹ năng / Địa Đồ chí cá nhân, sự kiện / bảo trì / xổ số toàn server.
+        for sys in [
+            "Công bố: Bạn nhận được một tấm Địa Đồ chí! Hiện tại bạn có tổng cộng 3 tấm.",
+            "Công bố: Bạn nhận được một mảnh bản đồ Sơn Hà Xã Tắc!",
+            "Bảo trì máy chủ sau 5 phút.",
+            "Sự kiện Hoa Đăng đã bắt đầu!",
+            "Kết quả xổ số hôm nay: 12345.",
+            "Kỹ năng đang hồi chiêu.",
+            "Nhiệm vụ Dã Tẩu đã cập nhật.",
+            "Bạn cần có Thần Hành Phù trong hành trang để dịch chuyển!",
+            "Không thể sử dụng Thổ Địa Phù ngoài khu vực chiến đấu!",
+            "Chào mừng đến với Võ Lâm Truyền Kỳ!",
+        ] {
+            assert!(!is_ch_system_notice(sys), "expected SysRoom for: {sys}");
+        }
+
+        // CH_SYSTEM: 14 nhóm chuẩn SHXT.
+        for ch in [
+            "Bạn nhận được <color=green>650 <color>điểm kinh nghiệm",
+            "Bạn tổn thất <color=green>120 <color>điểm kinh nghiệm",
+            "Bạn nhận được <color=yellow>500 <color>lượng bạc",
+            "Bạn nhận được một cái <color=blue>Kim Sáng Dược<color>",
+            "Đẳng cấp đạt 10 cấp",
+            "Bạn có 5 điểm tiềm năng",
+            "Bạn có 1 điểm kỹ năng",
+            "Giao dịch thành công!",
+            "[An] đã gia nhập đội ngũ.",
+            "Hành trang đã đầy, không đủ chỗ trống!",
+            "Điểm PK hiện tại của bạn là 1.",
+            "Bạn đã rời khỏi bang hội.",
+            "Đã gán phím [1] cho Thần Hành Phù.",
+            "Không thể thi triển khi đang cưỡi ngựa!",
+            "Bạn đang tắt nhận kênh Mật!",
+            "Bạn đã trọng thương, bấm để về thành hồi sinh.",
+        ] {
+            assert!(is_ch_system_notice(ch), "expected CH_SYSTEM for: {ch}");
+        }
+
+        let mut chat = ChatState::welcome("VLTK");
+        let sys_before = chat.system.lines.len();
+        chat.push_sys("Bạn nhận được <color=green>100 <color>điểm kinh nghiệm");
+        assert_eq!(chat.system.lines.len(), sys_before, "EXP must not appear in SysRoom");
+        assert!(chat.chat.lines.iter().any(|(_, r)| r.is_sys));
+        chat.push_sys("Bảo trì máy chủ sau 5 phút.");
+        assert!(chat.system.lines.len() > sys_before, "maintenance must appear in SysRoom");
+        // Forced SysRoom push for `news` bypasses CH_SYSTEM heuristic even if text mentions "đánh bại".
+        let before_news = chat.system.lines.len();
+        chat.push_sys_room_only("Đại hiệp A đã đánh bại Boss B!");
+        assert!(chat.system.lines.len() > before_news);
     }
 }

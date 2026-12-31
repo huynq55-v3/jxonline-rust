@@ -2076,7 +2076,7 @@ fn network(
             if let Some(plain) = news.push_protocol(rest, now_s) {
                 let vi_msg = vi::sys_msg(&plain);
                 if chat.last_sys_text().as_deref() != Some(vi_msg.as_str()) {
-                    chat.push_sys(&vi_msg);
+                    chat.push_sys_room_only(&vi_msg);
                 }
                 if chat.can_play_sys_sound(now_s) {
                     audio.play_ui(audio::UiSound::SysMsg);

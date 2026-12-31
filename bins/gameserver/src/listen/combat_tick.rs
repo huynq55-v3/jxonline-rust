@@ -277,17 +277,13 @@ pub(super) fn apply_npc_death_rewards(
     let _drop_owner = exp_res.drop_owner.as_deref();
     out.push_str(&format!("kill {} {gained} {levels}\n", ev.npc_id));
     if gained > 0 {
-        let display_npc = {
-            let root = world.root.lock().expect("root");
-            crate::combat::translate_npc_name_vi(&root, &ev.npc_name)
-        };
         out.push_str(&format!(
-            "chat_sys Đánh bại {display_npc}, nhận được {gained} điểm kinh nghiệm!\n"
+            "chat_sys Bạn nhận được <color=green>{gained} <color>điểm kinh nghiệm\n"
         ));
     }
     if levels > 0 {
         out.push_str(&format!(
-            "chat_sys Chúc mừng bạn đã lên cấp {}!\n",
+            "chat_sys Đẳng cấp đạt {} cấp\n",
             role.stats.level
         ));
     }
@@ -469,12 +465,12 @@ pub(super) fn distribute_npc_death_exp(
         } else {
             if gained > 0 {
                 role.pending_events
-                    .push(format!("msg Nhận được {gained} điểm kinh nghiệm."));
+                    .push(format!("chat_sys Bạn nhận được <color=green>{gained} <color>điểm kinh nghiệm"));
             }
             if levels > 0 {
                 let lv = role.stats.level;
                 role.pending_events
-                    .push(format!("msg Chúc mừng bạn đã lên cấp {lv}!"));
+                    .push(format!("chat_sys Đẳng cấp đạt {lv} cấp"));
             }
         }
     }
