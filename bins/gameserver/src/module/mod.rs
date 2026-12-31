@@ -144,6 +144,17 @@ pub(crate) trait ServerModule: Any + Send + Sync {
         String::new()
     }
 
+    /// Optional Dã Tẩu task detail line (`datau_task ...`) synced alongside `datau ...`.
+    fn datau_task_line(
+        &self,
+        _root: Option<&std::sync::Mutex<DataRoot>>,
+        _stats: &crate::player::CharacterStats,
+        _tables: &crate::player::PlayerTables,
+        _item_catalog: &crate::item::ItemCatalog,
+    ) -> String {
+        String::new()
+    }
+
     /// Items of the player that are not in the bag now. They are saved with the bag.
     fn held_items(&self, _account: &str) -> Vec<ItemInstance> {
         Vec::new()
@@ -231,6 +242,22 @@ impl Modules {
 
     pub fn status_lines(&self, role: &Role) -> String {
         self.0.iter().map(|module| module.status_lines(role)).collect()
+    }
+
+    pub fn datau_task_line(
+        &self,
+        root: Option<&std::sync::Mutex<DataRoot>>,
+        stats: &crate::player::CharacterStats,
+        tables: &crate::player::PlayerTables,
+        item_catalog: &crate::item::ItemCatalog,
+    ) -> String {
+        for module in &self.0 {
+            let line = module.datau_task_line(root, stats, tables, item_catalog);
+            if !line.is_empty() {
+                return line;
+            }
+        }
+        String::new()
     }
 
     pub fn on_enter(&self, world: &World, role: &mut Role, account: &str) -> bool {

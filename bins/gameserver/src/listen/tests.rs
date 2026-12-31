@@ -3773,6 +3773,150 @@ fn datau_all_6_quest_types_cancel_and_link_completion() {
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn datau_task_protocol_syncs_all_6_types() {
+    let Some(world) = world_with_role("acc") else { return };
+    let parse_task_line = |out: &str| -> Vec<String> {
+        out.lines()
+            .find_map(|l| l.strip_prefix("datau_task "))
+            .expect("must emit datau_task line")
+            .split('|')
+            .map(str::to_string)
+            .collect()
+    };
+    let emit_for = |setup: &dyn Fn(&mut Role)| -> Vec<String> {
+        let mut out = String::new();
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.stats.bag.clear();
+        role.stats.tasks.clear();
+        setup(role);
+        super::commands::emit_datau_lines(
+            role,
+            false,
+            &world.modules,
+            Some(&world.root),
+            &world.player_tables,
+            &world.item_catalog,
+            &mut out,
+        );
+        assert!(out.contains("datau "), "must retain legacy datau line: {out}");
+        parse_task_line(&out)
+    };
+
+    // Inactive (course = 0)
+    let f0 = emit_for(&|_| {});
+    assert_eq!(f0.len(), 17);
+    assert_eq!(f0[0], "0");
+
+    // Type 1: buygoods (row 2 -> Thanh Phong Kiếm (Kim), Tương Dương 78)
+    let f1 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 1);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f1[0], "1");
+    assert_eq!(f1[1], "2");
+    assert_eq!(f1[4], "1"); // need
+    assert_eq!(f1[5], "78"); // Tương Dương
+    assert_eq!((f1[6].as_str(), f1[7].as_str(), f1[8].as_str()), ("0", "0", "0"));
+    assert_eq!((f1[9].as_str(), f1[10].as_str()), ("3", "0"));
+    assert_eq!(f1[15], "0"); // not in bag yet
+    assert!(f1[16].contains("Mua "), "type 1 summary: {}", f1[16]);
+
+    // Type 1 ready once matching item is in bag
+    let f1_ready = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 1);
+        role.stats.tasks.insert(1030, 2);
+        let mut sword = world
+            .item_catalog
+            .make_lua_item(0, 0, 0, 3, 0, 880_001)
+            .expect("sword");
+        sword.level = 3;
+        sword.series = 0;
+        role.stats.add_to_bag(sword).unwrap();
+    });
+    assert_eq!((f1_ready[3].as_str(), f1_ready[15].as_str()), ("1", "1"));
+
+    // Type 2: findgoods (row 2 -> Giới Chỉ (Kim), 0/3/0)
+    let f2 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 2);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f2[0], "2");
+    assert_eq!((f2[6].as_str(), f2[7].as_str(), f2[8].as_str()), ("0", "3", "0"));
+    assert_eq!(f2[10], "0");
+    assert!(f2[16].contains("Tìm vật phẩm:"), "type 2 summary: {}", f2[16]);
+
+    // Type 3: showgoods (row 2 -> attr 85 tăng sinh lực 1..=50)
+    let f3 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 3);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f3[0], "3");
+    assert_eq!((f3[11].as_str(), f3[12].as_str(), f3[13].as_str()), ("85", "1", "50"));
+    assert_eq!(f3[15], "0");
+    assert!(f3[16].contains("Cho xem:"), "type 3 summary: {}", f3[16]);
+
+    // Type 3 ready with matching magic line
+    let f3_ready = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 3);
+        role.stats.tasks.insert(1030, 2);
+        let mut eq = world.item_catalog.make_lua_item(0, 0, 0, 3, 0, 880_002).unwrap();
+        eq.magic.push(crate::item::MagicLine { attr_id: 85, val: 20, param3: 0 });
+        role.stats.add_to_bag(eq).unwrap();
+    });
+    assert_eq!((f3_ready[3].as_str(), f3_ready[15].as_str()), ("1", "1"));
+
+    // Type 4: findmaps (map 193, 2/5 -> active; 5/5 -> ready)
+    let f4 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 4);
+        role.stats.tasks.insert(1030, 2);
+        role.stats.tasks.insert(1031, 193);
+        role.stats.tasks.insert(1032, (5 << 8) | 1);
+        role.stats.tasks.insert(1025, 2);
+    });
+    assert_eq!(f4[0], "4");
+    assert_eq!((f4[3].as_str(), f4[4].as_str(), f4[5].as_str()), ("2", "5", "193"));
+    assert_eq!(f4[15], "0");
+    assert!(f4[16].contains("Địa Đồ Chí"), "type 4 summary: {}", f4[16]);
+
+    // Type 5: upground (row 2 -> NumericType=2 EXP, NumericValue=5000)
+    let f5 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 5);
+        role.stats.tasks.insert(1030, 2);
+        role.stats.level = 10;
+        role.stats.exp = 2000;
+        role.stats.tasks.insert(1033, 10);
+        role.stats.tasks.insert(1034, 500);
+        role.stats.tasks.insert(2574, 0);
+    });
+    assert_eq!(f5[0], "5");
+    assert_eq!(f5[11], "2"); // NumericType = EXP
+    assert_eq!((f5[3].as_str(), f5[4].as_str()), ("1500", "5000"));
+    assert_eq!(f5[15], "0");
+    assert!(f5[16].contains("Kinh nghiệm"), "type 5 summary: {}", f5[16]);
+
+    // Type 6: worldmaps (row 3 -> TaskID 6002, 5 shards, 3 collected)
+    let f6 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 6);
+        role.stats.tasks.insert(1030, 3);
+        role.stats.tasks.insert(1027, 3);
+    });
+    assert_eq!(f6[0], "6");
+    assert_eq!((f6[3].as_str(), f6[4].as_str()), ("3", "5"));
+    assert_eq!(f6[15], "0");
+    assert!(f6[16].contains("Mảnh SHXT"), "type 6 summary: {}", f6[16]);
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn datau_give_items_guard_restores_and_remove_item_clears_stack() {
     let Some(world) = world_with_role("acc") else { return };
     // Verify GiveItemsGuard clears GIVE_ITEMS on normal drop and panic unwind.
