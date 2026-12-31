@@ -677,8 +677,9 @@ impl ChatState {
         }
     }
 
-    /// Pushes a system announcement to the upper `SysRoom` box (red `!` icon + red text),
-    /// routing SHXT `CH_SYSTEM` categories automatically to the lower `ChatRoom`.
+    /// Routes a system message to its authentic SHXT box:
+    /// - 14 `CH_SYSTEM` categories (`is_ch_system_notice`) -> lower box (`self.system`, below tabs, red `!` icon).
+    /// - Warnings / quests / skills / Địa Đồ chí & server events/maintenance/lottery -> upper box (`self.chat`, above tabs, NO red `!` icon).
     pub fn push_sys(&mut self, msg: impl AsRef<str>) {
         let raw = msg.as_ref().trim();
         if raw.is_empty() {
@@ -691,24 +692,16 @@ impl ChatState {
         self.push_sys_room_only(raw);
     }
 
-    /// Forces a server/event/announcement message directly into the upper `SysRoom` box.
-    /// `channel == 0` marks the first line of the message (draws `!` icon); `channel == 1` is continuation.
+    /// Forces a server/event/warning/quest message into the upper box (`self.chat`, above tabs,
+    /// red `!` icon + `Công bố: ` prefix on the first line, red text).
     pub fn push_sys_room_only(&mut self, msg: impl AsRef<str>) {
-        let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
-        if chars.iter().all(|c| c.0.is_whitespace()) {
-            return;
-        }
-        let wrapped = rich_text::wrap(&chars, SYS_LIST_COLUMNS.max(12));
-        for (idx, line) in wrapped.into_iter().enumerate() {
-            let tag = usize::from(idx > 0);
-            self.system.push_lines_filtered(tag, [line], true);
-        }
-    }
-
-    /// Pushes a personal system notification (EXP, pickup, level-up) to the bottom `ChatRoom`
-    /// (`Tất cả` tab) with the red `!` icon and red text, matching SHXT `KUiMsgCentrePad`.
-    pub fn push_chat_sys(&mut self, msg: impl AsRef<str>) {
-        let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
+        let raw = msg.as_ref().trim();
+        let prefixed = if raw.to_lowercase().starts_with("công bố:") {
+            raw.to_string()
+        } else {
+            format!("Công bố: {raw}")
+        };
+        let chars = rich_text::parse(&prefixed, SYSTEM_COLOR);
         if chars.iter().all(|c| c.0.is_whitespace()) {
             return;
         }
@@ -718,9 +711,10 @@ impl ChatState {
             .enumerate()
             .map(|(idx, line)| ChatRow {
                 sender: None,
-                prefix_cols: 0,
+                // `prefix_cols == 1` marks the first wrapped line of a system announcement (draws `!` icon).
+                prefix_cols: usize::from(idx == 0),
                 whisper_tone: WhisperTone::None,
-                is_sys: idx == 0,
+                is_sys: true,
                 line: ChatLine {
                     segments: vec![ChatSegment::Text(line.label(FONT, None).text)],
                 },
@@ -728,6 +722,21 @@ impl ChatState {
             .collect();
         let visible = tab_matches_channel(self.active_tab, 0);
         self.chat.push_lines_filtered(0, rows, visible);
+    }
+
+    /// Pushes a `CH_SYSTEM` notification (EXP, silver, pickup, level-up, points, trade, team, bag,
+    /// PK, tong, quickbar, horse, chat-ban, death) into the lower box (`self.system`, below tabs,
+    /// with red `!` icon and red text).
+    pub fn push_chat_sys(&mut self, msg: impl AsRef<str>) {
+        let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
+        if chars.iter().all(|c| c.0.is_whitespace()) {
+            return;
+        }
+        let wrapped = rich_text::wrap(&chars, SYS_LIST_COLUMNS.max(12));
+        for (idx, line) in wrapped.into_iter().enumerate() {
+            let tag = usize::from(idx > 0);
+            self.system.push_lines_filtered(tag, [line], true);
+        }
     }
 
     /// Returns `true` and advances the cooldown if `[CH_SYSTEM]` sound (`sound_i021.wav`) may play.
@@ -740,9 +749,20 @@ impl ChatState {
         }
     }
 
-    /// Last visible message text in `SysRoom` (used to avoid duplicate news mirrors).
+    /// Last visible message text in the upper announcement box (used to avoid duplicate news mirrors).
     pub fn last_sys_text(&self) -> Option<String> {
-        self.system.lines.back().map(|(_, line)| line.label(FONT, None).text)
+        self.chat.lines.back().and_then(|(_, row)| {
+            row.is_sys.then(|| {
+                row.line
+                    .segments
+                    .iter()
+                    .filter_map(|s| match s {
+                        ChatSegment::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>()
+            })
+        })
     }
 
     #[cfg(test)]
@@ -1776,22 +1796,29 @@ pub fn sync_chat_ui(
                                 layout.row_colors(*channel, chat_row.whisper_tone)
                             };
                             if chat_row.is_sys {
-                                if let Some(icon_h) = layout.sys_icon.clone() {
-                                    commands.spawn((
-                                        Node {
-                                            width: Val::Px(SYS_ICON_PX),
-                                            height: Val::Px(SYS_ICON_PX),
-                                            margin: UiRect::right(Val::Px(2.0)),
-                                            flex_shrink: 0.0,
-                                            ..default()
-                                        },
-                                        ImageNode::new(icon_h),
-                                        ChildOf(entity),
-                                    ));
+                                if chat_row.prefix_cols > 0 {
+                                    if let Some(icon_h) = layout.sys_icon.clone() {
+                                        commands.spawn((
+                                            Node {
+                                                width: Val::Px(SYS_ICON_PX),
+                                                height: Val::Px(SYS_ICON_PX),
+                                                margin: UiRect::right(Val::Px(2.0)),
+                                                flex_shrink: 0.0,
+                                                ..default()
+                                            },
+                                            ImageNode::new(icon_h),
+                                            ChildOf(entity),
+                                        ));
+                                    } else {
+                                        commands.spawn((
+                                            Node { flex_shrink: 0.0, margin: UiRect::right(Val::Px(2.0)), ..default() },
+                                            BitmapText { text: "!".into(), size: FONT, color: SYSTEM_COLOR, border: Color::BLACK, ..default() },
+                                            ChildOf(entity),
+                                        ));
+                                    }
                                 } else {
                                     commands.spawn((
-                                        Node { flex_shrink: 0.0, margin: UiRect::right(Val::Px(2.0)), ..default() },
-                                        BitmapText { text: "!".into(), size: FONT, color: SYSTEM_COLOR, border: Color::BLACK, ..default() },
+                                        Node { width: Val::Px(SYS_ICON_PX + 2.0), flex_shrink: 0.0, ..default() },
                                         ChildOf(entity),
                                     ));
                                 }
@@ -2170,6 +2197,7 @@ mod tests {
     #[test]
     fn chat_tabs_filter_messages_by_group() {
         let mut state = ChatState::default();
+        state.chat.lines.clear();
         state.push("world", "A", "msg_world");
         state.push("near", "B", "msg_near");
         state.push("whisper", "C", "msg_whisper");
@@ -2433,6 +2461,7 @@ mod tests {
         );
 
         let mut chat = ChatState::default();
+        chat.chat.lines.clear();
         chat.push_with_friend("whisper", "->Bob", "Chao Bob", true);
         chat.push_with_friend("whisper", "Bob", "Chao lai", true);
         chat.push_with_friend("whisper", "NguoiLa", "Alo", false);
@@ -2620,15 +2649,24 @@ mod item_link_draft_tests {
         }
 
         let mut chat = ChatState::welcome("VLTK");
-        let sys_before = chat.system.lines.len();
+        let sys_box_before = chat.system.lines.len();
+        let top_box_before = chat.chat.lines.len();
+        // EXP belongs to the LOWER box (`self.system`, below tabs, with red `!` icon).
         chat.push_sys("Bạn nhận được <color=green>100 <color>điểm kinh nghiệm");
-        assert_eq!(chat.system.lines.len(), sys_before, "EXP must not appear in SysRoom");
-        assert!(chat.chat.lines.iter().any(|(_, r)| r.is_sys));
+        assert!(chat.system.lines.len() > sys_box_before, "EXP must appear in lower box");
+        assert_eq!(chat.chat.lines.len(), top_box_before, "EXP must not appear in upper box");
+        // Maintenance belongs to the UPPER box (`self.chat`, above tabs, red `!` icon + `Công bố: `).
         chat.push_sys("Bảo trì máy chủ sau 5 phút.");
-        assert!(chat.system.lines.len() > sys_before, "maintenance must appear in SysRoom");
-        // Forced SysRoom push for `news` bypasses CH_SYSTEM heuristic even if text mentions "đánh bại".
-        let before_news = chat.system.lines.len();
+        assert!(chat.chat.lines.len() > top_box_before, "maintenance must appear in upper box");
+        assert!(chat.chat.lines.back().is_some_and(|(_, r)| r.is_sys && r.prefix_cols == 1));
+        assert_eq!(chat.last_sys_text().as_deref(), Some("Công bố: Bảo trì máy chủ sau 5 phút."));
+        // Forced upper-box push for `news` bypasses CH_SYSTEM heuristic even if text mentions "đánh bại".
+        let before_news = chat.chat.lines.len();
         chat.push_sys_room_only("Đại hiệp A đã đánh bại Boss B!");
-        assert!(chat.system.lines.len() > before_news);
+        assert!(chat.chat.lines.len() > before_news);
+        assert_eq!(chat.last_sys_text().as_deref(), Some("Công bố: Đại hiệp A đã đánh bại Boss B!"));
+        // Avoid double "Công bố:" prefix if already present.
+        chat.push_sys_room_only("Công bố: Đã có sẵn tiền tố.");
+        assert_eq!(chat.last_sys_text().as_deref(), Some("Công bố: Đã có sẵn tiền tố."));
     }
 }

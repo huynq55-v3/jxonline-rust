@@ -2075,7 +2075,11 @@ fn network(
         if let Some(rest) = msg.strip_prefix("news ") {
             if let Some(plain) = news.push_protocol(rest, now_s) {
                 let vi_msg = vi::sys_msg(&plain);
-                if chat.last_sys_text().as_deref() != Some(vi_msg.as_str()) {
+                let dup = chat
+                    .last_sys_text()
+                    .as_deref()
+                    .is_some_and(|s| s.strip_prefix("Công bố: ").unwrap_or(s) == vi_msg);
+                if !dup {
                     chat.push_sys_room_only(&vi_msg);
                 }
                 if chat.can_play_sys_sound(now_s) {
