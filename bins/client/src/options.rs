@@ -11,8 +11,79 @@ use bevy::window::{Monitor, MonitorSelection, OnMonitor, PrimaryWindow, WindowMo
 use crate::ui::parse_ini;
 
 /// Window sizes on offer, smallest first.
-pub const SIZES: [(u32, u32); 7] =
-    [(800, 600), (1024, 768), (1280, 720), (1366, 768), (1600, 900), (1920, 1080), (2560, 1440)];
+pub const SIZES: [(u32, u32); 3] = [(800, 600), (1024, 768), (1920, 1080)];
+
+/// Allowed HUD scale percentages (`50%`, `100%`, `150%`).
+pub const HUD_SCALES: [u16; 3] = [50, 100, 150];
+/// Allowed HUD font scale percentages (`100%`, `150%`, `200%`).
+pub const FONT_SCALES: [u16; 3] = [100, 150, 200];
+/// Allowed camera zoom percentages at `1920x1080` (`100%`, `150%`, `200%`).
+pub const ZOOM_LEVELS: [u16; 3] = [100, 150, 200];
+
+/// Only `1920x1080` may run in fullscreen; `800x600` and `1024x768` are forced windowed.
+pub fn allows_fullscreen(size: (u32, u32)) -> bool {
+    size == (1920, 1080)
+}
+
+/// Maps any legacy/unknown resolution to the nearest supported entry in `SIZES`.
+pub fn normalize_size(size: (u32, u32)) -> (u32, u32) {
+    if SIZES.contains(&size) {
+        size
+    } else if size.0 >= 1600 || size.1 >= 1000 {
+        (1920, 1080)
+    } else if size.0 >= 960 || size.1 >= 700 {
+        (1024, 768)
+    } else {
+        (800, 600)
+    }
+}
+
+pub fn snap_step(val: u16, choices: [u16; 3]) -> u16 {
+    choices
+        .into_iter()
+        .min_by_key(|&c| (c as i32 - val as i32).abs())
+        .unwrap_or(choices[1])
+}
+
+pub fn step_choice(val: u16, choices: [u16; 3], forward: bool) -> u16 {
+    let idx = choices
+        .iter()
+        .position(|&c| c == snap_step(val, choices))
+        .unwrap_or(0);
+    if forward {
+        choices[(idx + 1).min(choices.len() - 1)]
+    } else {
+        choices[idx.saturating_sub(1)]
+    }
+}
+
+/// Per-resolution HUD and font scaling profile saved independently in `options.ini`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ResProfile {
+    /// `50`, `100`, or `150`.
+    pub hud_scale_pct: u16,
+    /// `100`, `150`, or `200`.
+    pub font_scale_pct: u16,
+}
+
+impl Default for ResProfile {
+    fn default() -> Self {
+        Self { hud_scale_pct: 100, font_scale_pct: 100 }
+    }
+}
+
+pub fn size_index(size: (u32, u32)) -> usize {
+    let n = normalize_size(size);
+    SIZES.iter().position(|&s| s == n).unwrap_or(1)
+}
+
+pub fn size_section_name(size: (u32, u32)) -> &'static str {
+    match normalize_size(size) {
+        (800, 600) => "Hud_800x600",
+        (1920, 1080) => "Hud_1920x1080",
+        _ => "Hud_1024x768",
+    }
+}
 
 const MAX_VOLUME: u8 = 100;
 
@@ -72,6 +143,10 @@ pub struct Options {
     pub size: (u32, u32),
     /// Virtual world resolution (`[Display] RenderWidth/RenderHeight`), independent of window size.
     pub virtual_size: (u32, u32),
+    /// Per-resolution HUD & font scale profiles (`[Hud_800x600]`, `[Hud_1024x768]`, `[Hud_1920x1080]`).
+    pub hud_profiles: [ResProfile; 3],
+    /// Saved camera zoom percentage at `1920x1080` (`100`, `150`, `200`).
+    pub zoom_1080_pct: u16,
     /// Percent.
     pub music: u8,
     /// Percent.
@@ -88,8 +163,10 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             fullscreen: true,
-            size: (1280, 720),
-            virtual_size: (1280, 720),
+            size: (1920, 1080),
+            virtual_size: (1920, 1080),
+            hud_profiles: [ResProfile::default(); 3],
+            zoom_1080_pct: 100,
             music: MAX_VOLUME,
             sound: MAX_VOLUME,
             show_player_name: true,
@@ -100,6 +177,15 @@ impl Default for Options {
 }
 
 impl Options {
+    pub fn active_profile(&self) -> ResProfile {
+        self.hud_profiles[size_index(self.virtual_size)]
+    }
+
+    pub fn active_profile_mut(&mut self) -> &mut ResProfile {
+        let idx = size_index(self.virtual_size);
+        &mut self.hud_profiles[idx]
+    }
+
     fn parse(text: &str) -> Self {
         let sections = parse_ini(text);
         let raw_str = |name: &str, key: &str| -> Option<&str> {
@@ -111,17 +197,35 @@ impl Options {
         let default = Self::default();
         let size = num("Display", "Width")
             .zip(num("Display", "Height"))
-            .filter(|s| SIZES.contains(s))
+            .map(normalize_size)
             .unwrap_or(default.size);
         let virtual_size = num("Display", "RenderWidth")
             .zip(num("Display", "RenderHeight"))
-            .filter(|s| SIZES.contains(s))
+            .map(normalize_size)
             .unwrap_or(size);
+        let fullscreen_raw = num("Display", "FullScreen").map_or(default.fullscreen, |v| v != 0);
+        let fullscreen = fullscreen_raw && allows_fullscreen(virtual_size);
+        let mut hud_profiles = [ResProfile::default(); 3];
+        for (idx, sz) in SIZES.into_iter().enumerate() {
+            let sec = size_section_name(sz);
+            let hud_pct = num(sec, "HudScale")
+                .map(|v| snap_step(v as u16, HUD_SCALES))
+                .unwrap_or(100);
+            let font_pct = num(sec, "FontScale")
+                .map(|v| snap_step(v as u16, FONT_SCALES))
+                .unwrap_or(100);
+            hud_profiles[idx] = ResProfile { hud_scale_pct: hud_pct, font_scale_pct: font_pct };
+        }
+        let zoom_1080_pct = num("Display", "Zoom1080")
+            .map(|v| snap_step(v as u16, ZOOM_LEVELS))
+            .unwrap_or(100);
         let volume = |key: &str| num("Audio", key).filter(|v| *v <= MAX_VOLUME as u32).map(|v| v as u8);
         Self {
-            fullscreen: num("Display", "FullScreen").map_or(default.fullscreen, |v| v != 0),
+            fullscreen,
             size,
             virtual_size,
+            hud_profiles,
+            zoom_1080_pct,
             music: volume("Music").unwrap_or(default.music),
             sound: volume("Sound").unwrap_or(default.sound),
             show_player_name: num("Interface", "ShowPlayerName").map_or(default.show_player_name, |v| v != 0),
@@ -138,19 +242,30 @@ impl Options {
     }
 
     fn to_ini(&self) -> String {
-        format!(
-            "[Display]\nFullScreen={}\nWidth={}\nHeight={}\nRenderWidth={}\nRenderHeight={}\n\n[Audio]\nMusic={}\nSound={}\n\n[Interface]\nShowPlayerName={}\nShowPlayerLife={}\nShortcutSet={}\n",
-            self.fullscreen as u8,
+        let mut s = format!(
+            "[Display]\nFullScreen={}\nWidth={}\nHeight={}\nRenderWidth={}\nRenderHeight={}\nZoom1080={}\n\n[Audio]\nMusic={}\nSound={}\n\n[Interface]\nShowPlayerName={}\nShowPlayerLife={}\nShortcutSet={}\n",
+            (self.fullscreen && allows_fullscreen(self.virtual_size)) as u8,
             self.size.0,
             self.size.1,
             self.virtual_size.0,
             self.virtual_size.1,
+            self.zoom_1080_pct,
             self.music,
             self.sound,
             self.show_player_name as u8,
             self.show_player_life as u8,
             self.shortcut_set.ini_value(),
-        )
+        );
+        for (idx, sz) in SIZES.into_iter().enumerate() {
+            let p = self.hud_profiles[idx];
+            s.push_str(&format!(
+                "\n[{}]\nHudScale={}\nFontScale={}\n",
+                size_section_name(sz),
+                p.hud_scale_pct,
+                p.font_scale_pct,
+            ));
+        }
+        s
     }
 
     fn write(&self, path: &Path) -> std::io::Result<()> {
@@ -170,8 +285,9 @@ impl Options {
     /// Mode and size the window opens with. `forced` is the `JX_WINDOW` size, which wins for
     /// this run and leaves the saved choice alone.
     pub fn start_window(&self, forced: Option<(u32, u32)>) -> (WindowMode, (u32, u32)) {
-        let windowed = forced.is_some() || !self.fullscreen;
-        (window_mode(!windowed), forced.unwrap_or(self.size))
+        let target_size = forced.unwrap_or(self.size);
+        let windowed = forced.is_some() || !self.fullscreen || !allows_fullscreen(self.virtual_size);
+        (window_mode(!windowed), target_size)
     }
 }
 
@@ -268,8 +384,14 @@ mod tests {
         let path = dir.join("jxonline").join("options.ini");
         let o = Options {
             fullscreen: false,
-            size: (1600, 900),
+            size: (1024, 768),
             virtual_size: (1024, 768),
+            hud_profiles: [
+                ResProfile { hud_scale_pct: 50, font_scale_pct: 100 },
+                ResProfile { hud_scale_pct: 100, font_scale_pct: 150 },
+                ResProfile { hud_scale_pct: 150, font_scale_pct: 200 },
+            ],
+            zoom_1080_pct: 150,
             music: 0,
             sound: 35,
             show_player_name: false,
@@ -280,6 +402,20 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Options::parse(&text), o);
+    }
+
+    #[test]
+    fn only_1920x1080_allows_fullscreen_and_legacy_sizes_normalize() {
+        assert!(!allows_fullscreen((800, 600)));
+        assert!(!allows_fullscreen((1024, 768)));
+        assert!(allows_fullscreen((1920, 1080)));
+        assert_eq!(SIZES, [(800, 600), (1024, 768), (1920, 1080)]);
+        let legacy = Options::parse("[Display]\nFullScreen=1\nWidth=800\nHeight=600\n");
+        assert!(!legacy.fullscreen);
+        assert_eq!(legacy.virtual_size, (800, 600));
+        let mid = Options::parse("[Display]\nWidth=1280\nHeight=720\n");
+        assert_eq!(mid.size, (1024, 768));
+        assert!(!mid.fullscreen);
     }
 
     #[test]
@@ -340,22 +476,21 @@ mod tests {
     #[test]
     fn only_sizes_that_fit_the_monitor_are_offered() {
         let hd = Some((1920, 1080));
-        assert_eq!(step_size((1600, 900), true, hd), Some((1920, 1080)));
+        assert_eq!(step_size((1024, 768), true, hd), Some((1920, 1080)));
         assert_eq!(step_size((1920, 1080), true, hd), None);
-        assert_eq!(step_size((1920, 1080), true, None), Some((2560, 1440)));
+        assert_eq!(step_size((1920, 1080), true, None), None);
         assert_eq!(step_size((800, 600), false, hd), None);
-        // A size set by dragging the window edge steps to its neighbours.
         assert_eq!(step_size((1000, 700), true, hd), Some((1024, 768)));
         assert_eq!(step_size((1000, 700), false, hd), Some((800, 600)));
     }
 
     #[test]
     fn jx_window_wins_over_the_saved_choice() {
-        let o = Options { fullscreen: true, size: (1600, 900), ..default() };
-        assert_eq!(o.start_window(None), (window_mode(true), (1600, 900)));
+        let o = Options { fullscreen: true, size: (1920, 1080), virtual_size: (1920, 1080), ..default() };
+        assert_eq!(o.start_window(None), (window_mode(true), (1920, 1080)));
         assert_eq!(o.start_window(parse_size("800x600")), (WindowMode::Windowed, (800, 600)));
         let windowed = Options { fullscreen: false, ..o };
-        assert_eq!(windowed.start_window(parse_size("junk")), (WindowMode::Windowed, (1600, 900)));
+        assert_eq!(windowed.start_window(parse_size("junk")), (WindowMode::Windowed, (1920, 1080)));
     }
 
     #[test]
@@ -366,5 +501,6 @@ mod tests {
         let o2 = Options::parse("[Display]\nWidth=1920\nHeight=1080\nRenderWidth=800\nRenderHeight=600\n");
         assert_eq!(o2.size, (1920, 1080));
         assert_eq!(o2.virtual_size, (800, 600));
+        assert!(!o2.fullscreen);
     }
 }
