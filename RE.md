@@ -2188,7 +2188,7 @@ Client SHXT 2006 gốc (`re/dump/game_y_unpacked.exe`) không có Auto; thiết 
   - Server (`bins/gameserver/src/lua_vm/api/dialog.rs`, `lua_vm/mod.rs`, `listen/mod.rs`): đăng ký `AddLocalNews`, `AddLocalCountNews`, `AddLocalTimeNews`, `AddLoaclTimeNews`; thêm `broadcast_world` lọc theo `role.world == world_id`.
   - Client (`bins/client/src/news_ui.rs`, `chat_ui.rs`, `lib.rs`): hiển thị marquee `news 0/1/2` đọc thông số từ `tan_van_tieu_tuc_lai_lieu.ini` (không chặn click chuột), mirror sang `SysRoom` qua `push_sys_room_only` tránh trùng dòng liền kề, và phát `UiSound::SysMsg` (`sound_i021.wav`) có chống spam `1.5s`.
   - Phân luồng chuẩn SHXT giữa 2 khung chat (`is_ch_system_notice` trong `bins/client/src/chat_ui.rs`):
-    - **Bảng trên (`self.chat`, trên thanh tab, icon `!` đỏ + tiền tố `Công bố:`):** cảnh báo/nhiệm vụ/kỹ năng/Địa Đồ chí cá nhân; sự kiện/bảo trì/xổ số/công bố toàn server (`news` luôn gọi `push_sys_room_only`).
+    - **Bảng trên (`self.chat`, trên thanh tab, icon `!` đỏ + tiền tố `Công bố:` màu trắng + nội dung đỏ):** cảnh báo/nhiệm vụ/kỹ năng/Địa Đồ chí cá nhân; sự kiện/bảo trì/xổ số/công bố toàn server (`news` luôn gọi `push_sys_room_only`).
     - **Bảng dưới (`self.system`, dưới thanh tab, CÓ icon `!` đỏ):** EXP nhận/tổn thất (`Bạn nhận được <color=green>%d <color>điểm kinh nghiệm`), lượng bạc nhận, nhặt vật phẩm, lên cấp (`Đẳng cấp đạt %d cấp`), điểm tiềm năng/kỹ năng, giao dịch, tổ đội, túi đồ, PK, bang hội, thanh phím tắt, ngựa, cấm chat, tử vong.
   - Bỏ thông báo `"Rơi ... — bấm chuột vào vật phẩm để nhặt!"` trong `bins/gameserver/src/listen/combat_tick.rs`.
 

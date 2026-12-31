@@ -1826,6 +1826,35 @@ pub fn sync_chat_ui(
                             for seg in &chat_row.line.segments {
                                 match seg {
                                     ChatSegment::Text(s) => {
+                                        if chat_row.is_sys && chat_row.prefix_cols > 0 {
+                                            if let Some((pfx, rest)) = s.strip_prefix("Công bố:").map(|r| ("Công bố:", r)) {
+                                                commands.spawn((
+                                                    Node { flex_shrink: 0.0, ..default() },
+                                                    BitmapText {
+                                                        text: pfx.to_string(),
+                                                        size: FONT,
+                                                        color: Color::WHITE,
+                                                        border: Color::BLACK,
+                                                        ..default()
+                                                    },
+                                                    ChildOf(entity),
+                                                ));
+                                                if !rest.is_empty() {
+                                                    commands.spawn((
+                                                        Node { flex_shrink: 0.0, ..default() },
+                                                        BitmapText {
+                                                            text: rest.to_string(),
+                                                            size: FONT,
+                                                            color: body_color,
+                                                            border: border_color,
+                                                            ..default()
+                                                        },
+                                                        ChildOf(entity),
+                                                    ));
+                                                }
+                                                continue;
+                                            }
+                                        }
                                         commands.spawn((
                                             Node {
                                                 flex_shrink: 0.0,
