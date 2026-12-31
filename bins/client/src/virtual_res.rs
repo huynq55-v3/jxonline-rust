@@ -215,7 +215,7 @@ pub fn sync(
     let win_size = Vec2::new(w.width().max(1.0), w.height().max(1.0));
     let phys_size = Vec2::new(w.physical_width().max(1) as f32, w.physical_height().max(1) as f32);
     let want = vres.effective_size(opts.virtual_size);
-    let active_zoom_pct = if want == (1920, 1080) { opts.zoom_1080_pct } else { 100 };
+    let active_zoom_pct = opts.active_zoom_pct(want);
     let zoom_factor = (active_zoom_pct as f32) / 100.0;
     vres.zoom_factor = zoom_factor;
     let new_rect = fit_rect(win_size, Vec2::new(want.0 as f32, want.1 as f32));
@@ -266,8 +266,10 @@ pub fn sync(
     }
 }
 
-/// Handles `Ctrl + MouseWheel` and `Numpad +` / `Numpad -` camera zoom at `1920x1080`
-/// (`100% <-> 150% <-> 200%`), saving to `options.ini` and displaying a 1.5s toast.
+/// Handles `Ctrl + MouseWheel` and `Numpad +` / `Numpad -` camera zoom:
+/// - `1366x768`: `100% <-> 150%`
+/// - `1920x1080`: `100% <-> 150% <-> 200%`
+/// Saves to `options.ini` and displays a 1.5s toast.
 pub fn update_camera_zoom(
     mut commands: Commands,
     time: Res<Time>,
@@ -288,7 +290,7 @@ pub fn update_camera_zoom(
             }
         }
     }
-    if !f.in_game || opts.virtual_size != (1920, 1080) {
+    if !f.in_game || crate::options::zoom_levels(opts.virtual_size).is_empty() {
         return;
     }
 
@@ -314,12 +316,14 @@ pub fn update_camera_zoom(
         return;
     }
 
-    let next = crate::options::step_choice(opts.zoom_1080_pct, crate::options::ZOOM_LEVELS, step_dir > 0);
-    if next != opts.zoom_1080_pct {
-        opts.zoom_1080_pct = next;
+    let vs = opts.virtual_size;
+    let Some((next, changed)) = opts.step_zoom(vs, step_dir > 0) else {
+        return;
+    };
+    if changed {
         opts.save();
     }
-    zoom_state.toast_pct = opts.zoom_1080_pct;
+    zoom_state.toast_pct = next;
     zoom_state.toast_timer = 1.5;
     let label = format!("Thu phóng: {}%", zoom_state.toast_pct);
     if toast_roots.is_empty() {
