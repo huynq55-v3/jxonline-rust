@@ -13,12 +13,28 @@ use crate::ui::parse_ini;
 /// Window sizes on offer, smallest first.
 pub const SIZES: [(u32, u32); 3] = [(800, 600), (1024, 768), (1920, 1080)];
 
-/// Allowed HUD scale percentages (`50%`, `100%`, `150%`).
-pub const HUD_SCALES: [u16; 3] = [50, 100, 150];
-/// Allowed HUD font scale percentages (`100%`, `150%`, `200%`).
-pub const FONT_SCALES: [u16; 3] = [100, 150, 200];
+/// Allowed HUD scale range (`100%..=150%`, step `5%`).
+pub const HUD_SCALE_MIN: u16 = 100;
+pub const HUD_SCALE_MAX: u16 = 150;
+pub const HUD_SCALE_STEP: u16 = 5;
+/// Allowed HUD font scale range (`100%..=120%`, step `5%`).
+pub const FONT_SCALE_MIN: u16 = 100;
+pub const FONT_SCALE_MAX: u16 = 120;
+pub const FONT_SCALE_STEP: u16 = 5;
 /// Allowed camera zoom percentages at `1920x1080` (`100%`, `150%`, `200%`).
 pub const ZOOM_LEVELS: [u16; 3] = [100, 150, 200];
+
+pub fn clamp_range(val: u16, min: u16, max: u16) -> u16 {
+    val.clamp(min, max)
+}
+
+pub fn step_range(val: u16, min: u16, max: u16, step: u16, forward: bool) -> u16 {
+    if forward {
+        val.saturating_add(step).min(max)
+    } else {
+        val.saturating_sub(step).max(min)
+    }
+}
 
 /// Only `1920x1080` may run in fullscreen; `800x600` and `1024x768` are forced windowed.
 pub fn allows_fullscreen(size: (u32, u32)) -> bool {
@@ -60,9 +76,9 @@ pub fn step_choice(val: u16, choices: [u16; 3], forward: bool) -> u16 {
 /// Per-resolution HUD and font scaling profile saved independently in `options.ini`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ResProfile {
-    /// `50`, `100`, or `150`.
+    /// `100..=150` (%).
     pub hud_scale_pct: u16,
-    /// `100`, `150`, or `200`.
+    /// `100..=120` (%).
     pub font_scale_pct: u16,
 }
 
@@ -209,10 +225,10 @@ impl Options {
         for (idx, sz) in SIZES.into_iter().enumerate() {
             let sec = size_section_name(sz);
             let hud_pct = num(sec, "HudScale")
-                .map(|v| snap_step(v as u16, HUD_SCALES))
+                .map(|v| clamp_range(v as u16, HUD_SCALE_MIN, HUD_SCALE_MAX))
                 .unwrap_or(100);
             let font_pct = num(sec, "FontScale")
-                .map(|v| snap_step(v as u16, FONT_SCALES))
+                .map(|v| clamp_range(v as u16, FONT_SCALE_MIN, FONT_SCALE_MAX))
                 .unwrap_or(100);
             hud_profiles[idx] = ResProfile { hud_scale_pct: hud_pct, font_scale_pct: font_pct };
         }
@@ -387,9 +403,9 @@ mod tests {
             size: (1024, 768),
             virtual_size: (1024, 768),
             hud_profiles: [
-                ResProfile { hud_scale_pct: 50, font_scale_pct: 100 },
-                ResProfile { hud_scale_pct: 100, font_scale_pct: 150 },
-                ResProfile { hud_scale_pct: 150, font_scale_pct: 200 },
+                ResProfile { hud_scale_pct: 100, font_scale_pct: 100 },
+                ResProfile { hud_scale_pct: 125, font_scale_pct: 110 },
+                ResProfile { hud_scale_pct: 150, font_scale_pct: 120 },
             ],
             zoom_1080_pct: 150,
             music: 0,
@@ -491,6 +507,28 @@ mod tests {
         assert_eq!(o.start_window(parse_size("800x600")), (WindowMode::Windowed, (800, 600)));
         let windowed = Options { fullscreen: false, ..o };
         assert_eq!(windowed.start_window(parse_size("junk")), (WindowMode::Windowed, (1920, 1080)));
+    }
+
+    #[test]
+    fn hud_and_font_scale_clamp_and_step_within_new_bounds() {
+        assert_eq!(clamp_range(50, HUD_SCALE_MIN, HUD_SCALE_MAX), 100);
+        assert_eq!(clamp_range(125, HUD_SCALE_MIN, HUD_SCALE_MAX), 125);
+        assert_eq!(clamp_range(200, HUD_SCALE_MIN, HUD_SCALE_MAX), 150);
+        assert_eq!(clamp_range(80, FONT_SCALE_MIN, FONT_SCALE_MAX), 100);
+        assert_eq!(clamp_range(115, FONT_SCALE_MIN, FONT_SCALE_MAX), 115);
+        assert_eq!(clamp_range(200, FONT_SCALE_MIN, FONT_SCALE_MAX), 120);
+
+        assert_eq!(step_range(100, HUD_SCALE_MIN, HUD_SCALE_MAX, HUD_SCALE_STEP, false), 100);
+        assert_eq!(step_range(100, HUD_SCALE_MIN, HUD_SCALE_MAX, HUD_SCALE_STEP, true), 105);
+        assert_eq!(step_range(150, HUD_SCALE_MIN, HUD_SCALE_MAX, HUD_SCALE_STEP, true), 150);
+        assert_eq!(step_range(120, FONT_SCALE_MIN, FONT_SCALE_MAX, FONT_SCALE_STEP, true), 120);
+        assert_eq!(step_range(120, FONT_SCALE_MIN, FONT_SCALE_MAX, FONT_SCALE_STEP, false), 115);
+
+        let parsed = Options::parse(
+            "[Display]\nWidth=1024\nHeight=768\n[Hud_1024x768]\nHudScale=50\nFontScale=200\n[Hud_1920x1080]\nHudScale=180\nFontScale=80\n",
+        );
+        assert_eq!(parsed.hud_profiles[1], ResProfile { hud_scale_pct: 100, font_scale_pct: 120 });
+        assert_eq!(parsed.hud_profiles[2], ResProfile { hud_scale_pct: 150, font_scale_pct: 100 });
     }
 
     #[test]

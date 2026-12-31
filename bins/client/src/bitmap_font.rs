@@ -557,19 +557,17 @@ fn bitmap_sampler(ui_scale: f32, win_scale: f32, pixel_mult: usize) -> ImageSamp
     }
 }
 
-/// Resolves `(target_font_size, pixel_mult)` for a given base size and user `font_scale_pct` (`100/150/200`).
-/// - `100%`: base `.fnt` size, `1×`
-/// - `150%`: largest crisp `.fnt` up to `18px`, `1×`
-/// - `200%`: base `.fnt` upscaled `2×` nearest-neighbor (razor sharp)
+/// Resolves `(target_font_size, pixel_mult)` for a given base size and user `font_scale_pct` (`100..=120`).
+/// Picks the closest crisp `.fnt` size (`12, 14, 16, 17, 18`) when scaled by `100..=120%` and
+/// applies smooth proportional scaling in `sync_bitmap_texts` for intermediate steps.
 pub fn resolve_scaled_font(base_size: u32, font_scale_pct: u16) -> (u32, usize) {
-    match font_scale_pct {
-        150 => {
-            let boosted = ((base_size as f32 * 1.5).round() as u32).min(18);
-            (boosted, 1)
-        }
-        200 => (base_size, 2),
-        _ => (base_size, 1),
-    }
+    let pct = font_scale_pct.clamp(100, 120) as f32 / 100.0;
+    let want = (base_size as f32 * pct).round() as u32;
+    let target = SIZES
+        .into_iter()
+        .min_by_key(|&s| s.abs_diff(want))
+        .unwrap_or(base_size);
+    (target, 1)
 }
 
 fn upscale_nearest_2x(src: &Image) -> Image {
@@ -691,15 +689,21 @@ pub fn sync_bitmap_texts(
         };
         let rendered = font.render(&lines, t.align);
         let mut image = if pixel_mult >= 2 { upscale_nearest_2x(&rendered) } else { rendered };
-        image.sampler = sampler.clone();
+        let pct_f = font_pct.clamp(100, 120) as f32 / 100.0;
+        let display_scale = ((t.size as f32 * pct_f) / (font.height.max(1) as f32)).clamp(0.85, 1.35);
+        // Use nearest-neighbor when display size matches font bitmap pixels closely; linear only for gentle fractional scaling.
+        let is_unit_display = (display_scale - 1.0).abs() < 0.04;
+        image.sampler = if is_unit_display { sampler.clone() } else { ImageSampler::linear() };
+        let w_px = (image.width() as f32 * display_scale).round();
+        let h_px = (image.height() as f32 * display_scale).round();
         let line = Node {
-            width: Val::Px(image.width() as f32),
-            height: Val::Px(image.height() as f32),
+            width: Val::Px(w_px),
+            height: Val::Px(h_px),
             // The spare cell on the right must not shift centred or right-aligned text.
             margin: UiRect {
-                right: Val::Px(-((font.width * pixel_mult) as f32)),
+                right: Val::Px(-((font.width * pixel_mult) as f32 * display_scale)),
                 // Marks above the line must not push it down.
-                top: Val::Px(-((font.rise_of(lines[0].iter().map(|g| g.0)) * pixel_mult) as f32)),
+                top: Val::Px(-((font.rise_of(lines[0].iter().map(|g| g.0)) * pixel_mult) as f32 * display_scale)),
                 ..default()
             },
             flex_shrink: 0.0,
@@ -1056,9 +1060,12 @@ mod tests {
     #[test]
     fn resolve_scaled_font_and_nearest_2x_stay_crisp() {
         assert_eq!(resolve_scaled_font(12, 100), (12, 1));
-        assert_eq!(resolve_scaled_font(12, 150), (18, 1));
-        assert_eq!(resolve_scaled_font(14, 150), (18, 1));
-        assert_eq!(resolve_scaled_font(12, 200), (12, 2));
+        assert_eq!(resolve_scaled_font(12, 110), (12, 1)); // 13.2 -> 13, tie picks smaller crisp 12
+        assert_eq!(resolve_scaled_font(12, 115), (14, 1)); // 13.8 -> 14
+        assert_eq!(resolve_scaled_font(12, 120), (14, 1));
+        assert_eq!(resolve_scaled_font(14, 120), (17, 1));
+        assert_eq!(resolve_scaled_font(16, 120), (18, 1));
+        assert_eq!(resolve_scaled_font(12, 200), (14, 1)); // clamped to 120%
         assert_eq!(bitmap_sampler(0.8333, 1.0, 1), ImageSampler::nearest());
         assert_eq!(bitmap_sampler(0.8333, 1.0, 2), ImageSampler::nearest());
         assert_eq!(bitmap_sampler(1.0, 1.0, 1), ImageSampler::nearest());

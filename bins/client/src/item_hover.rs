@@ -418,6 +418,11 @@ pub struct DropPreview {
     pub ok: bool,
 }
 
+/// Mirrors server `ItemInstance::is_ore()` so Huyền Tinh and enchasing ores do not preview stacking.
+fn is_non_stackable_ore(item: &ClientItem) -> bool {
+    item.genre == 6 && item.detail == 1 && matches!(item.particular, 147 | 149..=154 | 200..=205)
+}
+
 impl DropPreview {
     /// `cell` is the one under the cursor. `from` is the grid the item comes from with its
     /// number of pages, or `None` when the item is moved inside `items`, which has `tabs` pages.
@@ -433,14 +438,17 @@ impl DropPreview {
         let (x, y) = (cell.0 as usize, cell.1 as usize);
         let (w, h) = item.dims();
         // The server adds a stack to the same item in that cell.
+        let is_mat_do = item.genre == 6 && item.detail == 1 && item.particular == 196;
         let stacks = |it: &ClientItem, i: usize| {
             let (ix, iy) = item_grid_pos(it, i, BAG_GRID_W, BAG_GRID_H);
             let (iw, ih) = it.dims();
             it.grid_tab == tab
                 && own != Some(it.uid)
-                && matches!(item.genre, 1 | 5)
-                && (it.genre, it.detail, it.particular, it.level)
-                    == (item.genre, item.detail, item.particular, item.level)
+                && matches!(item.genre, 1 | 5 | 6)
+                && !is_non_stackable_ore(item)
+                && (it.genre, it.detail, it.particular)
+                    == (item.genre, item.detail, item.particular)
+                && (is_mat_do || it.level == item.level)
                 && (ix..ix + iw).contains(&x)
                 && (iy..iy + ih).contains(&y)
         };
@@ -1732,6 +1740,64 @@ mod tests {
             assert!(lines.iter().any(|l| l.text.contains("nhiệm vụ")), "lines={lines:?}");
             assert!(!lines.iter().any(|l| l.text.starts_with("Giá:")), "quest item must hide sell price: {lines:?}");
         }
+    }
+
+    #[test]
+    fn mat_do_drop_preview_stacks_even_across_levels_and_rejects_ore() {
+        let mk = |uid: u32, particular: u16, level: i32, w: u8, x: u8, y: u8| ClientItem {
+            uid,
+            name: "test".into(),
+            genre: 6,
+            detail: 1,
+            particular,
+            series: 0,
+            level,
+            req_level: 1,
+            req_sex: None,
+            req_str: 0,
+            req_dex: 0,
+            req_faction: None,
+            quality: 0,
+            active_count: 0,
+            min_dmg: 0,
+            max_dmg: 0,
+            defense: 0,
+            attack_rating_pct: 0,
+            durability: -1,
+            max_durability: 0,
+            width: w,
+            height: 1,
+            grid_x: x,
+            grid_y: y,
+            grid_tab: 0,
+            count: 1,
+            price: 1,
+            base_price: 0,
+            icon: String::new(),
+            magic: Vec::new(),
+            magic_times: Vec::new(),
+            gold_id: 0,
+            enchase_slots: 0,
+            gold_set_id: 0,
+            gold_set_total: 0,
+            magic_level_sum: 0,
+        };
+        // Dropping a 2x1 item at cursor cell (2,0) places its left edge at (1,0), covering
+        // both dst at (0,0..2) and blocker at (2,0), so neither plain place nor swap can succeed.
+        // Only stacking makes DropPreview::new(...).ok == true.
+        let mat_do_dst = mk(1, 196, 1, 2, 0, 0);
+        let blocker = mk(2, 999, 1, 1, 2, 0);
+        let mat_do_src = mk(3, 196, 7, 2, 4, 0);
+        let bag = [mat_do_dst, blocker, mat_do_src.clone()];
+        assert!(DropPreview::new(&mat_do_src, (&bag, 1), 0, (2, 0), None).ok);
+
+        // Huyền Tinh / enchasing ore (6,1,147) must not preview stacking.
+        let ore_dst = mk(10, 147, 1, 2, 0, 0);
+        let blocker2 = mk(11, 999, 1, 1, 2, 0);
+        let ore_src = mk(12, 147, 1, 2, 4, 0);
+        let ore_bag = [ore_dst, blocker2, ore_src.clone()];
+        assert!(is_non_stackable_ore(&ore_src));
+        assert!(!DropPreview::new(&ore_src, (&ore_bag, 1), 0, (2, 0), None).ok);
     }
 
     #[test]

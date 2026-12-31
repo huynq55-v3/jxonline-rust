@@ -27,6 +27,13 @@ pub const ITEM_GENRE_MAGIC: u8 = 6;
 pub const KTC_COIN_TO_SILVER: i32 = 1;
 /// Authentic sprite path for Thần Hành Phù (`6, 1, 1266`).
 pub const SHENXINGFU_ICON: &str = r"\spr\item\special\Obj_TownPortal_l.spr";
+/// `ParticularType` of Mật đồ thần bí (`6, 1, 196`), stackable up to 99 with no level concept.
+pub const MAT_DO_THAN_BI_PARTICULAR: u16 = 196;
+
+/// Returns `true` for Mật đồ thần bí (`6, 1, 196`), which has `是否有等级概念 = 0` in `magicscript.txt`.
+pub fn is_mat_do_than_bi(genre: u8, detail: u16, particular: u16) -> bool {
+    genre == ITEM_GENRE_MAGIC && detail == 1 && particular == MAT_DO_THAN_BI_PARTICULAR
+}
 
 /// Returns `true` for virtual Dã Tẩu map-scroll items that are consumed immediately on pickup/grant
 /// to increment task counters (`1025` / `1027`) and must never occupy a bag slot in F4:
@@ -394,12 +401,14 @@ impl ItemInstance {
     }
 
     pub fn can_stack_with(&self, other: &ItemInstance) -> bool {
+        let same_level = self.level == other.level
+            || is_mat_do_than_bi(self.genre, self.detail, self.particular);
         self.is_stackable()
             && !self.is_ore()
             && self.genre == other.genre
             && self.detail == other.detail
             && self.particular == other.particular
-            && self.level == other.level
+            && same_level
     }
 
     /// Huyền Tinh and the ores of the enchasing system. `magicscript.txt` gives them no stacks
@@ -1659,7 +1668,11 @@ impl ItemCatalog {
                     detail: tpl.detail,
                     particular: tpl.particular,
                     series: series.min(4),
-                    level: level.max(1),
+                    level: if is_mat_do_than_bi(tpl.genre, tpl.detail, tpl.particular) {
+                        1
+                    } else {
+                        level.max(1)
+                    },
                     req_level: 1,
                     req_sex: None,
                     req_str: 0,
@@ -2206,7 +2219,11 @@ impl ItemCatalog {
                     detail: simple.detail,
                     particular: simple.particular,
                     series: 0,
-                    level: item_level.max(1),
+                    level: if is_mat_do_than_bi(simple.genre, simple.detail, simple.particular) {
+                        1
+                    } else {
+                        item_level.max(1)
+                    },
                     req_level: 1,
                     req_sex: None,
                     req_str: 0,

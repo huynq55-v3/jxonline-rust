@@ -2124,14 +2124,22 @@ fn virtual_map_scrolls_never_enter_bag_and_mat_do_stacks_to_99() {
         .expect("Mật đồ thần bí (6,1,196)");
     let m2 = world
         .item_catalog
-        .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 1, 0, 9002)
+        .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 5, 0, 9002)
         .expect("Mật đồ thần bí (6,1,196)");
+    assert_eq!(m1.level, 1, "Mật đồ thần bí has no level concept");
+    assert_eq!(m2.level, 1, "Mật đồ thần bí must normalize level to 1");
     assert!(m1.can_stack_with(&m2), "Mật đồ thần bí must be stackable");
+    // Legacy saved stacks with differing levels must still merge.
+    let mut legacy_m3 = m2.clone();
+    legacy_m3.uid = 9003;
+    legacy_m3.level = 7;
+    assert!(m1.can_stack_with(&legacy_m3), "Mật đồ thần bí must ignore legacy level mismatch");
     role.stats.bag.clear();
     assert!(role.stats.add_to_bag(m1).is_ok());
     assert!(role.stats.add_to_bag(m2).is_ok());
-    assert_eq!(role.stats.bag.len(), 1, "two Mật đồ thần bí must merge into 1 stack");
-    assert_eq!(role.stats.bag[0].count, 2);
+    assert!(role.stats.add_to_bag(legacy_m3).is_ok());
+    assert_eq!(role.stats.bag.len(), 1, "three Mật đồ thần bí must merge into 1 stack");
+    assert_eq!(role.stats.bag[0].count, 3);
 
     // 2. Thần bí đồ chí (6, 1, 206) and Thần Bí Lộ Chí / Mật chí (6, 1, 213) never enter bag.
     assert!(jx_item::is_virtual_map_scroll(ITEM_GENRE_MAGIC, 1, 206));

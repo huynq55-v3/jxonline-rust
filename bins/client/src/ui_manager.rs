@@ -257,10 +257,10 @@ pub fn base_hud_scale(win_w: f32, win_h: f32) -> f32 {
 }
 
 /// Computes the active in-game `UiScale` from window dimensions and the user's per-resolution
-/// `hud_scale_pct` (`50`, `100`, or `150`).
+/// `hud_scale_pct` (`100..=150`).
 pub fn in_game_ui_scale_pct(win_w: f32, win_h: f32, hud_scale_pct: u16) -> f32 {
     let base = base_hud_scale(win_w, win_h);
-    let mult = (hud_scale_pct.clamp(50, 150) as f32) / 100.0;
+    let mult = (hud_scale_pct.clamp(crate::options::HUD_SCALE_MIN, crate::options::HUD_SCALE_MAX) as f32) / 100.0;
     (base * mult).clamp(0.45, 2.5)
 }
 
@@ -1438,8 +1438,10 @@ mod tests {
                 "{w}x{h}: expected scale {want}, got {scale}"
             );
             assert!((in_game_ui_scale_pct(w as f32, h as f32, 100) - want).abs() < 1e-4);
-            assert!(in_game_ui_scale_pct(w as f32, h as f32, 50) < want);
-            assert!(in_game_ui_scale_pct(w as f32, h as f32, 150) > want);
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 125) - want * 1.25).abs() < 1e-4);
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 150) - want * 1.5).abs() < 1e-4);
+            // Clamps values outside 100..=150%.
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 50) - want).abs() < 1e-4);
 
             let logical_w = w as f32 / scale;
             let logical_h = h as f32 / scale;

@@ -151,33 +151,23 @@ impl Places {
         Slider { bar: Rect4 { x: 91.0, y, w: 91.0, h: 13.0 }, from: 14.0, to: 77.0 }
     }
 
-    fn scale_choices(kind: ScaleKind) -> [u16; 3] {
+    fn scale_range(kind: ScaleKind) -> (u16, u16, u16) {
         match kind {
-            ScaleKind::Hud => options::HUD_SCALES,
-            ScaleKind::Font => options::FONT_SCALES,
+            ScaleKind::Hud => (options::HUD_SCALE_MIN, options::HUD_SCALE_MAX, options::HUD_SCALE_STEP),
+            ScaleKind::Font => (options::FONT_SCALE_MIN, options::FONT_SCALE_MAX, options::FONT_SCALE_STEP),
         }
     }
 
     fn scale_to_pct(kind: ScaleKind, raw_0_100: u8) -> u16 {
-        let choices = Self::scale_choices(kind);
-        if raw_0_100 < 25 {
-            choices[0]
-        } else if raw_0_100 > 75 {
-            choices[2]
-        } else {
-            choices[1]
-        }
+        let (min, max, _) = Self::scale_range(kind);
+        let frac = (raw_0_100 as f32) / 100.0;
+        (min as f32 + (max - min) as f32 * frac).round() as u16
     }
 
     fn pct_to_slider(kind: ScaleKind, pct: u16) -> u8 {
-        let choices = Self::scale_choices(kind);
-        if pct <= choices[0] {
-            0
-        } else if pct >= choices[2] {
-            100
-        } else {
-            50
-        }
+        let (min, max, _) = Self::scale_range(kind);
+        let span = (max - min).max(1) as f32;
+        (((pct.clamp(min, max) - min) as f32 / span) * 100.0).round() as u8
     }
 
     fn control_at(&self, p: Vec2) -> Option<Control> {
@@ -380,11 +370,11 @@ fn step_volume(opts: &mut Options, v: Volume, step: i32) {
 }
 
 fn step_scale(opts: &mut Options, kind: ScaleKind, forward: bool) {
-    let choices = Places::scale_choices(kind);
+    let (min, max, step) = Places::scale_range(kind);
     let prof = opts.active_profile_mut();
     match kind {
-        ScaleKind::Hud => prof.hud_scale_pct = options::step_choice(prof.hud_scale_pct, choices, forward),
-        ScaleKind::Font => prof.font_scale_pct = options::step_choice(prof.font_scale_pct, choices, forward),
+        ScaleKind::Hud => prof.hud_scale_pct = options::step_range(prof.hud_scale_pct, min, max, step, forward),
+        ScaleKind::Font => prof.font_scale_pct = options::step_range(prof.font_scale_pct, min, max, step, forward),
     }
 }
 
@@ -512,7 +502,7 @@ pub fn sync_options_window(
                 let value = Rect4 { x: SIZE_PREV.x + SIZE_PREV.w, y: text_y, w: 80.0, h: 13.0 };
                 p.spawn((at_rect(value), label("", Align::Center), Part::Size));
 
-                // Two new slider rows matching Audio/Music style: Cỡ HUD (50/100/150%), Cỡ chữ (100/150/200%).
+                // Two new slider rows matching Audio/Music style: Cỡ HUD (100–150%), Cỡ chữ (100–120%).
                 for (kind, row_y, caption) in [
                     (ScaleKind::Hud, HUD_SCALE_ROW, "Cỡ HUD"),
                     (ScaleKind::Font, FONT_SCALE_ROW, "Cỡ chữ"),
