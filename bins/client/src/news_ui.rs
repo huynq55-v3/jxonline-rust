@@ -333,17 +333,20 @@ pub fn spawn_news_ui(commands: &mut Commands, files: &Files) {
 pub fn sync_news_ui(
     time: Res<Time>,
     mut news: ResMut<NewsState>,
+    opts: Option<Res<crate::options::Options>>,
     mut root_q: Query<(&mut Node, &GlobalZIndex), (With<NewsRoot>, Without<NewsTextNode>)>,
     mut text_q: Query<(&mut Node, &mut BitmapText), With<NewsTextNode>>,
 ) {
     let dt = time.delta_secs();
     let now_s = time.elapsed_secs_f64();
+    let font_pct = opts.as_deref().map_or(100, |o| o.active_profile().font_scale_pct);
+    let pct_f = font_pct.clamp(100, 120) as f32 / 100.0;
     news.tick(dt, now_s);
     let active_text = news.active.as_ref().map(|n| n.text.clone());
     let l = &news.layout;
     for (mut root, _) in &mut root_q {
         root.top = Val::Px(l.top);
-        root.height = Val::Px(l.height + l.indent_v * 2.0);
+        root.height = Val::Px((l.height * pct_f).ceil() + l.indent_v * 2.0);
         root.display = if active_text.is_some() {
             Display::Flex
         } else {
@@ -368,6 +371,7 @@ pub fn sync_news_ui(
                 bt.color = l.text_color;
                 bt.border = l.shadow_color;
                 bt.spans = spans.clone();
+                bt.scalable = true;
             }
         }
     }

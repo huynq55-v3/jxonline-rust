@@ -67,42 +67,58 @@ struct Page {
 }
 
 impl Page {
-    fn new(text: &str, options: &[String], layout: &DialogLayout) -> Self {
-        let columns = |r: Rect4| (r.w / (FONT as f32 / 2.0)) as usize;
-        let mut speech = rich_text::wrap(&rich_text::parse(text.trim(), layout.speech_color), columns(layout.speech));
-        let rest = speech.split_off(speech.len().min(rows_of(layout.speech)));
+    fn new(text: &str, options: &[String], layout: &DialogLayout, font_pct: u16) -> Self {
+        let cols = |r: Rect4| columns_of_pct(r, font_pct);
+        let mut speech = rich_text::wrap(&rich_text::parse(text.trim(), layout.speech_color), cols(layout.speech));
+        let rest = speech.split_off(speech.len().min(rows_of_pct(layout.speech, font_pct)));
         let mut list: Vec<_> = rest.into_iter().map(|l| (None, l)).collect();
         let end = [END_TALK.to_string()];
         let options = if options.is_empty() { &end[..] } else { options };
         for (i, option) in options.iter().enumerate() {
             let chars = rich_text::parse(option.trim(), layout.choice_color);
-            list.extend(rich_text::wrap(&chars, columns(layout.list)).into_iter().map(|l| (Some(i), l)));
+            list.extend(rich_text::wrap(&chars, cols(layout.list)).into_iter().map(|l| (Some(i), l)));
         }
         Self { speech, list, choices: options.len(), ..default() }
     }
 
-    fn max_top(&self, layout: &DialogLayout) -> usize {
-        self.list.len().saturating_sub(rows_of(layout.list))
+    fn max_top(&self, layout: &DialogLayout, font_pct: u16) -> usize {
+        self.list.len().saturating_sub(rows_of_pct(layout.list, font_pct))
     }
 
-    fn scroll(&mut self, lines: i32, layout: &DialogLayout) {
-        self.top = self.top.saturating_add_signed(lines as isize).min(self.max_top(layout));
+    fn scroll(&mut self, lines: i32, layout: &DialogLayout, font_pct: u16) {
+        self.top = self.top.saturating_add_signed(lines as isize).min(self.max_top(layout, font_pct));
     }
 
     /// Selects a choice and scrolls until all its lines are in the list.
-    fn select(&mut self, choice: usize, layout: &DialogLayout) {
+    fn select(&mut self, choice: usize, layout: &DialogLayout, font_pct: u16) {
         self.selected = choice.min(self.choices.saturating_sub(1));
         let is_it = |l: &(Option<usize>, RichLine)| l.0 == Some(self.selected);
         let first = self.list.iter().position(is_it).unwrap_or(0);
         let last = self.list.iter().rposition(is_it).unwrap_or(0);
-        self.top = self.top.max((last + 1).saturating_sub(rows_of(layout.list))).min(first);
+        self.top = self.top.max((last + 1).saturating_sub(rows_of_pct(layout.list, font_pct))).min(first);
     }
 
-    fn choice_at(&self, p: Vec2, layout: &DialogLayout) -> Option<usize> {
-        let row = ((p.y - layout.list.y) / LINE_H) as usize;
-        let inside = layout.list.contains(p) && row < rows_of(layout.list);
+    fn choice_at(&self, p: Vec2, layout: &DialogLayout, font_pct: u16) -> Option<usize> {
+        let lh = scaled_line_h(font_pct);
+        let row = ((p.y - layout.list.y) / lh) as usize;
+        let inside = layout.list.contains(p) && row < rows_of_pct(layout.list, font_pct);
         inside.then(|| self.list.get(self.top + row)?.0).flatten()
     }
+}
+
+fn scaled_line_h(font_pct: u16) -> f32 {
+    let pct = font_pct.clamp(100, 120) as f32 / 100.0;
+    (LINE_H * pct).ceil()
+}
+
+fn rows_of_pct(r: Rect4, font_pct: u16) -> usize {
+    (r.h / scaled_line_h(font_pct)) as usize
+}
+
+fn columns_of_pct(r: Rect4, font_pct: u16) -> usize {
+    let pct = font_pct.clamp(100, 120) as f32 / 100.0;
+    let eff_font = FONT as f32 * pct;
+    (r.w / (eff_font / 2.0)).floor().max(8.0) as usize
 }
 
 fn rows_of(r: Rect4) -> usize {
@@ -219,13 +235,17 @@ pub fn spawn_dialog_ui(
             };
             panel.with_children(|panel| {
                 for i in 0..rows_of(layout.speech) {
-                    panel.spawn((at(line(layout.speech, i)), BitmapText::default(), DialogSpeech(i)));
+                    let mut n = at(line(layout.speech, i));
+                    n.overflow = Overflow::clip();
+                    panel.spawn((n, BitmapText::default().with_font_scale(), DialogSpeech(i)));
                 }
                 for i in 0..rows_of(layout.list) {
+                    let mut n = at(line(layout.list, i));
+                    n.overflow = Overflow::clip();
                     panel.spawn((
-                        at(line(layout.list, i)),
+                        n,
                         BackgroundColor(Color::NONE),
-                        BitmapText::default(),
+                        BitmapText::default().with_font_scale(),
                         DialogRow(i),
                     ));
                 }
@@ -350,7 +370,9 @@ pub fn update_dialog_ui(
     mut dialog: ResMut<DialogState>,
     mut ui_pointer: ResMut<UiPointerState>,
     mut last_page: Local<u64>,
+    mut last_font_pct: Local<u16>,
     mut wheel: MessageReader<MouseWheel>,
+    opts: Option<Res<crate::options::Options>>,
     layout: Res<DialogLayout>,
     metrics: Res<UiLayoutMetrics>,
     revive_q: Query<(&ComputedNode, &UiGlobalTransform), With<DeathReviveBtn>>,
@@ -401,11 +423,15 @@ pub fn update_dialog_ui(
         return;
     }
 
-    if dialog.page_serial != *last_page {
-        dialog.held_click.on_open(mouse.pressed(MouseButton::Left));
+    let font_pct = opts.as_deref().map_or(100, |o| o.active_profile().font_scale_pct);
+    if dialog.page_serial != *last_page || font_pct != *last_font_pct {
+        if dialog.page_serial != *last_page {
+            dialog.held_click.on_open(mouse.pressed(MouseButton::Left));
+        }
         *last_page = dialog.page_serial;
-        dialog.page = Page::new(&dialog.text, &dialog.options, &layout);
-        dialog.page.select(0, &layout);
+        *last_font_pct = font_pct;
+        dialog.page = Page::new(&dialog.text, &dialog.options, &layout, font_pct);
+        dialog.page.select(0, &layout, font_pct);
     }
 
     let allow_ptr = ui_pointer.allows(UiSurfaceKind::DialogModal);
@@ -425,23 +451,23 @@ pub fn update_dialog_ui(
         .filter(|_| allow_ptr)
         .map(|p| p - layout.origin(Vec2::new(metrics.win_w, metrics.win_h)));
     if notches != 0.0 {
-        page.scroll(if notches > 0.0 { -1 } else { 1 }, &layout);
+        page.scroll(if notches > 0.0 { -1 } else { 1 }, &layout, font_pct);
     }
 
     page.dragging &= left_held;
     if let Some(part) = cursor.and_then(|p| layout.slider.part_at(p)).filter(|_| left_down) {
         match part {
-            SliderPart::Up => page.scroll(-1, &layout),
-            SliderPart::Down => page.scroll(1, &layout),
+            SliderPart::Up => page.scroll(-1, &layout, font_pct),
+            SliderPart::Down => page.scroll(1, &layout, font_pct),
             SliderPart::Track => page.dragging = true,
         }
         ui_pointer.consume_left();
     }
     if let Some(p) = cursor.filter(|_| page.dragging) {
-        page.top = layout.slider.top_at(p.y, page.max_top(&layout));
+        page.top = layout.slider.top_at(p.y, page.max_top(&layout, font_pct));
     }
 
-    let hovered = cursor.filter(|_| !page.dragging).and_then(|p| page.choice_at(p, &layout));
+    let hovered = cursor.filter(|_| !page.dragging).and_then(|p| page.choice_at(p, &layout, font_pct));
     if hovered.is_some() && hovered != dialog.hovered {
         audio.play_ui(UiSound::OverOutgameBtn);
         page.selected = hovered.unwrap_or(0);
@@ -455,10 +481,10 @@ pub fn update_dialog_ui(
         ui_pointer.consume_left();
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
-        page.select(page.selected.saturating_sub(1), &layout);
+        page.select(page.selected.saturating_sub(1), &layout, font_pct);
     }
     if keys.just_pressed(KeyCode::ArrowDown) {
-        page.select(page.selected + 1, &layout);
+        page.select(page.selected + 1, &layout, font_pct);
     }
     const DIGITS: [KeyCode; 9] = [
         KeyCode::Digit1,
@@ -496,6 +522,7 @@ pub fn sync_dialog_ui(
     dialog: Res<DialogState>,
     layout: Res<DialogLayout>,
     metrics: Res<UiLayoutMetrics>,
+    opts: Option<Res<crate::options::Options>>,
     mut nodes: ParamSet<(
         Query<&mut Node, With<DialogOverlay>>,
         Query<&mut Node, With<DeathOverlay>>,
@@ -504,8 +531,8 @@ pub fn sync_dialog_ui(
     )>,
     mut death_body_q: Query<&mut BitmapText, (With<DeathBodyText>, Without<DialogSpeech>, Without<DialogRow>)>,
     mut death_btn_q: Query<(&mut BackgroundColor, &mut BorderColor), (With<DeathReviveBtn>, Without<DialogRow>)>,
-    mut speech_q: Query<(&DialogSpeech, &mut BitmapText), Without<DialogRow>>,
-    mut rows_q: Query<(&DialogRow, &mut BitmapText, &mut BackgroundColor)>,
+    mut speech_q: Query<(&DialogSpeech, &mut BitmapText, &mut Node), (Without<DialogRow>, Without<DialogOverlay>, Without<DeathOverlay>, Without<DialogPanel>, Without<DialogThumb>)>,
+    mut rows_q: Query<(&DialogRow, &mut BitmapText, &mut BackgroundColor, &mut Node), (Without<DialogSpeech>, Without<DialogOverlay>, Without<DeathOverlay>, Without<DialogPanel>, Without<DialogThumb>)>,
 ) {
     if !f.in_game {
         return;
@@ -555,25 +582,50 @@ pub fn sync_dialog_ui(
     if !shown {
         return;
     }
+    let font_pct = opts.as_deref().map_or(100, |o| o.active_profile().font_scale_pct);
+    let line_h = scaled_line_h(font_pct);
+    let speech_rows = rows_of_pct(layout.speech, font_pct);
+    let list_rows = rows_of_pct(layout.list, font_pct);
     let page = &dialog.page;
     let origin = layout.origin(Vec2::new(metrics.win_w, metrics.win_h));
     for mut n in &mut nodes.p2() {
         (n.left, n.top) = (Val::Px(origin.x), Val::Px(origin.y));
     }
     for mut n in &mut nodes.p3() {
-        n.top = Val::Px(layout.slider.thumb_y(page.top, page.max_top(&layout)));
+        n.top = Val::Px(layout.slider.thumb_y(page.top, page.max_top(&layout, font_pct)));
     }
-    for (row, mut label) in &mut speech_q {
+    for (row, mut label, mut node) in &mut speech_q {
+        let visible = row.0 < speech_rows;
+        node.display = if visible { Display::Flex } else { Display::None };
+        node.top = Val::Px(layout.speech.y + row.0 as f32 * line_h);
+        node.height = Val::Px(line_h);
+        if !visible {
+            continue;
+        }
         // `VAlign=1`: a short speech is in the middle of its box.
-        let above = rows_of(layout.speech).saturating_sub(page.speech.len()) / 2;
+        let above = speech_rows.saturating_sub(page.speech.len()) / 2;
         let line = row.0.checked_sub(above).and_then(|i| page.speech.get(i));
-        label.set_if_neq(line.map(|l| l.label(FONT, None)).unwrap_or_default());
+        label.set_if_neq(
+            line.map(|l| l.label(FONT, None).with_font_scale())
+                .unwrap_or_else(|| BitmapText::default().with_font_scale()),
+        );
     }
-    for (row, mut label, mut bg) in &mut rows_q {
+    for (row, mut label, mut bg, mut node) in &mut rows_q {
+        let visible = row.0 < list_rows;
+        node.display = if visible { Display::Flex } else { Display::None };
+        node.top = Val::Px(layout.list.y + row.0 as f32 * line_h);
+        node.height = Val::Px(line_h);
+        if !visible {
+            bg.0 = Color::NONE;
+            continue;
+        }
         let line = page.list.get(page.top + row.0);
         let selected = line.is_some_and(|l| l.0 == Some(page.selected));
         let (body, border, back) = layout.selected;
-        label.set_if_neq(line.map(|l| l.1.label(FONT, selected.then_some((body, border)))).unwrap_or_default());
+        label.set_if_neq(
+            line.map(|l| l.1.label(FONT, selected.then_some((body, border))).with_font_scale())
+                .unwrap_or_else(|| BitmapText::default().with_font_scale()),
+        );
         bg.0 = if selected { back } else { Color::NONE };
     }
 }
@@ -603,30 +655,42 @@ mod tests {
     fn every_choice_of_a_long_list_can_be_chosen() {
         let l = layout();
         let options: Vec<String> = (1..=12).map(|i| format!("Lựa chọn {i}")).collect();
-        let mut page = Page::new("Xin chào", &options, &l);
-        assert_eq!(page.choice_at(Vec2::new(40.0, 137.0), &l), Some(0));
-        assert_eq!(page.choice_at(Vec2::new(40.0, 227.5), &l), None, "below the last whole row");
-        page.scroll(99, &l);
-        assert_eq!(page.choice_at(Vec2::new(40.0, 136.0 + 5.5 * LINE_H), &l), Some(11));
-        page.scroll(-99, &l);
+        let mut page = Page::new("Xin chào", &options, &l, 100);
+        assert_eq!(page.choice_at(Vec2::new(40.0, 137.0), &l, 100), Some(0));
+        assert_eq!(page.choice_at(Vec2::new(40.0, 227.5), &l, 100), None, "below the last whole row");
+        page.scroll(99, &l, 100);
+        assert_eq!(page.choice_at(Vec2::new(40.0, 136.0 + 5.5 * LINE_H), &l, 100), Some(11));
+        page.scroll(-99, &l, 100);
         for _ in 0..20 {
-            page.select(page.selected + 1, &l);
+            page.select(page.selected + 1, &l, 100);
         }
         assert_eq!((page.selected, page.top), (11, 6));
-        page.select(0, &l);
+        page.select(0, &l, 100);
         assert_eq!(page.top, 0);
+    }
+
+    #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    fn dialog_reflows_line_height_and_columns_when_font_scales() {
+        let l = layout();
+        assert_eq!(scaled_line_h(100), 15.0);
+        assert_eq!(scaled_line_h(120), 18.0);
+        assert!(rows_of_pct(l.speech, 120) <= rows_of_pct(l.speech, 100));
+        assert!(columns_of_pct(l.speech, 120) < columns_of_pct(l.speech, 100));
+        let p = Page::new(&"Xin chao dai hiep ".repeat(12), &["Lua chon mot".into()], &l, 120);
+        assert!(p.speech.len() <= rows_of_pct(l.speech, 120));
     }
 
     #[test]
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn the_end_of_a_long_speech_stands_before_the_choices() {
         let l = layout();
-        let page = Page::new(&"a<enter>".repeat(8), &["Được".into()], &l);
+        let page = Page::new(&"a<enter>".repeat(8), &["Được".into()], &l, 100);
         assert_eq!(page.speech.len(), 6);
         let choices: Vec<_> = page.list.iter().map(|l| l.0).collect();
         assert_eq!((choices[0], *choices.last().unwrap()), (None, Some(0)));
-        assert_eq!(page.choice_at(Vec2::new(40.0, 137.0), &l), None);
-        assert_eq!(Page::new("a", &[], &l).list[0].1.text(), END_TALK);
+        assert_eq!(page.choice_at(Vec2::new(40.0, 137.0), &l, 100), None);
+        assert_eq!(Page::new("a", &[], &l, 100).list[0].1.text(), END_TALK);
     }
 
     #[test]

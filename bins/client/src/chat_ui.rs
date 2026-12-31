@@ -1738,6 +1738,7 @@ pub fn sync_chat_ui(
     layout: Res<ChatLayout>,
     metrics: Res<UiLayoutMetrics>,
     chat: Res<ChatState>,
+    opts: Option<Res<crate::options::Options>>,
     children_q: Query<&Children>,
     mut inline_icons: Query<(&ChatInlineIcon, &mut ImageNode), Without<ChatPart>>,
     mut q: Query<(
@@ -1752,9 +1753,11 @@ pub fn sync_chat_ui(
     )>,
 ) {
     let parts = layout.parts(&chat, Vec2::new(metrics.win_w, metrics.win_h));
-    let rows = chat.rows();
+    let font_pct = opts.as_deref().map_or(100, |o| o.active_profile().font_scale_pct);
+    let msg_line_h = (LINE_H * font_pct.clamp(100, 120) as f32 / 100.0).ceil();
+    let rows = ((chat.height / msg_line_h) as usize).min(chat.rows());
     let cursor = pointer.cursor_logical.filter(|_| pointer.allows(UiSurfaceKind::Chat));
-    let row_of = |r: Rect4, i: usize| Rect4 { y: r.y + i as f32 * LINE_H, h: LINE_H, ..r };
+    let msg_row_of = |r: Rect4, i: usize| Rect4 { y: r.y + i as f32 * msg_line_h, h: msg_line_h, ..r };
     let shade = if chat.shade { SHADE } else { Color::NONE };
     let anim_tick = (time.elapsed_secs() * EMOTE_ANIM_FPS) as usize;
     let hovered_face = chat
@@ -1836,7 +1839,8 @@ pub fn sync_chat_ui(
                                                         color: Color::WHITE,
                                                         border: Color::BLACK,
                                                         ..default()
-                                                    },
+                                                    }
+                                                    .with_font_scale(),
                                                     ChildOf(entity),
                                                 ));
                                                 if !rest.is_empty() {
@@ -1848,7 +1852,8 @@ pub fn sync_chat_ui(
                                                             color: body_color,
                                                             border: border_color,
                                                             ..default()
-                                                        },
+                                                        }
+                                                        .with_font_scale(),
                                                         ChildOf(entity),
                                                     ));
                                                 }
@@ -1866,7 +1871,8 @@ pub fn sync_chat_ui(
                                                 color: body_color,
                                                 border: border_color,
                                                 ..default()
-                                            },
+                                            }
+                                            .with_font_scale(),
                                             ChildOf(entity),
                                         ));
                                     }
@@ -1874,7 +1880,7 @@ pub fn sync_chat_ui(
                                         let color = crate::item_hover::chat_item_color(&item.item);
                                         commands.spawn((
                                             Node { flex_shrink: 0.0, ..default() },
-                                            BitmapText { text: format!("[{}]", item.item.name), size: FONT, color, border: border_color, ..default() },
+                                            BitmapText { text: format!("[{}]", item.item.name), size: FONT, color, border: border_color, ..default() }.with_font_scale(),
                                             ChatItemLink(item.clone()),
                                             ChildOf(entity),
                                         ));
@@ -1899,7 +1905,7 @@ pub fn sync_chat_ui(
                         }
                     }
                 }
-                line.map(|_| row_of(parts.list, i))
+                line.map(|_| msg_row_of(parts.list, i))
             }
             ChatPart::Size => Some(parts.size_btn),
             ChatPart::Bar => {
@@ -1929,8 +1935,8 @@ pub fn sync_chat_ui(
                 chat.system_open.then_some(parts.system_list)
             }
             ChatPart::SystemLine(i) => {
-                let rows = (parts.system_list.h / LINE_H) as usize;
-                let line = chat.system.row(i, rows).filter(|_| chat.system_open);
+                let sys_rows = (parts.system_list.h / msg_line_h) as usize;
+                let line = chat.system.row(i, sys_rows).filter(|_| i < sys_rows && chat.system_open);
                 if let Some(mut sview) = sys_line_view {
                     if sview.shown.as_ref() != line {
                         if let Ok(children) = children_q.get(entity) {
@@ -1968,13 +1974,13 @@ pub fn sync_chat_ui(
                             }
                             commands.spawn((
                                 Node { flex_shrink: 0.0, ..default() },
-                                rich_line.label(FONT, None),
+                                rich_line.label(FONT, None).with_font_scale(),
                                 ChildOf(entity),
                             ));
                         }
                     }
                 }
-                line.map(|_| row_of(parts.system_list, i))
+                line.map(|_| msg_row_of(parts.system_list, i))
             }
             ChatPart::SystemUp => Some(parts.system_up),
             ChatPart::SystemDown => Some(parts.system_down),
