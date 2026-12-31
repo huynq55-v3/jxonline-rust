@@ -652,8 +652,8 @@ pub fn sync_give_item_ui(
     mut thumb_q: Query<&mut Node, (With<GiveScrollThumb>, Without<GiveItemPanelRoot>, Without<GiveGridTile>, Without<GiveGridIcon>)>,
     mut cell_q: Query<(&GiveGridCell, &mut BackgroundColor)>,
     mut tile_q: Query<(&GiveGridTile, &mut Node, &mut ItemFace), (Without<GiveItemPanelRoot>, Without<GiveScrollThumb>, Without<GiveGridIcon>)>,
-    mut icon_q: Query<(&GiveGridIcon, &mut Node, &mut ImageNode, &mut Visibility), (Without<GiveItemPanelRoot>, Without<GiveScrollThumb>, Without<GiveGridTile>)>,
-    mut count_q: Query<(&GiveGridCount, &mut BitmapText, &mut Visibility), (Without<GiveTitleText>, Without<GiveContentLine>)>,
+    mut icon_q: Query<(&GiveGridIcon, &mut Node, &mut ImageNode, &mut Visibility), (Without<GiveItemPanelRoot>, Without<GiveScrollThumb>, Without<GiveGridTile>, Without<GiveGridCount>)>,
+    mut count_q: Query<(&GiveGridCount, &mut BitmapText, &mut Visibility), (Without<GiveTitleText>, Without<GiveContentLine>, Without<GiveGridIcon>)>,
     mut btn_q: Query<(&GiveActionBtn, &mut ImageNode), Without<GiveGridIcon>>,
 ) {
     let GiveSyncRes { f, give, gl, layout, inv, stats, files, .. } = res;
@@ -819,6 +819,25 @@ mod tests {
         assert!(!st.open);
         assert!(st.placed.is_empty());
         assert!(st.pending_cancel);
+    }
+
+    #[test]
+    fn sync_give_item_ui_system_has_no_bevy_query_conflicts() {
+        let mut app = App::new();
+        app.insert_resource(Form::default());
+        app.insert_resource(GiveItemState::default());
+        app.insert_resource(GiveItemLayout::default());
+        app.insert_resource(UiLayoutMetrics::default());
+        app.insert_resource(InventoryState::default());
+        app.insert_resource(PlayerStats::default());
+        app.insert_resource(InGameUiState::default());
+        let empty = std::env::temp_dir().join("jx-empty-give-test");
+        let _ = std::fs::create_dir_all(&empty);
+        app.insert_resource(Files::scan(&empty));
+        app.insert_resource(Assets::<Image>::default());
+        app.insert_resource(ItemIconCache::default());
+        app.add_systems(Update, sync_give_item_ui);
+        app.update();
     }
 
     #[test]
