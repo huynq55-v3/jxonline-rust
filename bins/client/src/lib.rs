@@ -1115,6 +1115,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
         .insert_resource(initial_chat)
         .insert_resource(p0_ui::P0State::default())
         .insert_resource(give_item_ui::GiveItemState::default())
+        .init_resource::<give_item_ui::GiveItemLayout>()
         .insert_resource(p0_ui::EliteAuraAssets::default())
         .add_plugins(test_tool_ui::plugin)
         .insert_resource(ui_manager::UiPointerState::default())
