@@ -269,6 +269,8 @@ pub struct ChatState {
     /// How far the frame was moved from its place in the ini.
     moved: Vec2,
     drag: Option<Drag>,
+    /// Cooldown timestamp (seconds) for `[CH_SYSTEM]` `sound_i021.wav`.
+    last_sys_sound_at: f64,
 }
 
 impl Default for ChatState {
@@ -304,6 +306,7 @@ impl ChatState {
             height: 140.0,
             moved: Vec2::ZERO,
             drag: None,
+            last_sys_sound_at: -10.0,
         };
         state.push_sys(&format!("Chào mừng đến với {game}!"));
         state
@@ -590,6 +593,21 @@ impl ChatState {
             .collect();
         let visible = tab_matches_channel(self.active_tab, 0);
         self.chat.push_lines_filtered(0, rows, visible);
+    }
+
+    /// Returns `true` and advances the cooldown if `[CH_SYSTEM]` sound (`sound_i021.wav`) may play.
+    pub fn can_play_sys_sound(&mut self, now_s: f64) -> bool {
+        if now_s - self.last_sys_sound_at >= 1.5 {
+            self.last_sys_sound_at = now_s;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Last visible message text in `SysRoom` (used to avoid duplicate news mirrors).
+    pub fn last_sys_text(&self) -> Option<String> {
+        self.system.lines.back().map(|(_, line)| line.label(FONT, None).text)
     }
 
     #[cfg(test)]

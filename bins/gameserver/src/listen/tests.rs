@@ -2182,6 +2182,83 @@ fn virtual_map_scrolls_never_enter_bag_and_mat_do_stacks_to_99() {
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn local_news_apis_only_reach_players_on_same_world() {
+    let Some(world) = world_with_role("p53_a") else { return };
+    add_role(&world, "p11_b", "少林派");
+    let (tx_a, rx_a) = std::sync::mpsc::channel::<String>();
+    let (tx_b, rx_b) = std::sync::mpsc::channel::<String>();
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        accounts.get_mut("p53_a").unwrap().role.as_mut().unwrap().world = 53;
+        accounts.get_mut("p53_a").unwrap().active_session = Some(101);
+        accounts.get_mut("p11_b").unwrap().role.as_mut().unwrap().world = 11;
+        accounts.get_mut("p11_b").unwrap().active_session = Some(102);
+    }
+    {
+        let mut txs = world.push_txs.lock().unwrap();
+        txs.insert(101, tx_a);
+        txs.insert(102, tx_b);
+    }
+
+    let ops = vec![
+        crate::lua_vm::BroadcastOp::LocalNews { world_id: 53, msg: "Tin cục bộ map 53".into() },
+        crate::lua_vm::BroadcastOp::LocalCountNews { world_id: 53, msg: "Tin đếm map 53".into(), count: 3 },
+        crate::lua_vm::BroadcastOp::LocalTimeNews { world_id: 53, msg: "Tin thời gian map 53".into(), secs: 45 },
+    ];
+    super::broadcast_script_ops(&world, &ops);
+
+    let got_a: Vec<String> = std::iter::from_fn(|| rx_a.try_recv().ok()).collect();
+    let got_b: Vec<String> = std::iter::from_fn(|| rx_b.try_recv().ok()).collect();
+    assert_eq!(got_a.len(), 3, "player on world 53 must receive all 3 local news ops: {got_a:?}");
+    assert_eq!(got_a[0], "news 0 Tin cục bộ map 53\n");
+    assert_eq!(got_a[1], "news 1 3 Tin đếm map 53\n");
+    assert_eq!(got_a[2], "news 2 45 Tin thời gian map 53\n");
+    assert!(got_b.is_empty(), "player on world 11 must not receive world 53 local news: {got_b:?}");
+
+    // Verify Lua VM registers AddLocalNews / AddLocalCountNews / AddLocalTimeNews / AddLoaclTimeNews.
+    let dir = std::env::temp_dir().join(format!("jx-local-news-987-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("script")).unwrap();
+    let script_path = r"\script\test_local_news_987.lua";
+    std::fs::write(
+        dir.join("script/test_local_news_987.lua"),
+        r#"
+function main()
+    AddLocalNews("Xin chao 53")
+    AddLocalCountNews("Dem 53", 4)
+    AddLocalTimeNews("Thoi gian 53", 30)
+    AddLoaclTimeNews("Alias 53", 15)
+end
+"#,
+    )
+    .unwrap();
+    let root = DataRoot::open(&dir).expect("temp root");
+    let mut pv = crate::lua_vm::ScriptPlayerView {
+        name: "Test".into(),
+        team: Default::default(),
+        world: 53,
+        x: 51200,
+        y: 102400,
+        stats: CharacterStats::new_wood(&world.player_tables),
+    };
+    let out = crate::lua_vm::run_script(
+        &root,
+        &world.player_tables,
+        &world.loaded_worlds,
+        script_path,
+        "main",
+        &mut pv,
+    )
+    .expect("run AddLocal*News");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.broadcasts.len(), 4, "{:?}", out.broadcasts);
+    assert!(matches!(&out.broadcasts[0], crate::lua_vm::BroadcastOp::LocalNews { world_id: 53, .. }));
+    assert!(matches!(&out.broadcasts[1], crate::lua_vm::BroadcastOp::LocalCountNews { world_id: 53, count: 4, .. }));
+    assert!(matches!(&out.broadcasts[2], crate::lua_vm::BroadcastOp::LocalTimeNews { world_id: 53, secs: 30, .. }));
+    assert!(matches!(&out.broadcasts[3], crate::lua_vm::BroadcastOp::LocalTimeNews { world_id: 53, secs: 15, .. }));
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn town_portal_unified_rules_stand_up_and_no_buy_portal() {
     let Some(world) = world_with_role("acc") else { return };
     let run = |line: &str| command(line, &mut Some("acc".to_string()), 1, &world);

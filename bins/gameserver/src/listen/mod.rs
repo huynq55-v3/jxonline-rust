@@ -261,6 +261,27 @@ pub(crate) fn broadcast_all_online(world: &World, line: &str) {
     }
 }
 
+/// Sends `line` only to online players currently on `world_id` (SubWorld).
+pub(crate) fn broadcast_world(world: &World, world_id: i32, line: &str) {
+    let sids: Vec<u64> = {
+        let accounts = world.accounts.lock().expect("accounts");
+        let mut seen = HashSet::new();
+        accounts
+            .values()
+            .filter(|a| a.role.as_ref().is_some_and(|r| r.world == world_id))
+            .filter_map(|a| a.active_session)
+            .filter(|&sid| seen.insert(sid))
+            .collect()
+    };
+    let senders: Vec<_> = {
+        let txs = world.push_txs.lock().expect("push_txs");
+        sids.into_iter().filter_map(|sid| txs.get(&sid).cloned()).collect()
+    };
+    for tx in senders {
+        let _ = tx.send(line.to_string());
+    }
+}
+
 /// Broadcasts a plain global news message via the `#275` `LuaAddGlobalNews` (`0x081325c0`) path:
 /// capped at 300 UTF-8 bytes and delivered as `news 0 <msg>\n` to every online player.
 pub(crate) fn broadcast_global_news(world: &World, msg: &str) {
@@ -272,21 +293,44 @@ pub(crate) fn broadcast_global_news(world: &World, msg: &str) {
     broadcast_all_online(world, &format!("news 0 {capped}\n"));
 }
 
-/// Forwards every `BroadcastOp` emitted by a Lua script to all online players.
+/// Forwards every `BroadcastOp` emitted by a Lua script to all online players (or its SubWorld).
 pub(crate) fn broadcast_script_ops(world: &World, broadcasts: &[crate::lua_vm::BroadcastOp]) {
     for op in broadcasts {
-        let line = match op {
+        match op {
             crate::lua_vm::BroadcastOp::SystemInfo { msg } => {
-                format!("msg {}\n", msg.replace(['\r', '\n'], " "))
+                broadcast_all_online(world, &format!("msg {}\n", msg.replace(['\r', '\n'], " ")));
             }
             crate::lua_vm::BroadcastOp::GlobalNews { msg } => {
-                format!("news 0 {}\n", msg.replace(['\r', '\n'], " "))
+                broadcast_all_online(world, &format!("news 0 {}\n", msg.replace(['\r', '\n'], " ")));
             }
             crate::lua_vm::BroadcastOp::GlobalCountNews { msg, count } => {
-                format!("news 1 {count} {}\n", msg.replace(['\r', '\n'], " "))
+                broadcast_all_online(
+                    world,
+                    &format!("news 1 {count} {}\n", msg.replace(['\r', '\n'], " ")),
+                );
             }
-        };
-        broadcast_all_online(world, &line);
+            crate::lua_vm::BroadcastOp::LocalNews { world_id, msg } => {
+                broadcast_world(
+                    world,
+                    *world_id,
+                    &format!("news 0 {}\n", msg.replace(['\r', '\n'], " ")),
+                );
+            }
+            crate::lua_vm::BroadcastOp::LocalCountNews { world_id, msg, count } => {
+                broadcast_world(
+                    world,
+                    *world_id,
+                    &format!("news 1 {count} {}\n", msg.replace(['\r', '\n'], " ")),
+                );
+            }
+            crate::lua_vm::BroadcastOp::LocalTimeNews { world_id, msg, secs } => {
+                broadcast_world(
+                    world,
+                    *world_id,
+                    &format!("news 2 {secs} {}\n", msg.replace(['\r', '\n'], " ")),
+                );
+            }
+        }
     }
 }
 

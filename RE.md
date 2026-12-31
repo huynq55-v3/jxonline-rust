@@ -2169,6 +2169,25 @@ Client SHXT 2006 gốc (`re/dump/game_y_unpacked.exe`) không có Auto; thiết 
   - `KPlayer::TeamChangeCaptain` (`0x080d0260`, 1177 byte): kiểm tra `KTeam::IsOpen()` (`0x080d03e9`), đóng trạng thái ở đội trưởng cũ (`KTeam::SetTeamClose` `0x080d068b`) và nếu đội đang mở (và đội trưởng mới chưa đầy) thì gọi `KTeam::SetTeamOpen()` (`0x080d0603`) để chuyển cờ tổ đội sang đội trưởng mới.
   - Phía client chỉ đồng bộ `MENU_STATE_TEAM_OPEN` cho bản thân khi snapshot hoàn tất và `team.is_synced_leader_open(&f.role)` đúng (tránh hiện nhầm cờ lên thành viên thường hoặc xóa nhầm cờ giữa snapshot), đồng thời phát hoạt ảnh đầy đủ mọi khung hình của `menustate01..04.spr` và bám theo tư thế đứng/ngồi/cưỡi ngựa/nhảy (`player_overhead_y`).
 
+---
+
+## Phần 52 - Kênh `CH_SYSTEM` (`SysRoom`), khung tin chạy (`KUiNewsMessage`) & `AddLocal*News` (`#987`)
+
+Đối chiếu `re/dump/jx_linux_y`, `data/client/ui/ui3/tan_van_tieu_tuc_lai_lieu.ini`, `data/client/sound/sound_i021.wav`, và client VLOFFLINE (`Game.exe`, `CoreClient.dll`, `UiMsgCentrePad.ini`, `UiNewsMessage.ini`, `UiNewsMessage2.ini`, `UiNewsSysMsg.ini`):
+
+| Lua API / Lớp / Cấu hình | Địa chỉ / File | Quy tắc |
+|---|---|---|
+| `LuaAddLocalNews` | `0x08131f60` | Tin chạy cục bộ `news 0 <msg>` gửi riêng tới người chơi trong cùng `world_id` (tối đa `300` byte). |
+| `LuaAddLocalCountNews` | `0x08131d90` | Tin chạy cục bộ lặp `count` lần (`news 1 <count> <msg>`), `count <= 0` về `1`. |
+| `LuaAddLocalTimeNews` (`AddLoaclTimeNews`) | `0x08131a70` | Tin chạy cục bộ có thời hạn giây (`news 2 <secs> <msg>`), `secs <= 0` về `60`. |
+| `KUiMsgCentrePad` / `KSysMsgCentrePad` | `UiMsgCentrePad.ini` | `[SysRoom]` `(0, 482, 312×42)`, `MaxMsgCount=120`; `[CH_SYSTEM]` màu đỏ `rgb(255,0,0)`, sprite `!` đỏ, `Sound=\Sound\sound_i021.wav`; 6 tab `[ChatTab]`. |
+| `KUiNewsMessage` | `tan_van_tieu_tuc_lai_lieu.ini` | `Top=30, Width=400, Height=16, IndentH=11, IndentV=2, Font=14, TextColor=255,253,122, ShowInterval=20000, ScrollInterval=125`. |
+| `KUiNewsMessage2` / `UiNewsSysMsg` | `UiNewsMessage2.ini`, `UiNewsSysMsg.ini` | Dòng tin phụ `Top=52`; cảnh báo đỏ ngắn `Left=272, Top=74, Font=12, TextColor=255,0,0, ShowInterval=6000`. |
+
+- **Cài đặt Rust:**
+  - Server (`bins/gameserver/src/lua_vm/api/dialog.rs`, `lua_vm/mod.rs`, `listen/mod.rs`): đăng ký `AddLocalNews`, `AddLocalCountNews`, `AddLocalTimeNews`, `AddLoaclTimeNews`; thêm `broadcast_world` lọc theo `role.world == world_id`.
+  - Client (`bins/client/src/news_ui.rs`, `chat_ui.rs`, `lib.rs`): hiển thị marquee `news 0/1/2` đọc thông số từ `tan_van_tieu_tuc_lai_lieu.ini` (không chặn click chuột), mirror sang `SysRoom` tránh trùng dòng liền kề, và phát `UiSound::SysMsg` (`sound_i021.wav`) có chống spam `1.5s`.
+
 
 
 

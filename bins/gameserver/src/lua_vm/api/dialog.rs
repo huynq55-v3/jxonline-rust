@@ -313,3 +313,67 @@ lua_cb!(cb_add_global_count_news, |ctx, lib, l| {
     0
 });
 
+lua_cb!(cb_add_local_news, |ctx, lib, l| {
+    if (lib.gettop)(l) >= 1 {
+        if let (Some(world_id), Some(msg)) =
+            (ctx.cur_player(l).map(|p| p.world), read_str(lib, l, 1))
+        {
+            if world_id > 0 && !msg.trim().is_empty() {
+                ctx.world_broadcasts.push(BroadcastOp::LocalNews {
+                    world_id,
+                    msg: truncate_utf8_bytes(&msg, 300),
+                });
+            }
+        }
+    }
+    0
+});
+
+lua_cb!(cb_add_local_count_news, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
+    if top >= 1 {
+        let count = if top >= 2 {
+            let v = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
+            if v <= 0 { 1 } else { v }
+        } else {
+            1
+        };
+        if let (Some(world_id), Some(msg)) =
+            (ctx.cur_player(l).map(|p| p.world), read_str(lib, l, 1))
+        {
+            if world_id > 0 && !msg.trim().is_empty() {
+                ctx.world_broadcasts.push(BroadcastOp::LocalCountNews {
+                    world_id,
+                    msg: truncate_utf8_bytes(&msg, 300),
+                    count,
+                });
+            }
+        }
+    }
+    0
+});
+
+lua_cb!(cb_add_local_time_news, |ctx, lib, l| {
+    let top = (lib.gettop)(l);
+    if top >= 1 {
+        let secs = if top >= 2 {
+            let v = (lib.tointegerx)(l, 2, ptr::null_mut()) as i32;
+            if v <= 0 { 60 } else { v }
+        } else {
+            60
+        };
+        if let (Some(world_id), Some(msg)) =
+            (ctx.cur_player(l).map(|p| p.world), read_str(lib, l, 1))
+        {
+            if world_id > 0 && !msg.trim().is_empty() {
+                ctx.world_broadcasts.push(BroadcastOp::LocalTimeNews {
+                    world_id,
+                    msg: truncate_utf8_bytes(&msg, 300),
+                    secs,
+                });
+            }
+        }
+    }
+    0
+});
+

@@ -679,6 +679,12 @@ pub enum BroadcastOp {
     /// `AddGlobalCountNews(msg, count)` (`0x081323e0`) -> `BroadcastGlobal` (`bType = 1`);
     /// capped at 300 bytes; omitted or `<= 0` count defaults to `1`.
     GlobalCountNews { msg: String, count: i32 },
+    /// `AddLocalNews(msg)` (`0x08131f60`) -> news banner for players in `world_id` (capped 300 bytes).
+    LocalNews { world_id: i32, msg: String },
+    /// `AddLocalCountNews(msg, count)` (`0x08131d90`) -> counted news banner in `world_id`.
+    LocalCountNews { world_id: i32, msg: String, count: i32 },
+    /// `AddLocalTimeNews(msg, secs)` / `AddLoaclTimeNews` (`0x08131a70`) -> timed news banner in `world_id`.
+    LocalTimeNews { world_id: i32, msg: String, secs: i32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1193,6 +1199,10 @@ fn register_jx_api(st: &LuaState) {
         ("Msg2SubWorld", cb_msg2subworld),
         ("AddGlobalNews", cb_add_global_news),
         ("AddGlobalCountNews", cb_add_global_count_news),
+        ("AddLocalNews", cb_add_local_news),
+        ("AddLocalCountNews", cb_add_local_count_news),
+        ("AddLocalTimeNews", cb_add_local_time_news),
+        ("AddLoaclTimeNews", cb_add_local_time_news),
         ("NewWorld", cb_new_world),
         ("IsWorldLoaded", cb_is_world_loaded),
         ("GetWorldPos", cb_get_world_pos),
