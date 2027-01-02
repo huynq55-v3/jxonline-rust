@@ -474,3 +474,98 @@ fn scenario_wudang_child_events_291() {
     }
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_high_20_basic_attack_passives_and_f3_780() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "HIGH-20 (#780): Đánh thường (1/2/53) hưởng bị động môn phái và F3 hiện bị động Võ Đang (151/166)",
+    );
+
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 4,
+        faction: "武当派",
+        camp: 1,
+        fight_state: 1,
+        skills: vec![(151, 20), (166, 30)],
+        ..PlayerCfg::new("wd_high20", "VoDangHigh20")
+    });
+    let tables = sc.world.player_tables.clone();
+    let (
+        unarmed_f3,
+        sword_f3,
+        sword_base,
+        sword_pct,
+        passive_ds,
+        ev_basic_no_passive,
+        ev_basic_with_passive,
+    ) = {
+        let root = sc.world.root.lock().unwrap();
+        let mut snap = None;
+        sc.with_role_mut("wd_high20", |r| {
+            r.stats.strength = 200;
+            r.stats.refresh_passives(&tables, || &*root);
+            let unarmed_f3 = r.stats.display_damage_min();
+            r.stats.equipped[2] = Some(ItemInstance {
+                uid: 78020,
+                name: "Kiếm test HIGH-20".into(),
+                genre: 0,
+                detail: 0,
+                particular: 0, // kiếm
+                min_dmg: 60,
+                max_dmg: 60,
+                durability: 50,
+                max_durability: 50,
+                ..Default::default()
+            });
+            r.stats.recalc_equip_bonuses(&tables);
+            snap = Some((
+                unarmed_f3,
+                r.stats.display_damage_min(),
+                r.stats.damage_min(),
+                r.stats.passive_weapon_dmg_pct(),
+                r.stats.passive_deadly_strike_p(),
+                r.stats.clone(),
+            ));
+        });
+        let (unarmed_f3, sword_f3, sword_base, sword_pct, passive_ds, st) = snap.unwrap();
+        let ev_no = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+            &*root, Some(&tables), &[], None, 1, sword_base, 1, 0, Some(0), 42,
+        );
+        let ev_yes = st.eval_skill_hit(&*root, &tables, None, 1, sword_base, 1, 42);
+        (unarmed_f3, sword_f3, sword_base, sword_pct, passive_ds, ev_no, ev_yes)
+    };
+
+    let expected_f3 = sword_base + (sword_base * sword_pct) / 100;
+    report.record(
+        "F3: 151 Võ Đang Kiếm Pháp (+215%) hiện khi cầm kiếm, không hiện khi tay không",
+        format!("sword_f3={expected_f3} (pct=215), unarmed_f3=40"),
+        format!("sword_f3={sword_f3} (pct={sword_pct}), unarmed_f3={unarmed_f3}"),
+        sword_pct == 215 && sword_f3 == expected_f3 && unarmed_f3 == 40,
+        String::new(),
+    );
+    report.record(
+        "Đánh thường (skill 1) nhận đủ bị động 151+166 (phys, deadly_pct, eq_light)",
+        "phys=sword_f3, deadly_pct=25, eq_light>0, passive_ds=25",
+        format!(
+            "base_phys={}, phys={}, deadly_pct={}, eq_light={}, passive_ds={}",
+            ev_basic_no_passive.phys_dmg,
+            ev_basic_with_passive.phys_dmg,
+            ev_basic_with_passive.deadly_pct,
+            ev_basic_with_passive.eq_light,
+            passive_ds
+        ),
+        ev_basic_with_passive.phys_dmg == sword_f3
+            && ev_basic_with_passive.deadly_pct == 25
+            && ev_basic_with_passive.eq_light > 0
+            && passive_ds == 25,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

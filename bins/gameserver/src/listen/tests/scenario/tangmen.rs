@@ -136,3 +136,77 @@ fn scenario_pvp_tangmen_341_rollback_hits_player_both_ways() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_high_22_tangmen_351_multi_elem_inner_780() {
+    use jx_item::MagicLine;
+
+    let Some(sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "HIGH-22 (#780): Đồ sát thương nội công đa kênh & light_enh cho 351/352 Loạn Hoàn Kích",
+    );
+
+    let tables = &sc.world.player_tables;
+    let mut st = CharacterStats::new_wood(tables);
+    st.equipped[2] = Some(ItemInstance {
+        uid: 78022,
+        name: "Đồ nội công test HIGH-22".into(),
+        detail: 1,
+        particular: 0,
+        durability: 50,
+        max_durability: 50,
+        // Place all 5 lines in always-active slots via separate items so hidden-slot ngũ hành doesn't mask them.
+        magic: vec![
+            MagicLine { attr_id: 168, val: 11, param3: 0 }, // in_phys_dmg
+            MagicLine { attr_id: 0, val: 0, param3: 0 },
+            MagicLine { attr_id: 169, val: 13, param3: 0 }, // in_cold_dmg
+            MagicLine { attr_id: 0, val: 0, param3: 0 },
+            MagicLine { attr_id: 170, val: 17, param3: 0 }, // in_fire_dmg
+        ],
+        ..Default::default()
+    });
+    st.equipped[3] = Some(ItemInstance {
+        uid: 78023,
+        name: "Nhẫn nội công test HIGH-22".into(),
+        detail: 3,
+        particular: 0,
+        durability: 50,
+        max_durability: 50,
+        magic: vec![
+            MagicLine { attr_id: 171, val: 19, param3: 0 }, // in_light_dmg
+            MagicLine { attr_id: 0, val: 0, param3: 0 },
+            MagicLine { attr_id: 163, val: 100, param3: 0 }, // light_enhance_p
+        ],
+        ..Default::default()
+    });
+    st.recalc_equip_bonuses(tables);
+
+    let mut ev = crate::player::EvaluatedSkillDamage {
+        is_outer: false,
+        elem: Some(crate::player::SkillElement::Poison), // multi-elem skill where poison dominates elem
+        elem_dmg: 200,
+        elem_channels: [50, 40, 30, 60, 20],
+        fire_max: 30,
+        light_gap: 25,
+        ..Default::default()
+    };
+    st.snapshot_equip_elem_damage(&mut ev);
+    let ok = ev.elem_channels[0] == 50 + 11
+        && ev.elem_channels[1] == 40 + 13
+        && ev.elem_channels[2] == 30 + 17
+        && ev.elem_channels[3] == 60 + 25 + 19
+        && ev.elem_dmg == 200 + 11 + 13 + 17 + 19 + 25;
+    report.record(
+        "Kỹ năng nội công đa kênh (elem=Poison) nhận đủ in_phys/in_cold/in_fire/in_light và light_enh",
+        "ch=[61, 53, 47, 104, 20], sum=285",
+        format!("ch={:?}, sum={}", ev.elem_channels, ev.elem_dmg),
+        ok,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

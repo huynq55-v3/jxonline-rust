@@ -470,8 +470,13 @@ pub struct EvaluatedSkillDamage {
     /// Equipment elemental damage (attrs 122..125) snapshotted at cast time (`KNpc::AppendSkillEffect`, physical skills only).
     pub eq_fire: i32,
     pub fire_enh: i32,
-    /// Skill's own `firedamage_v` max (after `synergy_pct`), used by `CalcFireAttribDamage` (`0x08092c10`).
+    /// Skill's own `firedamage_v` min/max (after `synergy_pct`), rolled value, and RNG seed,
+    /// used by `KNpc::CalcFireAttribDamage` (`0x08092c10`) so `fireenhance_p` widens ONLY `max`
+    /// before rolling `[min, max)` instead of adding 100% of `fire_max * enh / 100` to every hit.
+    pub fire_min: i32,
     pub fire_max: i32,
+    pub fire_rolled: i32,
+    pub fire_seed: u64,
     pub eq_cold: i32,
     pub eq_light: i32,
     pub eq_poison: i32,
@@ -1339,57 +1344,36 @@ impl SkillDef {
         seed: u64,
     ) -> EvaluatedSkillDamage {
         let lv = skill_lv.max(1);
-        if CharacterStats::is_basic_attack(skill_id) {
-            let mut physical = PhysicalSkillDamage {
-                weapon_percent: extra_weapon_pct,
-                ..Default::default()
+        let is_basic = CharacterStats::is_basic_attack(skill_id);
+        // Basic attacks (1, 2, 53) still receive all learned `SkillStyle == 3` passive attributes
+        // per `KSkill::CastPassivitySkill` (`0x08100ab0`).
+        let d_opt = if is_basic {
+            None
+        } else {
+            let Some(d) = sdef else {
+                let total = (base_dmg + lv * 8).max(1);
+                return EvaluatedSkillDamage {
+                    phys_dmg: total,
+                    elem_dmg: 0,
+                    elem: None,
+                    is_outer: true,
+                    phys_base_in: base_dmg.max(1),
+                    ..Default::default()
+                };
             };
-            if let Some(tbl) = tables {
-                for sk in learned_skills {
-                    if sk.id == skill_id || sk.level <= 0 {
-                        continue;
-                    }
-                    if let Some(pdef) = tbl.skill_def(sk.id).filter(|p| p.skill_style == 3) {
-                        let pordered = eval_skill_script_attribs_ordered(
-                            root,
-                            &pdef.lvl_set_script,
-                            &pdef.lvl_settings,
-                            sk.level,
-                        );
-                        physical.add_source(&pordered, weapon_code);
-                    }
-                }
+            // Pure curse/debuff skills (e.g. 72 Xuyên Tâm Độc Thích, 73 Vạn Độc Thực Tâm, 390 Đoạn Cân Hủ Cốt,
+            // 64 Băng Lam Huyền Tinh) deal NO direct or DoT damage — they must never inherit passive poison/damage lines.
+            if d.is_curse() {
+                return EvaluatedSkillDamage::default();
             }
-            let base = base_dmg.max(1);
-            let phys_dmg = (base + (base * physical.weapon_percent) / 100).max(1);
-            return EvaluatedSkillDamage {
-                phys_dmg,
-                elem_dmg: 0,
-                elem: None,
-                is_outer: true,
-                phys_base_in: base,
-                weapon_enh_pct: physical.weapon_percent,
-                ..Default::default()
-            };
-        }
-        let Some(d) = sdef else {
-            let total = (base_dmg + lv * 8).max(1);
-            return EvaluatedSkillDamage {
-                phys_dmg: total,
-                elem_dmg: 0,
-                elem: None,
-                is_outer: true,
-                phys_base_in: base_dmg.max(1),
-                ..Default::default()
-            };
+            Some(d)
         };
-        // Pure curse/debuff skills (e.g. 72 Xuyên Tâm Độc Thích, 73 Vạn Độc Thực Tâm, 390 Đoạn Cân Hủ Cốt,
-        // 64 Băng Lam Huyền Tinh) deal NO direct or DoT damage — they must never inherit passive poison/damage lines.
-        if d.is_curse() {
-            return EvaluatedSkillDamage::default();
-        }
 
-        let ordered_attrs = eval_skill_script_attribs_ordered(root, &d.lvl_set_script, &d.lvl_settings, lv);
+        let ordered_attrs = if let Some(d) = d_opt {
+            eval_skill_script_attribs_ordered(root, &d.lvl_set_script, &d.lvl_settings, lv)
+        } else {
+            Vec::new()
+        };
         let mut physical = PhysicalSkillDamage {
             weapon_percent: extra_weapon_pct,
             ..Default::default()
@@ -1447,7 +1431,9 @@ impl SkillDef {
             }
         }
 
-        let is_outer = d.has_physics_enhance_attr(&attrs) || physical.percent != 0;
+        let is_outer = is_basic
+            || d_opt.is_some_and(|d| d.has_physics_enhance_attr(&attrs))
+            || physical.percent != 0;
         let elem = Self::detect_element_from_attrs(&attrs, skill_id);
 
         let mut phys_dmg = 0i32;
@@ -1461,7 +1447,10 @@ impl SkillDef {
         let mut weapon_fire = 0i32;
         let mut weapon_light = 0i32;
         let mut light_gap = 0i32;
+        let mut fire_min = 0i32;
         let mut fire_max = 0i32;
+        let mut fire_rolled = 0i32;
+        let mut fire_seed = 0u64;
 
         if is_outer {
             let enh_pct = physical.percent;
@@ -1513,7 +1502,10 @@ impl SkillDef {
                     light_gap = (t.2 - rolled).max(0);
                 }
                 if key == "firedamage_v" && t.0 > 0 {
+                    fire_min = t.0;
                     fire_max = t.2.max(t.0);
+                    fire_rolled = rolled;
+                    fire_seed = seed ^ salt;
                 }
             }
         }
@@ -1526,10 +1518,14 @@ impl SkillDef {
             weapon_fire = attrs.get("addfiredamage_v").map_or(0, |&t| Self::roll_triple(t, seed ^ 0x3305));
             weapon_light = attrs.get("addlightingdamage_v").map_or(0, |&t| Self::roll_triple(t, seed ^ 0x3308));
         } else {
-            if let Some(&t) = attrs.get("addcoldmagic_v") {
-                let rolled = Self::roll_triple(t, seed ^ 0x3303u64);
-                passive_elem_dmg += rolled;
-                passive_channels[1] += rolled;
+            // `KNpc::CalcColdAttribDamage` (`0x08092810`, `0x0809283d..0x08092842`):
+            // `addcoldmagic_v` only applies when the skill itself has `colddamage_v` with `nValue[0] > 0`.
+            if has_skill_cold {
+                if let Some(&t) = attrs.get("addcoldmagic_v") {
+                    let rolled = Self::roll_triple(t, seed ^ 0x3303u64);
+                    passive_elem_dmg += rolled;
+                    passive_channels[1] += rolled;
+                }
             }
             // `KNpc::CalcLightAttribDamage` (`0x08092960`): `addlightingmagic_v` only applies when
             // the skill itself has `lightingdamage_v` with `nValue[0] > 0`.
@@ -1644,7 +1640,15 @@ impl SkillDef {
                 }
             }
             light_gap = light_gap * mult / 100;
-            fire_max = fire_max * mult / 100;
+            if fire_min > 0 {
+                fire_min = (fire_min * mult / 100).max(1);
+            }
+            if fire_max > 0 {
+                fire_max = (fire_max * mult / 100).max(1);
+            }
+            if fire_rolled > 0 {
+                fire_rolled = (fire_rolled * mult / 100).max(1);
+            }
             // `KNpc::CalcPoisonAttribDamage` (`0x08092bba`): synergy scales ONLY base `poisondamage_v` before mixing.
             if poison_base.0 > 0 {
                 poison_base.0 = (poison_base.0 * mult / 100).max(1);
@@ -1679,7 +1683,10 @@ impl SkillDef {
             eq_fire: weapon_fire,
             eq_light: weapon_light,
             fire_enh: attrs.get("fireenhance_p").map_or(0, |&(value, _, _)| value),
+            fire_min,
             fire_max,
+            fire_rolled,
+            fire_seed,
             ignore_def: attrs.get("ignoredefense_p").map(|(v1, _, _)| (*v1).clamp(0, 100)).unwrap_or(0),
             // Mirrors `jx_linux_y`: deadly strike only applies to physical/outer attacks.
             deadly_pct: if is_outer {
@@ -1692,11 +1699,11 @@ impl SkillDef {
             steal_life: attrs.get("steallife_p").map(|(v1, _, _)| *v1).unwrap_or(0),
             steal_mana: attrs.get("stealmana_p").map(|(v1, _, _)| *v1).unwrap_or(0),
             poison_enh: passive_poison_enh,
-            series: d.series,
+            series: d_opt.map_or(0, |d| d.series),
             do_hurt: attrs
                 .get("skill_dohurt")
                 .map(|(v1, _, _)| (*v1).clamp(0, 100))
-                .unwrap_or(d.do_hurt),
+                .unwrap_or_else(|| d_opt.map_or(0, |d| d.do_hurt)),
             series_damage_p: attrs.get("seriesdamage_p").map(|(v1, _, _)| *v1).unwrap_or(0),
             elem_channels,
             poison_base,
@@ -3107,8 +3114,6 @@ impl CharacterStats {
             b.ar_pct += ab.ar_pct;
             b.attack_speed += ab.attack_speed;
             b.cast_speed += ab.cast_speed;
-            b.fire_dmg += ab.add_fire_dmg;
-            b.in_fire_dmg += ab.add_fire_magic;
             b.melee_ret_pct += ab.melee_ret_pct;
             b.range_ret_pct += ab.range_ret_pct;
             b.mana_shield_pct += ab.mana_shield_pct;
@@ -3117,6 +3122,12 @@ impl CharacterStats {
             b.mp_regen += ab.mana_regen;
             b.return_res_p += ab.return_res_p;
             b.fatally_strike_res += ab.fatally_strike_res;
+        }
+        // Damage lines from `passive_bonuses` (`SkillStyle == 3`) are aggregated directly inside
+        // `evaluate_skill_damage_with_passives_weapon_and_enhance` to avoid double-counting.
+        for (_, ab) in &self.aura_bonuses {
+            b.fire_dmg += ab.add_fire_dmg;
+            b.in_fire_dmg += ab.add_fire_magic;
             if ab.add_physics_dmg_p != 0
                 && weapon_matches_add_physics_damage_p(ab.add_physics_dmg_weapon, weapon_code)
             {
@@ -3126,6 +3137,29 @@ impl CharacterStats {
             b.deadly_strike += ab.deadly_strike_p;
         }
         b
+    }
+
+    /// Passive `addphysicsdamage_p` (e.g. 151 Võ Đang Kiếm Pháp) matching the equipped weapon,
+    /// included on the F3 character sheet without double-counting inside `eval_skill_hit`.
+    pub fn passive_weapon_dmg_pct(&self) -> i32 {
+        let weapon_code = self.equipped_weapon_code();
+        self.passive_bonuses
+            .iter()
+            .filter(|(_, _, ab)| {
+                ab.add_physics_dmg_p != 0
+                    && weapon_matches_add_physics_damage_p(ab.add_physics_dmg_weapon, weapon_code)
+            })
+            .map(|(_, _, ab)| ab.add_physics_dmg_p)
+            .sum()
+    }
+
+    /// Passive `deadlystrikeenhance_p` (e.g. 151 Võ Đang Kiếm Pháp, 166 Thái Cực Thần Công),
+    /// kept separate from `eb.deadly_strike` so `hit_deadly_pct` does not double-count passives.
+    pub fn passive_deadly_strike_p(&self) -> i32 {
+        self.passive_bonuses
+            .iter()
+            .map(|(_, _, ab)| ab.deadly_strike_p)
+            .sum()
     }
 
     /// True when wielding an active, non-broken ranged weapon (`detail == 1`: phi tiêu, phi đao, tụ tiễn).
@@ -3162,27 +3196,28 @@ impl CharacterStats {
         scaling_stat / 5 + eb.base_max_dmg + eb.flat_dmg
     }
 
-    /// Character-sheet (F3) basic-attack damage min/max, applying `eb.dmg_pct`
-    /// (`addphysicsdamage_p` from equipment attr 126 and active buffs/auras) linearly to the
-    /// full base physical damage (`scaling_stat / 5 + weapon + flat_dmg`) per
-    /// `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`).
+    /// Character-sheet (F3) basic-attack damage min/max, applying `eb.dmg_pct` plus learned
+    /// weapon-matching passive `addphysicsdamage_p` linearly to the full base physical damage
+    /// (`scaling_stat / 5 + weapon + flat_dmg`) per `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`).
     pub fn display_damage_min(&self) -> i32 {
         let eb = self.compute_equip_bonuses();
+        let total_pct = eb.dmg_pct + self.passive_weapon_dmg_pct();
         let base = self.damage_min();
-        if eb.dmg_pct == 0 {
+        if total_pct == 0 {
             base
         } else {
-            (base + (base * eb.dmg_pct) / 100).max(1)
+            (base + (base * total_pct) / 100).max(1)
         }
     }
 
     pub fn display_damage_max(&self) -> i32 {
         let eb = self.compute_equip_bonuses();
+        let total_pct = eb.dmg_pct + self.passive_weapon_dmg_pct();
         let base = self.damage_max();
-        if eb.dmg_pct == 0 {
+        if total_pct == 0 {
             base
         } else {
-            (base + (base * eb.dmg_pct) / 100).max(1)
+            (base + (base * total_pct) / 100).max(1)
         }
     }
 
@@ -3249,27 +3284,51 @@ impl CharacterStats {
         eval.stun_pct += eb.stun_pct.max(0);
         eval.knockback_pct += eb.knockback_pct.max(0);
         eval.fatally_strike_pct += eb.fatally_strike.max(0);
-        // `KNpc::CalcFireAttribDamage` (`0x08092c10`): `m_CurrentFireEnhance` boosts ONLY the
-        // skill's own `firedamage_v` `max` (`nValue[2]`), NOT `min`, `addfiremagic_v`, Energy,
-        // `addfiredamage_v`, or equipment fire damage.
+        // `KNpc::CalcFireAttribDamage` (`0x08092c10`): `m_CurrentFireEnhance` widens ONLY the
+        // skill's own `firedamage_v` `max` (`nValue[2]`) before rolling `[min, max)` in
+        // `KNpc::CalcDamage` (`0x0809e790`), NOT adding flat `fire_max * enh / 100` to every hit.
+        // Does NOT boost `addfiremagic_v`, Energy, `addfiredamage_v`, or equipment fire damage.
         let fire_enh = i64::from(eval.fire_enh)
             + i64::from(eb.fire_enhance)
             + self.aura_bonuses.iter().map(|(_, ab)| i64::from(ab.fire_enhance_p)).sum::<i64>();
         if fire_enh > 0 && eval.fire_max > 0 {
-            let bonus = i64::from(eval.fire_max).saturating_mul(fire_enh) / 100;
-            eval.elem_dmg = (i64::from(eval.elem_dmg).saturating_add(bonus))
+            let boosted_max = i64::from(eval.fire_max)
+                .saturating_add(i64::from(eval.fire_max).saturating_mul(fire_enh) / 100)
                 .min(i64::from(i32::MAX)) as i32;
+            let min = if eval.fire_min > 0 {
+                eval.fire_min.min(boosted_max)
+            } else {
+                eval.fire_rolled.min(boosted_max)
+            };
+            let new_roll = if boosted_max > min {
+                damage_roll(min, boosted_max, eval.fire_seed)
+            } else {
+                min
+            };
+            let delta = i64::from(new_roll) - i64::from(eval.fire_rolled);
+            eval.elem_dmg = i64::from(eval.elem_dmg)
+                .saturating_add(delta)
+                .clamp(0, i64::from(i32::MAX)) as i32;
             if eval.elem_channels.iter().any(|&v| v > 0) {
-                eval.elem_channels[2] = (i64::from(eval.elem_channels[2]).saturating_add(bonus))
-                    .min(i64::from(i32::MAX)) as i32;
+                eval.elem_channels[2] = i64::from(eval.elem_channels[2])
+                    .saturating_add(delta)
+                    .clamp(0, i64::from(i32::MAX)) as i32;
             }
+            eval.fire_rolled = new_roll;
+            eval.fire_max = boosted_max;
         }
         let eq_cold_enh: i32 = eb.cold_enhance.max(0);
         let total_cold_enh: i32 = (eq_cold_enh + eval.cold_enh).max(0);
         // `KNpc::CalcLightAttribDamage` (`0x08092960`): `min += (max - min) * enhance / 100`.
-        // For a value that is already rolled, this closes the same part of its distance to the maximum.
+        // Applies whenever the skill has a lightning damage roll gap (including multi-element
+        // skills like 351/352 Loạn Hoàn Kích where `eval.elem` is `Poison`).
         let light_enh = eval.light_enh + eb.light_enhance;
-        if light_enh > 0 && eval.elem == Some(SkillElement::Light) {
+        let has_light_ch = if eval.elem_channels.iter().any(|&v| v > 0) {
+            eval.elem_channels[3] > 0
+        } else {
+            eval.elem == Some(SkillElement::Light)
+        };
+        if light_enh > 0 && eval.light_gap > 0 && has_light_ch {
             let add = (eval.light_gap as i64 * light_enh as i64 / 100) as i32;
             eval.elem_dmg += add;
             if eval.elem_channels.iter().any(|&v| v > 0) {
@@ -3277,25 +3336,37 @@ impl CharacterStats {
             }
         }
         if !eval.is_outer {
-            // Inner (nội công) skills: only the matching-element inner line adds to the skill's
-            // own elemental damage (attrs 168..172: Kim=physics, Thủy=cold, Hỏa=fire, Thổ=light, Mộc=poison).
-            if eval.elem_dmg > 0 {
-                let (add, ch_idx) = match eval.elem {
-                    None => (eb.in_phys_dmg, 0usize),
-                    Some(SkillElement::Cold) => (eb.in_cold_dmg, 1usize),
-                    Some(SkillElement::Fire) if eval.fire_max > 0 => (eb.in_fire_dmg, 2usize),
-                    Some(SkillElement::Fire) => (0, 2usize),
-                    Some(SkillElement::Light) => (eb.in_light_dmg, 3usize),
-                    // Inner poison (`in_poison_dmg`) is mixed once via `recompute_poison` below.
-                    Some(SkillElement::Poison) => (0, 4usize),
-                };
-                let add = add.max(0);
-                eval.elem_dmg += add;
-                if add > 0 && eval.elem_channels.iter().any(|&v| v > 0) {
-                    eval.elem_channels[ch_idx] += add;
+            // Inner (nội công) skills: apply each matching inner equipment line (attrs 168..172)
+            // per active channel so multi-element skills like 351/352 Loạn Hoàn Kích receive every
+            // matching channel bonus (not only `eval.elem`).
+            if eval.elem_channels.iter().any(|&v| v > 0) {
+                let mut total_add = 0i32;
+                let additions = [
+                    (0usize, eval.elem_channels[0] > 0, eb.in_phys_dmg),
+                    (1usize, eval.elem_channels[1] > 0, eb.in_cold_dmg),
+                    (2usize, eval.elem_channels[2] > 0 && eval.fire_max > 0, eb.in_fire_dmg),
+                    (3usize, eval.elem_channels[3] > 0, eb.in_light_dmg),
+                ];
+                for (ch_idx, active, val) in additions {
+                    let add = if active { val.max(0) } else { 0 };
+                    if add > 0 {
+                        eval.elem_channels[ch_idx] += add;
+                        total_add += add;
+                    }
                 }
-                // `CalcColdAttribDamage` (`0x08092810`): `cold_enhance` adds to slow frames (`nValue[1]`), NOT damage.
-                // `CalcLightAttribDamage` (`0x08092960`): `light_enhance` pulls min toward max (`apply_light_enhance`), NOT flat %.
+                eval.elem_dmg += total_add;
+            } else if eval.elem_dmg > 0 {
+                let add = match eval.elem {
+                    None => eb.in_phys_dmg,
+                    Some(SkillElement::Cold) => eb.in_cold_dmg,
+                    Some(SkillElement::Fire) if eval.fire_max > 0 => eb.in_fire_dmg,
+                    Some(SkillElement::Fire) => 0,
+                    Some(SkillElement::Light) => eb.in_light_dmg,
+                    // Inner poison (`in_poison_dmg`) is mixed once via `recompute_poison` below.
+                    Some(SkillElement::Poison) => 0,
+                }
+                .max(0);
+                eval.elem_dmg += add;
             }
             if eq_cold_enh > 0 && eval.has_skill_cold {
                 eval.slow_frames = eval.slow_frames.saturating_add(eq_cold_enh as u64);
@@ -3505,14 +3576,10 @@ impl CharacterStats {
                     .map(|d| eval_skill_script_attribs(&*root, &d.lvl_set_script, &d.lvl_settings, lv))
                     .unwrap_or_default();
                 let (bonus, _) = crate::extract_timed_bonus_from_attrs(&attrs);
-                // `evaluate_skill_damage_with_passives_and_energy` already adds the damage lines.
+                // Keep all passive state lines (matching `KSkill::CastPassivitySkill` `0x08100ab0`);
+                // `compute_equip_bonuses()` restricts damage/crit lines to `aura_bonuses` so
+                // `eval_skill_hit` does not double-count passives, while F3 uses `passive_weapon_dmg_pct()`.
                 let bonus = AuraStateBonus {
-                    add_fire_dmg: 0,
-                    add_fire_magic: 0,
-                    fire_enhance_p: 0,
-                    add_physics_dmg_p: 0,
-                    add_cold_dmg_v: 0,
-                    deadly_strike_p: 0,
                     mana_regen: attrs.get("manareplenish_v").map_or(0, |v| v.0),
                     ..bonus
                 };
