@@ -7,8 +7,9 @@ pub use jx_player::pk_config::{
     camp_relation, PkConfig, Punish, Relation, CAMP_BEGIN, CAMP_EVENT, CAMP_FREE, MAX_PK_VALUE,
 };
 
-/// `PK_ANMITY_TIME`: 10 seconds at 18 ticks per second.
-pub const REVENGE_COUNTDOWN: u64 = 180;
+/// `KPlayerPK::EnmityPKOpen` (`re/dump/src/KPlayerPK.c:667,671`): `m_nEnmityPKTime = 200` frames
+/// (~11.1 seconds at 18 ticks per second).
+pub const REVENGE_COUNTDOWN: u64 = 200;
 
 /// `g_nEquipPower` in the slot order of this server (`EQUIP_SLOT_NAMES`); the horse never falls.
 pub const EQUIP_DROP_WEIGHT: [u64; EQUIP_SLOT_COUNT] = [2, 1, 4, 4, 2, 1, 1, 1, 1, 1, 0];

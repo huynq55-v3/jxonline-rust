@@ -73,8 +73,12 @@ impl Default for PkConfig {
 }
 
 impl PkConfig {
-    /// `KNpc::CalcDamage`: damage between players times `rate`. A hit takes at least 1.
+    /// `KNpc::CalcDamage`: damage between players times `rate`. Zero or negative stays `0`;
+    /// positive damage takes at least `1`.
     pub fn scale(&self, dmg: i32) -> i32 {
+        if dmg <= 0 {
+            return 0;
+        }
         ((dmg as i64 * self.rate as i64 / 100) as i32).max(1)
     }
 }
