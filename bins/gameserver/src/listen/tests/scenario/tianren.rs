@@ -641,3 +641,190 @@ fn scenario_zero_dmgrange_visual_missile_192_deals_no_damage() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_crit_03_curse_addphysicsdamage_p_linear_780() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "CRIT-03 (#780): Bùa addphysicsdamage_p âm (143/391) đi qua GetWeaponEnhance tuyến tính",
+    );
+
+    let (c143, c391) = {
+        let root = sc.world.root.lock().unwrap();
+        let s143 = sc.world.player_tables.skill_def(143).expect("skill 143");
+        let s391 = sc.world.player_tables.skill_def(391).expect("skill 391");
+        let c143 = s143.evaluate_curse(&*root, 143, 20);
+        let c391 = s391.evaluate_curse(&*root, 391, 20);
+        (c143, c391)
+    };
+    report.record(
+        "Dữ liệu Lua: bùa 143 Lv.20 và 391 Lv.20 có phys_dmg_p = -215",
+        "c143=-215, c391=-215",
+        format!("c143={}, c391={}", c143.phys_dmg_p, c391.phys_dmg_p),
+        c143.phys_dmg_p == -215 && c391.phys_dmg_p == -215,
+        String::new(),
+    );
+
+    let spear_weapon = ItemInstance {
+        uid: 78003,
+        name: "Thương test CRIT-03".into(),
+        genre: 0,
+        detail: 0,
+        particular: 3, // thương
+        series: 3,
+        level: 10,
+        min_dmg: 100,
+        max_dmg: 100,
+        durability: 100,
+        max_durability: 100,
+        ..Default::default()
+    };
+
+    let tables = sc.world.player_tables.clone();
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 3,
+        faction: "天忍教",
+        camp: 2,
+        pk_mode: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 50_000,
+        mana: 50_000,
+        skills: vec![(361, 20)],
+        ..PlayerCfg::new("tr_crit03", "VanLongCrit03")
+    });
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 3,
+        faction: "天忍教",
+        camp: 1,
+        pk_mode: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1050,
+        life: 50_000,
+        mana: 50_000,
+        ..PlayerCfg::new("victim_crit03", "DichCrit03")
+    });
+    sc.with_role_mut("tr_crit03", |r| {
+        r.stats.strength = 250; // base = 50 + 100 = 150
+        r.stats.dexterity = 5000;
+        r.stats.equipped[2] = Some(spear_weapon);
+        r.stats.recalc_equip_bonuses(&tables);
+    });
+    sc.with_role_mut("victim_crit03", |r| {
+        r.stats.dexterity = 0;
+    });
+    let dummy = sc.spawn_dummy(DummyCfg {
+        def: 0,
+        ..DummyCfg::new(78003, 1050, 1000, 50_000)
+    });
+
+    // Compare evaluated 361 Lv.20 before vs after curse 143 Lv.20 (-215%).
+    let now = sc.world.frames.load(std::sync::atomic::Ordering::Relaxed);
+    let (base_eval, cursed_phys, expected_cursed) = {
+        let root = sc.world.root.lock().unwrap();
+        let s361 = sc.world.player_tables.skill_def(361).expect("skill 361");
+        let mut role_snap = None;
+        sc.with_role_mut("tr_crit03", |r| {
+            r.status.apply_curse(now, &c143);
+            role_snap = Some((r.stats.clone(), r.status.clone()));
+        });
+        let (st, status) = role_snap.unwrap();
+        let ev = st.eval_skill_hit(&*root, &sc.world.player_tables, Some(s361), 361, st.damage_min(), 20, 42);
+        let p = status.curse_phys_dmg_p(now);
+        let expected = (ev.phys_dmg - (ev.phys_base_in * 215) / 100).max(1);
+        let actual = crate::listen::apply_curse_phys_dmg(ev.phys_dmg, ev.phys_base_in, ev.weapon_enh_pct, &status, now);
+        assert_eq!(p, -215);
+        (ev, actual, expected)
+    };
+    let loss = base_eval.phys_dmg - cursed_phys;
+    let linear_ok = base_eval.phys_base_in > 0
+        && cursed_phys == expected_cursed
+        && cursed_phys > base_eval.phys_dmg / 3
+        && loss == (base_eval.phys_base_in * 215) / 100;
+    report.record(
+        "Công thức 361 Lv.20 khi dính 143 Lv.20 (-215%) chỉ giảm đúng base*215/100",
+        format!("phys={expected_cursed} (giảm {})", (base_eval.phys_base_in * 215) / 100),
+        format!("base_in={}, uncursed={}, cursed={cursed_phys} (giảm {loss})", base_eval.phys_base_in, base_eval.phys_dmg),
+        linear_ok,
+        String::new(),
+    );
+
+    // End-to-end PvE hit with 361 Lv.20 while cursed by 143 Lv.20 (-215%).
+    // Retry on RNG miss (max hit chance cap is 95% in JX).
+    let hp_pve_before = sc.dummy_hp(dummy);
+    let pve_cmd = format!("attack {dummy} 361");
+    let mut pve_out = String::new();
+    let mut pve_lost = 0;
+    for _ in 0..8 {
+        sc.with_role_mut("tr_crit03", |r| {
+            r.stats.mana = 50_000;
+            r.reset_action_timers();
+        });
+        pve_out = sc.exec("tr_crit03", &pve_cmd);
+        sc.tick(20);
+        pve_lost = hp_pve_before - sc.dummy_hp(dummy);
+        if pve_lost > 0 {
+            break;
+        }
+    }
+    report.record(
+        "PvE: 361 Lv.20 đang dính 143 Lv.20 (-215%) vẫn gây sát thương lớn (không về 0/1)",
+        format!(">= {}", (cursed_phys / 2).max(100)),
+        format!("mất {pve_lost} HP"),
+        pve_lost >= (cursed_phys / 2).max(100),
+        pve_out,
+    );
+
+    // End-to-end PvP hit with 361 Lv.20 while cursed by 391 Lv.20 (-215%).
+    sc.clear_combat_queues();
+    let now_pvp = sc.world.frames.load(std::sync::atomic::Ordering::Relaxed);
+    let vhash = crate::team::fnv1a("victim_crit03");
+    let hp_pvp_before = sc.role_snapshot("victim_crit03").0;
+    let pvp_cmd = format!("attack {vhash} 361");
+    let mut pvp_out = String::new();
+    let mut pvp_lost = 0;
+    for _ in 0..8 {
+        sc.with_role_mut("tr_crit03", |r| {
+            r.status.curses.clear();
+            r.status.apply_curse(now_pvp, &c391);
+            r.stats.mana = 50_000;
+            r.reset_action_timers();
+        });
+        pvp_out = sc.exec("tr_crit03", &pvp_cmd);
+        sc.tick(20);
+        pvp_lost = hp_pvp_before - sc.role_snapshot("victim_crit03").0;
+        if pvp_lost > 0 {
+            break;
+        }
+    }
+    let pk_expected_min = sc.world.player_tables.pk.scale(cursed_phys / 2).max(20);
+    report.record(
+        "PvP: 361 Lv.20 đang dính 391 Lv.20 (-215%) vẫn gây sát thương PK lớn (không về 0/1)",
+        format!(">= {pk_expected_min}"),
+        format!("mất {pvp_lost} HP"),
+        pvp_lost >= pk_expected_min,
+        pvp_out,
+    );
+
+    // Basic attack (no skill enhance) under -215% clamps to 1 per KNpc::CalcDamage (0x0809e790).
+    let mut basic_st = crate::combat::CombatStatus::default();
+    basic_st.apply_curse(100, &c143);
+    let basic_cursed = crate::listen::apply_curse_phys_dmg(150, 150, 0, &basic_st, 100);
+    report.record(
+        "Đánh thường (base=150, enh=0) dính -215% kẹp về 1 theo KNpc::CalcDamage",
+        "1",
+        format!("{basic_cursed}"),
+        basic_cursed == 1,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}
