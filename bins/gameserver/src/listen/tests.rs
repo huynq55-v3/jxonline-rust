@@ -1961,28 +1961,28 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
     };
     let board1 = objs
         .iter()
-        .find(|o| o.world == 53 && o.script.contains("ba_lang_huyen-cao_thi_bai_1.lua"))
-        .expect("map 53 phải có vật thể cáo thị ba_lang_huyen-cao_thi_bai_1.lua")
+        .find(|o| o.world == 53 && o.script.contains("巴陵县-告示牌1.lua"))
+        .expect("map 53 phải có vật thể cáo thị 巴陵县-告示牌1.lua")
         .clone();
     let board2 = objs
         .iter()
-        .find(|o| o.world == 53 && o.script.contains("ba_lang_huyen-cao_thi_bai_2.lua"))
-        .expect("map 53 phải có vật thể cáo thị ba_lang_huyen-cao_thi_bai_2.lua")
+        .find(|o| o.world == 53 && o.script.contains("巴陵县-告示牌2.lua"))
+        .expect("map 53 phải có vật thể cáo thị 巴陵县-告示牌2.lua")
         .clone();
     world.map_objs = objs;
 
     let mut next_id = world.map_objs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
     let extra_cases = [
         (
-            r"\script\luong_ho_khu\nam_nhac_tran\obj\nam_nhac_tran-cao_thi_bai_1.lua",
+            r"\script\两湖区\南岳镇\obj\南岳镇-告示牌1.lua",
             "ladder_open 4 15",
         ),
         (
-            r"\script\tay_nam_bac_khu\duong_mon\duong_mon\obj\tay_nam_bac_khu-duong_mon-cao_thi_bai_5.lua",
+            r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌5.lua",
             "ladder_open 7 18",
         ),
         (
-            r"\script\tay_nam_bac_khu\giang_tan_thon\dia_do_obj\tay_nam_bac_khu-giang_tan_thon-cao_thi_bai_4.lua",
+            r"\script\西南北区\江津村\地图obj\西南北区-江津村-告示牌4.lua",
             "ladder_open 2 3 7 9 18 20",
         ),
     ];
@@ -2016,7 +2016,7 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
     assert!(
         board2_resp.lines().next() == Some("ladder_open 2 3 6 17")
             && board2_resp.ends_with("dlg_close\nok useobj\n"),
-        "unexpected response for ba_lang_huyen-cao_thi_bai_2.lua:\n{board2_resp}"
+        "unexpected response for 巴陵县-告示牌2.lua:\n{board2_resp}"
     );
     for (id, expected, script) in extra_objs {
         let resp = ask(&format!("useobj {id}"));
@@ -2038,7 +2038,7 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
         board1_resp.contains("dlg_text Nha môn thông cáo\n")
             && board1_resp.contains("dlg_end\n")
             && board1_resp.ends_with("ok useobj\n"),
-        "unexpected response for ba_lang_huyen-cao_thi_bai_1.lua:\n{board1_resp}"
+        "unexpected response for 巴陵县-告示牌1.lua:\n{board1_resp}"
     );
 
     let mut boards = vec![Vec::new(); LADDER_COUNT];
@@ -7748,19 +7748,19 @@ fn find_safe_quest_tp_landing_never_jumps_across_wall_to_wider_room() {
 #[test]
 fn wudang_quest_obj_names_override_reused_data_ids() {
     let chests = [
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj01.lua", "Bảo rương 1"),
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj02.lua", "Bảo rương 2"),
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj03.lua", "Bảo rương 3"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj01.lua", "Bảo rương 1"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj02.lua", "Bảo rương 2"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj03.lua", "Bảo rương 3"),
     ];
     for (script, expected) in chests {
         assert_eq!(crate::listen::world_data::wudang_quest_obj_name(script), Some(expected));
     }
     let herbs = [
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj04.lua", "Đương Quy"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj05.lua", "Hợp Hoan"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj06.lua", "Huyền Sâm"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj07.lua", "Phòng Kỷ"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj08.lua", "Chu Sa"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj04.lua", "Đương Quy"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj05.lua", "Hợp Hoan"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj06.lua", "Huyền Sâm"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj07.lua", "Phòng Kỷ"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj08.lua", "Chu Sa"),
     ];
     for (script, expected) in herbs {
         assert_eq!(crate::listen::world_data::wudang_quest_obj_name(script), Some(expected));
@@ -7802,7 +7802,7 @@ fn quest_tp_safe_landing_clears_walls_at_wudang_fumu_and_jiguan_cave() {
             193 * 512 + 256,
             "Võ Đang Sơn -> Phụ Mẫu Điện",
             true, // expect lgx > 1620 (courtyard)
-            "maps/trung_nguyen_nam_khu/vo_dang_phai/vo_dang_phai",
+            "maps/中原南区/武当派/武当派",
         ),
         (
             90,
@@ -7810,7 +7810,7 @@ fn quest_tp_safe_landing_clears_walls_at_wudang_fumu_and_jiguan_cave() {
             199 * 512 + 256,
             "Phục Ngưu Sơn Đông -> Kê Quán động",
             false, // expect lgx < 1620 (playable path)
-            "maps/trung_nguyen_nam_khu/phuc_nguu_son/phuc_nguu_son_dong",
+            "maps/中原南区/伏牛山/伏牛山东",
         ),
     ];
     let client_data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
@@ -7899,7 +7899,7 @@ fn quest_tp_wudang_lv60_blacksmith_yamen_and_three_chests_exact_landing() {
                 continue;
             }
             let vpath = format!("\\{}", rel.trim_start_matches('/').replace('/', "\\"));
-            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath)));
+            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
             trap_scripts.entry(id).or_insert(vpath);
         }
         (world.revive_positions, world.default_revive) = load_revive_positions(&root);

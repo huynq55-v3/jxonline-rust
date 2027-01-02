@@ -193,7 +193,7 @@ impl UiPointerState {
     }
 }
 
-/// Standard panel widths used by responsive layout math (`tieu_dia_do_tieu.ini` Width=130).
+/// Standard panel widths used by responsive layout math (`小地图_小.ini` Width=130).
 pub const MINIMAP_STRIP_W: f32 = 138.0; // 4px margin + 130px card + 4px pad
 pub const MINIMAP_GAP: f32 = 8.0;
 pub const MINIMAP_TOP: f32 = 4.0;

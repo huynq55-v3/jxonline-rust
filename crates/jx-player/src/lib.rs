@@ -1726,7 +1726,7 @@ pub const MAX_LEVEL: i32 = 200;
 /// `PLAYER_LEVEL_ADD_ATTRIBUTE`
 const ATTR_POINTS_PER_LEVEL: i32 = 5;
 /// Strength, dexterity, vitality and energy of a new character of each element
-/// (`DoClearPropCore` in `lo_nhan_ban_tang.lua`).
+/// (`DoClearPropCore` in `路人_叛僧.lua`).
 const BASE_STATS: [[i32; 4]; 5] = [[35, 25, 25, 15], [20, 35, 20, 25], [25, 25, 25, 25], [30, 20, 30, 20], [20, 15, 25, 40]];
 /// Task value whose four bytes are the stats that a stat reset keeps.
 pub const TASK_BONUS_STATS: i32 = 88;

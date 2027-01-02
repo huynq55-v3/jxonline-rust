@@ -4,14 +4,14 @@
 
 use super::*;
 
-const TONG_XIYAN: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_dong_tich_nhan.lua";
-const SHANLIHONG: &str = r"\script\tay_bac_bac_khu\con_lon_phai\khoai_hoat_lam_me_cung\obj\kiem_thap_klen_son_ly_hong.lua";
-const MONKEY_KING: &str = r"\script\tay_bac_bac_khu\con_lon_phai\khoai_hoat_lam_me_cung\npc\chien_dau_klen_kim_ti_hau_vuong.lua";
-const XUANJIZI: &str = r"\script\tay_bac_bac_khu\con_lon_phai\chinh_dien\npc\lo_nhan_tuyen_co_tu.lua";
+const TONG_XIYAN: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_童夕颜.lua";
+const SHANLIHONG: &str = r"\script\西北北区\昆仑派\快活林迷宫\obj\捡拾_klen_山里红.lua";
+const MONKEY_KING: &str = r"\script\西北北区\昆仑派\快活林迷宫\npc\战斗_klen_金丝猴王.lua";
+const XUANJIZI: &str = r"\script\西北北区\昆仑派\正殿\npc\路人_璇玑子.lua";
 const SHOPS: [(&str, i32); 3] = [
-    (r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\con_lon_mai_vu_khi.lua", 75),
-    (r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\con_lon_mai_trang_bi.lua", 76),
-    (r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\con_lon_mai_duoc_pham.lua", 77),
+    (r"\script\西北北区\昆仑派\昆仑派\npc\昆仑卖武器.lua", 75),
+    (r"\script\西北北区\昆仑派\昆仑派\npc\昆仑卖装备.lua", 76),
+    (r"\script\西北北区\昆仑派\昆仑派\npc\昆仑卖药品.lua", 77),
 ];
 
 fn outsider(tables: &PlayerTables, level: i32, wudang_byte: u8) -> ScriptPlayerView {

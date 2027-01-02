@@ -89,8 +89,8 @@ pub fn resolve_aura_spec<S: ScriptSource + ?Sized>(
 
     let mut attrs: HashMap<String, (i32, i32, i32)> = HashMap::new();
     let boosted_skills = stats.skills_with_equip_bonus(tables);
-    // Normalize script path separators so both `\script\skill\wudu\vo_hinh_co.lua`
-    // and `/script/skill/wudu/vo_hinh_co.lua` resolve consistently across platforms.
+    // Normalize script path separators so both `\script\skill\wudu\无形蛊.lua`
+    // and `/script/skill/wudu/无形蛊.lua` resolve consistently across platforms.
     for def in std::iter::once(Some(aura_def)).chain(std::iter::once(child_def)).flatten() {
         let norm_script = def.lvl_set_script.replace('/', "\\");
         let mut eval = jx_player::SkillDef::evaluate_skill_damage_with_passives_and_energy(

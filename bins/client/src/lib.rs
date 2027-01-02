@@ -7786,7 +7786,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn tianren_recruiter_hud_coord_resolves_walkable_path_in_ba_lang_huyen() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../data/client/maps/luong_ho_khu/ba_lang_huyen");
+            .join("../../data/client/maps/两湖区/巴陵县");
         if !dir.is_dir() {
             return;
         }

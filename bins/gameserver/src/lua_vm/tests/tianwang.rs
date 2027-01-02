@@ -4,14 +4,14 @@
 
 use super::*;
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\thien_vuong_tiep_dan_de_tu.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\天王接引弟子.lua";
 const SKILLS_TABLE: &str = r"\script\global\skills_table.lua";
-const TWNPC02: &str = r"\script\luong_ho_khu\thien_vuong_bang\tien_dien\npc\twnpc02\twnpc02.lua";
-const TWENEMY01: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_dao_son_dong\npc\twenemy01\twenemy01.lua";
-const TWNPC03: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc03\twnpc03.lua";
-const TWENEMY02_1: &str = r"\script\luong_ho_khu\vu_lang_son\bach_thuy_dong_me_cung\npc\twenemy02_1\twenemy02_1.lua";
-const TWENEMY02_2: &str = r"\script\luong_ho_khu\vu_lang_son\bach_thuy_dong_me_cung\npc\twenemy02_2\twenemy02_2.lua";
-const TWENEMY02_3: &str = r"\script\luong_ho_khu\vu_lang_son\bach_thuy_dong_me_cung\npc\twenemy02_3\twenemy02_3.lua";
+const TWNPC02: &str = r"\script\两湖区\天王帮\前殿\npc\twnpc02\twnpc02.lua";
+const TWENEMY01: &str = r"\script\两湖区\天王帮\天王岛山洞\npc\twenemy01\twenemy01.lua";
+const TWNPC03: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc03\twnpc03.lua";
+const TWENEMY02_1: &str = r"\script\两湖区\武陵山\白水洞迷宫\npc\twenemy02_1\twenemy02_1.lua";
+const TWENEMY02_2: &str = r"\script\两湖区\武陵山\白水洞迷宫\npc\twenemy02_2\twenemy02_2.lua";
+const TWENEMY02_3: &str = r"\script\两湖区\武陵山\白水洞迷宫\npc\twenemy02_3\twenemy02_3.lua";
 
 fn metal_player(tables: &PlayerTables, level: i32, world: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

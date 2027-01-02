@@ -363,7 +363,7 @@ lua_cb!(cb_set_task, |ctx, lib, l| {
 });
 
 // `LuaGetTempTaskValue` (`0x081303f0`): reads `lua_tonumber(L, lua_gettop(L))` (last arg).
-// Needed because `nguyet_lao.lua` calls `OtherPlayer(His_ID, GetTaskTemp, 0, 5)` -> `GetTaskTemp(0, 5)`.
+// Needed because `月老.lua` calls `OtherPlayer(His_ID, GetTaskTemp, 0, 5)` -> `GetTaskTemp(0, 5)`.
 lua_cb!(cb_get_task_temp, |ctx, lib, l| {
     let Some(p) = ctx.cur_player(l) else {
         (lib.pushinteger)(l, 0);

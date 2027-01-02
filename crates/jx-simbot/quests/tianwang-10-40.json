@@ -9,7 +9,7 @@
       "lacks": [],
       "action": {
         "kind": "goto_npc",
-        "script": "thien_vuong_tiep_dan_de_tu.lua",
+        "script": "天王接引弟子.lua",
         "choose": [
           "label:Tán gẫu",
           "select",
@@ -177,7 +177,7 @@
       "lacks": [],
       "action": {
         "kind": "goto_npc",
-        "script": "ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua",
+        "script": "巴陵县_药店老板对话.lua",
         "choose": [
           "L40_tw_talk2"
         ]
@@ -271,7 +271,7 @@
       ],
       "action": {
         "kind": "goto_npc",
-        "script": "ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua",
+        "script": "巴陵县_杂货店老板对话.lua",
         "choose": [
           "label:Có bán hạt sen không?",
           "yes1",

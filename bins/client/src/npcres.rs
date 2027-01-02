@@ -1,10 +1,10 @@
 //! NPC template -> animated sprite & starter-village player (`男主角`) appearance.
 //!
-//! Ordinary NPCs: `NpcS.txt` -> `NpcResType` + `StandFrame` -> `nhan_vat_loai_hinh.txt` ->
-//! `pho_thong_npc_tu_nguyen.txt` + `pho_thong_npc_tu_nguyen_tin_tuc.txt`.
-//! Starter player: `BaseValue.ini` + `HelmRes.txt`/`ArmorRes.txt` + `nhan_vat_loai_hinh.txt` (`男主角`)
-//! -> part tables (`头部`, `发型`, `肩膀`, `躯体`, `左手`, `右手`), `chu_giac_dong_tac_am_anh_doi_ung_bieu.txt`,
-//! and `nam_chu_giac_thiep_do_thuan_tu_bieu.txt`.
+//! Ordinary NPCs: `NpcS.txt` -> `NpcResType` + `StandFrame` -> `人物类型.txt` ->
+//! `普通npc资源.txt` + `普通npc资源信息.txt`.
+//! Starter player: `BaseValue.ini` + `HelmRes.txt`/`ArmorRes.txt` + `人物类型.txt` (`男主角`)
+//! -> part tables (`头部`, `发型`, `肩膀`, `躯体`, `左手`, `右手`), `主角动作阴影对应表.txt`,
+//! and `男主角贴图顺序表.txt`.
 
 use std::collections::HashMap;
 
@@ -82,21 +82,21 @@ impl NpcTables {
                 }
             }
         }
-        if let Some(types) = files.text("settings/npcres/nhan_vat_loai_hinh.txt") {
+        if let Some(types) = files.text("settings/npcres/人物类型.txt") {
             for row in rows(&types).iter().skip(1) {
                 if row.len() > 2 && (row[1] == "普通npc" || row[1].eq_ignore_ascii_case("NormalNpc")) {
                     t.folders.insert(row[0].clone(), row[2].clone());
                 }
             }
         }
-        if let Some(res) = files.text("settings/npcres/pho_thong_npc_tu_nguyen.txt") {
+        if let Some(res) = files.text("settings/npcres/普通npc资源.txt") {
             for row in rows(&res).into_iter().skip(1) {
                 if !row[0].is_empty() {
                     t.actions.insert(row[0].clone(), row);
                 }
             }
         }
-        if let Some(info) = files.text("settings/npcres/pho_thong_npc_tu_nguyen_tin_tuc.txt") {
+        if let Some(info) = files.text("settings/npcres/普通npc资源信息.txt") {
             for row in rows(&info).into_iter().skip(1) {
                 if !row[0].is_empty() {
                     t.info.insert(row[0].clone(), row);
@@ -120,7 +120,7 @@ impl NpcTables {
         let res_type = self.res_type(template)?;
         let folder = self.folders.get(res_type)?;
         let row = self.actions.get(res_type)?;
-        // pho_thong_npc_tu_nguyen.txt columns: 1=战斗站立, 2=普通站立1, 3=普通站立2, 4=战斗行走, 5=普通行走, 8=受伤, 9=死亡, 10=攻击1, 11=攻击2
+        // 普通npc资源.txt columns: 1=战斗站立, 2=普通站立1, 3=普通站立2, 4=战斗行走, 5=普通行走, 8=受伤, 9=死亡, 10=攻击1, 11=攻击2
         let cols: &[usize] = match action {
             NpcAction::Stand => &[2, 1, 3],
             NpcAction::Walk => &[5, 4, 2, 1, 3],
@@ -171,7 +171,7 @@ pub enum PlayerAction {
     Dead,
 }
 
-/// Body part slot indices matching `nam_chu_giac_bo_kien_liet_bieu.txt` (`MAX_BODY_PART_SECT = 4`):
+/// Body part slot indices matching `男主角部件列表.txt` (`MAX_BODY_PART_SECT = 4`):
 /// 0=头部, 1=发型, 4=肩膀, 5=躯体, 6=左手, 7=右手, 8=左手武器, 9=右手武器,
 /// 12=马前(MA_HH), 13=马中(MA_HB), 14=马后(MA_HT).
 pub const PLAYER_PARTS: [u8; 11] = [0, 1, 4, 5, 6, 7, 8, 9, 12, 13, 14];
@@ -411,7 +411,7 @@ fn load_gender_res(
         g.part_tables.insert(part_id, equip_rows);
     }
 
-    if let Some(sh_txt) = files.text("settings/npcres/chu_giac_dong_tac_am_anh_doi_ung_bieu.txt") {
+    if let Some(sh_txt) = files.text("settings/npcres/主角动作阴影对应表.txt") {
         let sh_rows = rows(&sh_txt);
         if let (Some(hdr), Some(row)) = (
             sh_rows.first(),
@@ -595,7 +595,7 @@ impl PlayerRes {
         out.default_armor = lookup_change_res(&out.armor_res_tbl, 2, 18);
         out.default_weapon = lookup_change_res(&out.melee_res_tbl, 2, 0);
 
-        let Some(types_txt) = files.text("settings/npcres/nhan_vat_loai_hinh.txt") else {
+        let Some(types_txt) = files.text("settings/npcres/人物类型.txt") else {
             return out;
         };
         let types_rows = rows(&types_txt);

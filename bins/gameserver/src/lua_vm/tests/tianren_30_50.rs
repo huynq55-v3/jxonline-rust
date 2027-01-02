@@ -1,27 +1,27 @@
 //! #571: chạy script nhiệm vụ thật; chỉ đặt checkpoint ở đầu mỗi hành trình.
 use super::*;
 
-const TR03: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\npc\trnpc03\trnpc03.lua";
-const TR05: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\trnpc05\trnpc05.lua";
-const TR06: &str = r"\script\tay_bac_nam_khu\tan_lang\tan_lang\npc\trnpc06\trnpc06.lua";
-const TR07: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\trnpc07\trnpc07.lua";
-const TR08: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\trnpc08\trnpc08.lua";
+const TR03: &str = r"\script\中原北区\天忍教\天忍教室外\npc\trnpc03\trnpc03.lua";
+const TR05: &str = r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc05\trnpc05.lua";
+const TR06: &str = r"\script\西北南区\秦陵\秦陵\npc\trnpc06\trnpc06.lua";
+const TR07: &str = r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc07\trnpc07.lua";
+const TR08: &str = r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc08\trnpc08.lua";
 const GEM: [&str; 3] = [
-    r"\script\tay_bac_nam_khu\tan_lang\tan_thuy_hoang_lang_dia_ha_tang_1\npc\trenemy03_1\trenemy03_1.lua",
-    r"\script\tay_bac_nam_khu\tan_lang\tan_thuy_hoang_lang_dia_ha_tang_1\npc\trenemy03_2\trenemy03_2.lua",
-    r"\script\tay_bac_nam_khu\tan_lang\tan_thuy_hoang_lang_dia_ha_tang_1\npc\trenemy03_3\trenemy03_3.lua",
+    r"\script\西北南区\秦陵\秦始皇陵地下一层\npc\trenemy03_1\trenemy03_1.lua",
+    r"\script\西北南区\秦陵\秦始皇陵地下一层\npc\trenemy03_2\trenemy03_2.lua",
+    r"\script\西北南区\秦陵\秦始皇陵地下一层\npc\trenemy03_3\trenemy03_3.lua",
 ];
-const DECOY: &str = r"\script\tay_bac_nam_khu\kiem_cac_tay_bac\toa_van_dong_me_cung\npc\trenemy04_1\trenemy04_1.lua";
-const TARGET: &str = r"\script\tay_bac_nam_khu\kiem_cac_tay_bac\toa_van_dong_me_cung\npc\trenemy04_2\trenemy04_2.lua";
+const DECOY: &str = r"\script\西北南区\剑阁西北\锁云洞迷宫\npc\trenemy04_1\trenemy04_1.lua";
+const TARGET: &str = r"\script\西北南区\剑阁西北\锁云洞迷宫\npc\trenemy04_2\trenemy04_2.lua";
 const GUARD: [&str; 3] = [
-    r"\script\trung_nguyen_bac_khu\bien_kinh\thiet_thap_me_cung_1\npc\trenemy05_1\trenemy05_1.lua",
-    r"\script\trung_nguyen_bac_khu\bien_kinh\thiet_thap_me_cung_2\npc\trenemy05_2\trenemy05_2.lua",
-    r"\script\trung_nguyen_bac_khu\bien_kinh\thiet_thap_me_cung_3\npc\trenemy05_3\trenemy05_3.lua",
+    r"\script\中原北区\汴京\铁塔迷宫1\npc\trenemy05_1\trenemy05_1.lua",
+    r"\script\中原北区\汴京\铁塔迷宫2\npc\trenemy05_2\trenemy05_2.lua",
+    r"\script\中原北区\汴京\铁塔迷宫3\npc\trenemy05_3\trenemy05_3.lua",
 ];
 const CHEST: [&str; 3] = [
-    r"\script\trung_nguyen_bac_khu\bien_kinh\thiet_thap_me_cung_1\obj\trobj01.lua",
-    r"\script\trung_nguyen_bac_khu\bien_kinh\thiet_thap_me_cung_2\obj\trobj02.lua",
-    r"\script\trung_nguyen_bac_khu\bien_kinh\thiet_thap_me_cung_3\obj\trobj03.lua",
+    r"\script\中原北区\汴京\铁塔迷宫1\obj\trobj01.lua",
+    r"\script\中原北区\汴京\铁塔迷宫2\obj\trobj02.lua",
+    r"\script\中原北区\汴京\铁塔迷宫3\obj\trobj03.lua",
 ];
 
 fn player(tables: &PlayerTables, level: i32, checkpoint: i32) -> ScriptPlayerView {

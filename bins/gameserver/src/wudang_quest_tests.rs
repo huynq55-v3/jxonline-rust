@@ -4,67 +4,67 @@
 
 use crate::quest_walk::{data, QuestMaps, Walk};
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\vo_dang_tiep_dan_de_tu.lua";
-const QINGFENG: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\npc\wdnpc01\wdnpc01.lua";
-const MASTER: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\tu_tieu_dai_dien\npc\wdnpc02\wdnpc02.lua";
-const YE: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\npc\wdnpc03\wdnpc03.lua";
-const YAO: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\phu_mau_dien\npc\wdnpc04\wdnpc04.lua";
-const XU: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\thap_phuong_dien\npc\wdnpc05\wdnpc05.lua";
-const ZHOU: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\npc\wdnpc06\wdnpc06.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\武当接引弟子.lua";
+const QINGFENG: &str = r"\script\中原南区\武当派\武当派\npc\wdnpc01\wdnpc01.lua";
+const MASTER: &str = r"\script\中原南区\武当派\紫霄大殿\npc\wdnpc02\wdnpc02.lua";
+const YE: &str = r"\script\中原南区\武当派\武当派\npc\wdnpc03\wdnpc03.lua";
+const YAO: &str = r"\script\中原南区\武当派\父母殿\npc\wdnpc04\wdnpc04.lua";
+const XU: &str = r"\script\中原南区\武当派\十方殿\npc\wdnpc05\wdnpc05.lua";
+const ZHOU: &str = r"\script\中原南区\武当派\武当派\npc\wdnpc06\wdnpc06.lua";
 /// Chu Vân Tuyền opens with a menu. This is its only quest option.
 const ZHOU_TALK: &str = "#g_DailogBack(1)";
-const SHAN: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\long_ho_dien\npc\wdnpc08\wdnpc08.lua";
-const LI: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\npc\lo_nhan_ly_thien_muc.lua";
-const XU_SON: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\thap_phuong_dien\npc\lo_nhan_tu_trung_nguyen.lua";
+const SHAN: &str = r"\script\中原南区\武当派\龙虎殿\npc\wdnpc08\wdnpc08.lua";
+const LI: &str = r"\script\中原南区\武当派\武当派\npc\路人_李天目.lua";
+const XU_SON: &str = r"\script\中原南区\武当派\十方殿\npc\路人_徐中原.lua";
 /// The way out of the well is an object, not a trap.
-const WELL_EXIT: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\tinh_de_me_cung\trap\tinh_de_me_cung_to_vo_dang_phai.lua";
-const WELL_FOE: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\tinh_de_me_cung\npc\wdenemy01\wdenemy01.lua";
-const RED_WOLF: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\hoa_lang_dong_me_cung\npc\wdenemy02_1\wdenemy02_1.lua";
-const WILD_WOLF: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\hoa_lang_dong_me_cung\npc\wdenemy02_2\wdenemy02_2.lua";
-const GROCER: &str = r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\npc\tuong_duong_tap_hoa_diem_lao_ban_doi_thoai.lua";
-const HERB_FOE: &str = r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\npc\wdenemy03\wdenemy03.lua";
-const HERB_TIMER: &str = r"\script\trung_nguyen_nam_khu\vo_dang_phai\thap_phuong_dien\npc\wd_ontime.lua";
-const RUNNIANG: &str = r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdnpc07\wdnpc07.lua";
+const WELL_EXIT: &str = r"\script\中原南区\武当派\井底迷宫\trap\井底迷宫to武当派.lua";
+const WELL_FOE: &str = r"\script\中原南区\武当派\井底迷宫\npc\wdenemy01\wdenemy01.lua";
+const RED_WOLF: &str = r"\script\中原南区\武当派\火狼洞迷宫\npc\wdenemy02_1\wdenemy02_1.lua";
+const WILD_WOLF: &str = r"\script\中原南区\武当派\火狼洞迷宫\npc\wdenemy02_2\wdenemy02_2.lua";
+const GROCER: &str = r"\script\中原南区\襄阳\襄阳\npc\襄阳_杂货店老板对话.lua";
+const HERB_FOE: &str = r"\script\中原南区\伏牛山\伏牛山东\npc\wdenemy03\wdenemy03.lua";
+const HERB_TIMER: &str = r"\script\中原南区\武当派\十方殿\npc\wd_ontime.lua";
+const RUNNIANG: &str = r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdnpc07\wdnpc07.lua";
 const TIGERS: [&str; 5] = [
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdenemy04_1\wdenemy04_1.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdenemy04_2\wdenemy04_2.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdenemy04_3\wdenemy04_3.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdenemy04_4\wdenemy04_4.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdenemy04_5\wdenemy04_5.lua",
+    r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdenemy04_1\wdenemy04_1.lua",
+    r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdenemy04_2\wdenemy04_2.lua",
+    r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdenemy04_3\wdenemy04_3.lua",
+    r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdenemy04_4\wdenemy04_4.lua",
+    r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdenemy04_5\wdenemy04_5.lua",
 ];
-const CAVE_FOE: &str = r"\script\trung_nguyen_nam_khu\phuc_nguu_son\ke_quan_dong_me_cung\npc\wdenemy04_6\wdenemy04_6.lua";
-const BANDIT: &str = r"\script\trung_nguyen_bac_khu\phuc_nguu_son\thien_tam_dong_me_cung\npc\wdenemy05\wdenemy05.lua";
-const DENG: &str = r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\npc\tuong_duong_lo_nhan_8_dang_gia_tau_tu_doi_thoai.lua";
+const CAVE_FOE: &str = r"\script\中原南区\伏牛山\鸡冠洞迷宫\npc\wdenemy04_6\wdenemy04_6.lua";
+const BANDIT: &str = r"\script\中原北区\伏牛山\天心洞迷宫\npc\wdenemy05\wdenemy05.lua";
+const DENG: &str = r"\script\中原南区\襄阳\襄阳\npc\襄阳_路人8邓家嫂子对话.lua";
 const CHESTS: [&str; 3] = [
-    r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj01.lua",
-    r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj02.lua",
-    r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj03.lua",
+    r"\script\中原南区\武当派\武当派\obj\wdobj01.lua",
+    r"\script\中原南区\武当派\武当派\obj\wdobj02.lua",
+    r"\script\中原南区\武当派\武当派\obj\wdobj03.lua",
 ];
-const APOTHECARY: &str = r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\npc\tuong_duong_duoc_diem_lao_ban_doi_thoai.lua";
-const SMITH: &str = r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\npc\tuong_duong_thiet_tuong_doi_thoai.lua";
+const APOTHECARY: &str = r"\script\中原南区\襄阳\襄阳\npc\襄阳_药店老板对话.lua";
+const SMITH: &str = r"\script\中原南区\襄阳\襄阳\npc\襄阳_铁匠对话.lua";
 const HERBS: [&str; 5] = [
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj04.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj05.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj06.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj07.lua",
-    r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj08.lua",
+    r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj04.lua",
+    r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj05.lua",
+    r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj06.lua",
+    r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj07.lua",
+    r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj08.lua",
 ];
 const ORES: [&str; 3] = [
-    r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\obj\wdobj09.lua",
-    r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\obj\wdobj10.lua",
-    r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\obj\wdobj11.lua",
+    r"\script\中原南区\襄阳\襄阳\obj\wdobj09.lua",
+    r"\script\中原南区\襄阳\襄阳\obj\wdobj10.lua",
+    r"\script\中原南区\襄阳\襄阳\obj\wdobj11.lua",
 ];
 const GUARDS: [&str; 2] = [
-    r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\npc\tuong_duong_nha_mon_ve_binh_1_doi_thoai.lua",
-    r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong\npc\tuong_duong_nha_mon_ve_binh_2_doi_thoai.lua",
+    r"\script\中原南区\襄阳\襄阳\npc\襄阳_衙门卫兵1对话.lua",
+    r"\script\中原南区\襄阳\襄阳\npc\襄阳_衙门卫兵2对话.lua",
 ];
-const GENERAL: &str = r"\script\trung_nguyen_nam_khu\tuong_duong\tuong_duong_thanh_nha_mon_bi_dao\npc\wdenemy06\wdenemy06.lua";
+const GENERAL: &str = r"\script\中原南区\襄阳\襄阳城衙门秘道\npc\wdenemy06\wdenemy06.lua";
 const CAVE_GATES: [&str; 3] = [
-    r"\script\trung_nguyen_bac_khu\phuc_nguu_son\phuc_nguu_son_tay\trap\phuc_nguu_son_tay_1_to_thien_tam_dong_1.lua",
-    r"\script\trung_nguyen_bac_khu\phuc_nguu_son\phuc_nguu_son_tay\trap\phuc_nguu_son_tay_2_to_thien_tam_dong_2.lua",
-    r"\script\trung_nguyen_bac_khu\phuc_nguu_son\phuc_nguu_son_tay\trap\phuc_nguu_son_tay_3_to_thien_tam_dong_3.lua",
+    r"\script\中原北区\伏牛山\伏牛山西\trap\伏牛山西1to天心洞1.lua",
+    r"\script\中原北区\伏牛山\伏牛山西\trap\伏牛山西2to天心洞2.lua",
+    r"\script\中原北区\伏牛山\伏牛山西\trap\伏牛山西3to天心洞3.lua",
 ];
-const LEI_JUE: &str = r"\script\trung_nguyen_nam_khu\phuc_nguu_son\chu_van_tuyen_cu_so\npc\chien_dau_loi_quyet.lua";
+const LEI_JUE: &str = r"\script\中原南区\伏牛山\周云泉居所\npc\战斗_雷决.lua";
 
 const SKILLS: [u16; 17] =
     [153, 155, 152, 151, 159, 164, 158, 160, 157, 165, 166, 267, 365, 368, 716, 1078, 1079];

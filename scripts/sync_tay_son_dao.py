@@ -2,12 +2,12 @@
 """Kiểm tra/đồng bộ Tây Sơn đảo (342) theo phạm vi SHXT 2005 (#380).
 
 Lưu ý phạm vi:
-- Chỉ mở map 342 (Tây Sơn đảo, `giang_nam_khu/tay_son_du` / `江南区/西山屿`).
+- Chỉ mở map 342 (Tây Sơn đảo, `江南区/西山屿` / `江南区/西山屿`).
 - KHÔNG mở map 343 (Mật thất Hoành Sơn) vì 22 file `*_region_s.dat` đều trống
   (0 NPC, 0 quái, 0 trap, 0 obj) và không có lối vào/ra thời SHXT.
 - Báo rõ nguồn dữ liệu lấy từ server 6.0 (không có trong client SHXT 2006):
   * 748 file `*_region_s.dat` của map 342.
-  * `script/giang_nam_khu/kim_son_dao/*` (`boatman.lua`, `npc_tiejiang.lua`,
+  * `script/江南区/金山岛/*` (`boatman.lua`, `npc_tiejiang.lua`,
     `npc_yaofan.lua`, `box.lua`, `changestate1.lua`, `changestate2.lua`).
   * `settings/droprate/goldennpc/goldendroprate_jinshandao.ini` (tắt mục hậu SHXT `[144] 6,1,1672`).
 
@@ -29,15 +29,15 @@ BOM = b"\xef\xbb\xbf"
 MAP_ID = 342
 
 MAP_CLIENT_CANDIDATES = (
-    "maps/giang_nam_khu/tay_son_du",
+    "maps/江南区/西山屿",
     "maps/江南区/西山屿",
 )
 MAP_SERVER_CANDIDATES = (
-    "maps/giang_nam_khu/tay_son_du",
+    "maps/江南区/西山屿",
     "maps/江南区/西山屿",
 )
 ISLAND_SCRIPT_CANDIDATES = (
-    "script/giang_nam_khu/kim_son_dao",
+    "script/江南区/金山岛",
     "script/江南区/金山岛",
 )
 REQUIRED_ISLAND_SCRIPTS = (
@@ -49,7 +49,7 @@ REQUIRED_ISLAND_SCRIPTS = (
     "trap/changestate2.lua",
 )
 ENTRANCE_SCRIPT_DIRS = (
-    "script/giang_nam_khu/tay_son_thon/npc",
+    "script/江南区/西山村/npc",
     "script/江南区/西山村/npc",
 )
 GOLDEN_DROPRATE_REL = "settings/droprate/goldennpc/goldendroprate_jinshandao.ini"
@@ -462,7 +462,7 @@ def check_or_apply(data_root: Path, apply: bool) -> list[str]:
     )
     print(
         "Nguồn server 6.0 đang dùng cho map 342: "
-        "748 file *_region_s.dat, script/giang_nam_khu/kim_son_dao/*, "
+        "748 file *_region_s.dat, script/江南区/金山岛/*, "
         f"{GOLDEN_DROPRATE_REL} (đã tắt 6,1,1672)."
     )
     for item in updated:

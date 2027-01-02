@@ -2,19 +2,19 @@ use std::collections::HashMap;
 
 use super::*;
 
-const DO_DI: &str = r"\script\giang_nam_khu\ngu_doc_giao\xich_yet_trai\npc\lo_nhan_do_di.lua";
+const DO_DI: &str = r"\script\江南区\五毒教\赤蝎寨\npc\路人_屠异.lua";
 const VAN_BAT_TA: &str =
-    r"\script\giang_nam_khu\ngu_doc_giao\kim_xa_trai\npc\lo_nhan_van_bat_ta.lua";
+    r"\script\江南区\五毒教\金蛇寨\npc\路人_云不邪.lua";
 const THANG_BAT: &str =
-    r"\script\giang_nam_khu\ngu_doc_giao\thanh_ngo_trai\npc\lo_nhan_thang_bat.lua";
-const BAN_TAC: &str = r"\script\giang_nam_khu\vu_di_son\vu_di_son\npc\chien_dau_wul30_ban_tac.lua";
+    r"\script\江南区\五毒教\青蜈寨\npc\路人_汤弼.lua";
+const BAN_TAC: &str = r"\script\江南区\武夷山\武夷山\npc\战斗_wul30_叛贼.lua";
 const BAN_TAC_DAU_MUC: &str =
-    r"\script\giang_nam_khu\vu_di_son\vu_di_son\npc\chien_dau_wul30_ban_tac_dau_muc.lua";
-const MANG_XA: &str = r"\script\giang_nam_khu\ngu_doc_giao\ngu_doc_giao\npc\chien_dau_wul40_nhan_kinh_vuong_mang_xa.lua";
+    r"\script\江南区\武夷山\武夷山\npc\战斗_wul30_叛贼头目.lua";
+const MANG_XA: &str = r"\script\江南区\五毒教\五毒教\npc\战斗_wul40_眼镜王蟒蛇.lua";
 const LUU_KHAU: &str =
-    r"\script\giang_nam_khu\vu_di_son\ngoc_hoa_dong_me_cung\npc\chien_dau_wul50_luu_khau.lua";
+    r"\script\江南区\武夷山\玉华洞迷宫\npc\战斗_wul50_流寇.lua";
 const CUONG_DAO: &str =
-    r"\script\giang_nam_khu\la_tieu_son\nghiet_long_dong_me_cung\npc\chien_dau_wul50_cuong_dao.lua";
+    r"\script\江南区\罗霄山\孽龙洞迷宫\npc\战斗_wul50_强盗.lua";
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
@@ -107,7 +107,7 @@ fn wudu_650_level_30_to_50_real_scripts() {
     }
     assert_eq!(player.stats.quest_item_count(143), 0);
     // The authentic Hành tẩu merchant sells the prerequisite for 200 silver.
-    const MERCHANT: &str = "script/trung_nguyen_nam_khu/dao_huong_thon/npc/dao_huong_thon_hanh_cuoc_thuong_nhan_doi_thoai.lua";
+    const MERCHANT: &str = "script/中原南区/稻香村/npc/稻香村_行脚商人对话.lua";
     player.stats.cash = 199;
     call(&mut player, MERCHANT, "main");
     call(&mut player, MERCHANT, "yes");

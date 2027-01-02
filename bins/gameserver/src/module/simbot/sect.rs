@@ -6,12 +6,9 @@ use super::quest::{script_of, Step, Talker};
 use crate::listen::{ActiveDialog, Role};
 
 fn script_matches(path: &str, name: &str) -> bool {
-    let norm_path = jx_data::ten_file::to_new(path);
-    let norm_name = jx_data::ten_file::to_new(name);
-    norm_path
-        .rsplit(['/', '\\'])
+    path.rsplit(['/', '\\'])
         .next()
-        .is_some_and(|s| s.eq_ignore_ascii_case(&norm_name))
+        .is_some_and(|s| s.eq_ignore_ascii_case(name))
 }
 
 pub fn matches_any(path: &str, names: &[String]) -> bool {

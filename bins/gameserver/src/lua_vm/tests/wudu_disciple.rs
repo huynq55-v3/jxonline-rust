@@ -1,17 +1,17 @@
 use super::*;
 
 const START: &str =
-    "script/giang_nam_khu/ngu_doc_giao/ngu_doc_giao/npc/lo_nhan_ngu_doc_de_tu_1.lua";
+    "script/江南区/五毒教/五毒教/npc/路人_五毒弟子1.lua";
 const FINISH: &str =
-    "script/giang_nam_khu/ngu_doc_giao/nhap_mon_me_cung/npc/lo_nhan_ngu_doc_de_tu_2.lua";
+    "script/江南区/五毒教/入门迷宫/npc/路人_五毒弟子2.lua";
 const MOBS: [&str; 5] = [
-    "script/giang_nam_khu/ngu_doc_giao/nhap_mon_me_cung/npc/chien_dau_wuen_01_doc_xa.lua",
-    "script/giang_nam_khu/ngu_doc_giao/nhap_mon_me_cung/npc/chien_dau_wuen_02_doc_hat.lua",
-    "script/giang_nam_khu/ngu_doc_giao/nhap_mon_me_cung/npc/chien_dau_wuen_03_tri_chu.lua",
-    "script/giang_nam_khu/ngu_doc_giao/nhap_mon_me_cung/npc/chien_dau_wuen_04_thiem_thu.lua",
-    "script/giang_nam_khu/ngu_doc_giao/nhap_mon_me_cung/npc/chien_dau_wuen_05_ngo_cong.lua",
+    "script/江南区/五毒教/入门迷宫/npc/战斗_wuen_01毒蛇.lua",
+    "script/江南区/五毒教/入门迷宫/npc/战斗_wuen_02毒蝎.lua",
+    "script/江南区/五毒教/入门迷宫/npc/战斗_wuen_03蜘蛛.lua",
+    "script/江南区/五毒教/入门迷宫/npc/战斗_wuen_04蟾蜍.lua",
+    "script/江南区/五毒教/入门迷宫/npc/战斗_wuen_05蜈蚣.lua",
 ];
-const TANGMEN: &str = "script/tay_nam_bac_khu/duong_mon/duong_mon/npc/tmnpc01/tmnpc01.lua";
+const TANGMEN: &str = "script/西南北区/唐门/唐门/npc/tmnpc01/tmnpc01.lua";
 const ITEMS: [u16; 5] = [227, 223, 224, 225, 226];
 
 fn player(tables: &PlayerTables, level: i32, task: i32) -> ScriptPlayerView {

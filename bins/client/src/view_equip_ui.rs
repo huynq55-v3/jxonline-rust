@@ -1,4 +1,4 @@
-//! View-other-player equipment window (`data/client/ui/ui3/khan_doi_phuong_ngoan_gia_trang_bi.ini`).
+//! View-other-player equipment window (`data/client/ui/ui3/看对方玩家装备.ini`).
 //!
 //! Reference consumer of `bins/client/src/ui_kit/` (`UiWindow`, `SprButton`, `ItemSlot`, `ItemIconCache`):
 //! - Window chrome, `[Close]` button, `UiSurface` occlusion, and `Esc` closing are handled by `ui_kit::window` + `ui_kit::button`.
@@ -40,12 +40,12 @@ pub const SLOT_SECTIONS: [&str; EQUIP_SLOT_COUNT] = [
 ];
 
 pub const VIEW_EQUIP_WINDOW_ID: &str = "view_equip";
-pub const MALE_BG_SPR: &str = r"\spr\ui3\trang_thai_du_trang_bi\khan_doi_phuong_trang_bi-nam.spr";
-pub const FEMALE_BG_SPR: &str = r"\spr\ui3\trang_thai_du_trang_bi\khan_doi_phuong_trang_bi-nu.spr";
-pub const CLOSE_BTN_SPR: &str = r"\spr\ui3\ky_nang\ky_nang-quan_be.spr";
+pub const MALE_BG_SPR: &str = r"\spr\ui3\状态与装备\看对方装备－男.spr";
+pub const FEMALE_BG_SPR: &str = r"\spr\ui3\状态与装备\看对方装备－女.spr";
+pub const CLOSE_BTN_SPR: &str = r"\spr\ui3\技能\技能－关闭.spr";
 
-const LAYOUT_INI_NAME: &str = "khan_doi_phuong_ngoan_gia_trang_bi";
-const LAYOUT_INI_PATH: &str = r"\ui\ui3\khan_doi_phuong_ngoan_gia_trang_bi.ini";
+const LAYOUT_INI_NAME: &str = "看对方玩家装备";
+const LAYOUT_INI_PATH: &str = r"\ui\ui3\看对方玩家装备.ini";
 
 #[derive(Clone, Debug, Default)]
 pub struct ViewEquipLayout {
@@ -518,7 +518,7 @@ mod tests {
     fn loads_shxt_view_equip_layout_and_spr_files() {
         let client_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         let text = std::fs::read_to_string(
-            client_dir.join("ui/ui3/khan_doi_phuong_ngoan_gia_trang_bi.ini"),
+            client_dir.join("ui/ui3/看对方玩家装备.ini"),
         )
         .expect("view equip ini");
         let layout = ViewEquipLayout::parse(&text);
@@ -537,9 +537,9 @@ mod tests {
         assert!(layout.close_rect.w > 0.0);
 
         for rel in [
-            "spr/ui3/trang_thai_du_trang_bi/khan_doi_phuong_trang_bi-nam.spr",
-            "spr/ui3/trang_thai_du_trang_bi/khan_doi_phuong_trang_bi-nu.spr",
-            "spr/ui3/ky_nang/ky_nang-quan_be.spr",
+            "spr/ui3/状态与装备/看对方装备－男.spr",
+            "spr/ui3/状态与装备/看对方装备－女.spr",
+            "spr/ui3/技能/技能－关闭.spr",
         ] {
             let bytes = std::fs::read(client_dir.join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"));
             let spr = jx_spr::decode(&bytes).unwrap_or_else(|e| panic!("decode {rel}: {e:?}"));

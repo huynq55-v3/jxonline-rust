@@ -3,9 +3,9 @@ use std::path::Path;
 
 use super::*;
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\ngu_doc_tiep_dan_de_tu.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\五毒接引弟子.lua";
 const MASTER: &str =
-    r"\script\giang_nam_khu\ngu_doc_giao\tong_trai\npc\lo_nhan_giao_chu_hac_dien_lang_quan.lua";
+    r"\script\江南区\五毒教\总寨\npc\路人_教主黑面郎君.lua";
 
 fn has_region_files(dir: &Path, suffix: &str) -> bool {
     std::fs::read_dir(dir)
@@ -134,7 +134,7 @@ fn wudu_649_manifest_maps_load() {
         assert_eq!(slots.len(), 1, "WorldSet map {id} phải đăng ký đúng 1 lần");
         assert_eq!(
             slots[0].folder.replace('\\', "/"),
-            jx_data::ten_file::to_new(folder.as_str().unwrap())
+            folder.as_str().unwrap()
         );
         assert!(
             matches!(slots[0].state, crate::world::WorldState::Loaded { .. }),
@@ -172,26 +172,23 @@ fn wudu_649_manifest_maps_load() {
         let text = root.read_text(path).unwrap();
         if let Some(target) = crate::region::parse_newworld_target(&text) {
             let vpath = format!("\\{}", path.replace('/', "\\"));
-            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(
-                &jx_data::ten_file::to_original(&vpath),
-            ));
+            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
             targets.insert(id, target);
         }
     };
 
     for path in manifest["scripts"].as_array().unwrap() {
-        let orig = path.as_str().unwrap();
-        let new_path = jx_data::ten_file::to_new(orig);
-        assert!(root.exists(&new_path), "thiếu {new_path}");
-        if new_path.contains("/trap/") {
-            register_trap(&new_path);
+        let path = path.as_str().unwrap();
+        assert!(root.exists(path), "thiếu {path}");
+        if path.contains("/trap/") {
+            register_trap(path);
         }
     }
     // Các trap chiều đi từ Long Tuyền Thôn (174) tới Ngũ Độc / Vũ Di Sơn / Nhạn Đãng Sơn.
     for path in [
-        "script/giang_nam_khu/long_tuyen_thon/trap/long_tuyen_thon_to_ngu_doc_giao.lua",
-        "script/giang_nam_khu/long_tuyen_thon/trap/long_tuyen_thon_to_vu_di_son.lua",
-        "script/giang_nam_khu/long_tuyen_thon/trap/long_tuyen_thon_to_nhan_dang_son.lua",
+        "script/江南区/龙泉村/trap/龙泉村to五毒教.lua",
+        "script/江南区/龙泉村/trap/龙泉村to武夷山.lua",
+        "script/江南区/龙泉村/trap/龙泉村to雁荡山.lua",
     ] {
         assert!(root.exists(path), "thiếu {path}");
         register_trap(path);
@@ -229,41 +226,41 @@ fn wudu_649_manifest_maps_load() {
         "map 234 thiếu trap rời về 185"
     );
     let van_bat_ta = root
-        .read_text("script/giang_nam_khu/ngu_doc_giao/kim_xa_trai/npc/lo_nhan_van_bat_ta.lua")
+        .read_text("script/江南区/五毒教/金蛇寨/npc/路人_云不邪.lua")
         .unwrap();
     assert!(
         van_bat_ta.contains("NewWorld(234"),
-        "lo_nhan_van_bat_ta.lua không gọi NewWorld(234)"
+        "路人_云不邪.lua không gọi NewWorld(234)"
     );
 
     // Kiểm tra mọi NPC và quái của chuỗi Ngũ Độc đều có mặt trên đúng map và nằm trong vùng đã nạp.
     for (id, suffix) in [
-        (183, "ngu_doc_mai_vu_khi.lua"),
-        (183, "ngu_doc_mai_duoc_pham.lua"),
-        (183, "ngu_doc_mai_trang_bi.lua"),
-        (183, "ngu_doc_bang_tro_npc.lua"),
-        (183, "chien_dau_wul40_nhan_kinh_vuong_mang_xa.lua"),
-        (183, "lo_nhan_ngu_doc_de_tu_1.lua"),
-        (184, "lo_nhan_do_di.lua"),
-        (185, "lo_nhan_van_bat_ta.lua"),
-        (186, "lo_nhan_tang_chau.lua"),
-        (187, "lo_nhan_thang_bat.lua"),
-        (188, "lo_nhan_bach_oanh_oanh.lua"),
-        (189, "lo_nhan_giao_chu_hac_dien_lang_quan.lua"),
-        (190, "chien_dau_wuen_01_doc_xa.lua"),
-        (190, "chien_dau_wuen_02_doc_hat.lua"),
-        (190, "chien_dau_wuen_03_tri_chu.lua"),
-        (190, "chien_dau_wuen_04_thiem_thu.lua"),
-        (190, "chien_dau_wuen_05_ngo_cong.lua"),
-        (190, "lo_nhan_ngu_doc_de_tu_2.lua"),
-        (193, "chien_dau_wul30_ban_tac.lua"),
-        (193, "chien_dau_wul30_ban_tac_dau_muc.lua"),
-        (194, "chien_dau_wul50_luu_khau.lua"),
-        (182, "chien_dau_wul50_cuong_dao.lua"),
-        (195, "chien_dau_wul10_tri_chu.lua"),
-        (196, "chien_dau_wul60_nhan_dang_phai_1_dai_de_tu.lua"),
-        (196, "chien_dau_wul60_nhan_dang_phai_chuong_mon.lua"),
-        (234, "chien_dau_van_bat_ta.lua"),
+        (183, "五毒卖武器.lua"),
+        (183, "五毒卖药品.lua"),
+        (183, "五毒卖装备.lua"),
+        (183, "五毒帮助npc.lua"),
+        (183, "战斗_wul40_眼镜王蟒蛇.lua"),
+        (183, "路人_五毒弟子1.lua"),
+        (184, "路人_屠异.lua"),
+        (185, "路人_云不邪.lua"),
+        (186, "路人_桑珠.lua"),
+        (187, "路人_汤弼.lua"),
+        (188, "路人_白莹莹.lua"),
+        (189, "路人_教主黑面郎君.lua"),
+        (190, "战斗_wuen_01毒蛇.lua"),
+        (190, "战斗_wuen_02毒蝎.lua"),
+        (190, "战斗_wuen_03蜘蛛.lua"),
+        (190, "战斗_wuen_04蟾蜍.lua"),
+        (190, "战斗_wuen_05蜈蚣.lua"),
+        (190, "路人_五毒弟子2.lua"),
+        (193, "战斗_wul30_叛贼.lua"),
+        (193, "战斗_wul30_叛贼头目.lua"),
+        (194, "战斗_wul50_流寇.lua"),
+        (182, "战斗_wul50_强盗.lua"),
+        (195, "战斗_wul10_蜘蛛.lua"),
+        (196, "战斗_wul60_雁荡派1代弟子.lua"),
+        (196, "战斗_wul60_雁荡派掌门.lua"),
+        (234, "战斗_云不邪.lua"),
         (32, "tmnpc10.lua"),
     ] {
         let map = &maps[&id];
@@ -272,7 +269,7 @@ fn wudu_649_manifest_maps_load() {
             .iter()
             .map(|n| (&n.script, n.x, n.y))
             .chain(map.objs.iter().map(|o| (&o.script, o.x, o.y)))
-            .filter(|(s, _, _)| s.ends_with(suffix))
+            .filter(|(s, _, _)| s.to_ascii_lowercase().ends_with(suffix))
             .collect();
         assert!(!matches.is_empty(), "map {id} thiếu {suffix}");
         for (script, x, y) in matches {

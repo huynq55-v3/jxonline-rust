@@ -230,7 +230,7 @@ lua_cb!(cb_set_logout_rv, |ctx, lib, l| {
 lua_cb!(cb_set_death_script, |ctx, lib, l| {
     let script = arg_string(lib, l, 1);
     if let Some(slot) = ctx.cur_slot_mut(l) {
-        slot.view.stats.death_script = jx_data::ten_file::to_new(&script).replace('/', "\\");
+        slot.view.stats.death_script = script.replace('/', "\\");
     }
     0
 });

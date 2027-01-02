@@ -14,7 +14,7 @@ fn tangmen_manifest_maps_producers_and_two_way_traps() {
         let id: i32 = id.parse().unwrap();
         let slots: Vec<_> = worlds.iter().filter(|w| w.id == id).collect();
         assert_eq!(slots.len(), 1, "WorldSet map {id}");
-        assert_eq!(slots[0].folder.replace('\\', "/"), jx_data::ten_file::to_new(folder.as_str().unwrap()));
+        assert_eq!(slots[0].folder.replace('\\', "/"), folder.as_str().unwrap());
         assert!(matches!(slots[0].state, WorldState::Loaded { .. }), "map {id}: {:?}", slots[0].state);
         let map = load_map(&root, slots[0]).unwrap();
         assert!(!map.real_regions.is_empty(), "map {id}: thiếu vùng thực");
@@ -28,7 +28,7 @@ fn tangmen_manifest_maps_producers_and_two_way_traps() {
             let text = root.read_text(path).unwrap();
             if let Some(target) = parse_newworld_target(&text) {
                 let vpath = format!("\\{}", path.replace('/', "\\"));
-                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath))), target);
+                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath)), target);
             }
         }
     }

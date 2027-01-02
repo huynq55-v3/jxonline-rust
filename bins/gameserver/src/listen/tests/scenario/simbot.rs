@@ -387,7 +387,7 @@ fn cash_of(sc: &ScenarioWorld) -> i32 {
 fn bot_walks_through_an_exit_to_its_training_map() {
     // Nam Nhạc trấn, where the exit script of Ba Lăng huyện puts a player.
     let Some(mut sc) = traveller(&[53, 54], 20, 0) else { return };
-    let script = sc.world.root.lock().unwrap().read_text(r"\script\luong_ho_khu\ba_lang_huyen\trap\ba_lang_huyen_to_nam_nhac_tran.lua").unwrap();
+    let script = sc.world.root.lock().unwrap().read_text(r"\script\两湖区\巴陵县\trap\巴陵县to南岳镇.lua").unwrap();
     let args = script.split("NewWorld").nth(1).unwrap().split(['(', ')']).nth(1).unwrap().to_string();
     let to: Vec<i32> = args.split(',').map(|v| v.trim().parse().unwrap()).collect();
     assert_eq!(to[0], 54);
@@ -418,10 +418,10 @@ fn bot_walks_through_an_exit_to_its_training_map() {
         crate::module::simbot::lock_host(&sc.world).as_mut().unwrap().snapshot.bots[i].level = 20;
     }
 
-    let gates: Vec<(i32, i32)> = ["dong", "nam", "tay", "bac"]
+    let gates: Vec<(i32, i32)> = ["东", "南", "西", "北"]
         .iter()
         .flat_map(|side| {
-            let path = format!(r"\script\luong_ho_khu\ba_lang_huyen\trap\ba_lang_huyen_{side}_mon.lua");
+            let path = format!(r"\script\两湖区\巴陵县\trap\巴陵县{side}门.lua");
             let text = sc.world.root.lock().unwrap().read_text(&path).unwrap();
             text.lines().filter_map(parse_set_pos_args).map(|(x, y)| (x * 32, y * 32)).collect::<Vec<_>>()
         })
@@ -584,16 +584,16 @@ fn scenario_simbot_tianwang_route_669() {
     let paths: Vec<String> = manifest["scripts"].as_array().unwrap().iter()
         .filter_map(|v| v.as_str().map(str::to_owned)).collect();
     let maps = [
-        ("thien_vuong_tiep_dan_de_tu.lua", 11), ("twnpc02.lua", 60), ("twnpc03.lua", 59),
+        ("天王接引弟子.lua", 11), ("twnpc02.lua", 60), ("twnpc03.lua", 59),
         ("twnpc04.lua", 59), ("twnpc05.lua", 61), ("twnpc06.lua", 59),
         ("twnpc07.lua", 59), ("twnpc08.lua", 59),
-        ("ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua", 53), ("ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua", 53),
+        ("巴陵县_药店老板对话.lua", 53), ("巴陵县_杂货店老板对话.lua", 53),
     ];
     for (i, (name, map)) in maps.iter().enumerate() {
-        let path = paths.iter().find(|p| jx_data::ten_file::to_new(p).ends_with(name)).unwrap();
+        let path = paths.iter().find(|p| p.ends_with(name)).unwrap();
         let mut npc = test_npc(*map, 9000 + i as u32, 1000, 1000, name);
         npc.kind = 3;
-        npc.script = format!("\\\\{}", jx_data::ten_file::to_new(path).replace('/', "\\"));
+        npc.script = format!("\\\\{}", path.replace('/', "\\"));
         sc.world.npcs.lock().unwrap().push(npc);
     }
     let plan = tianwang().unwrap();

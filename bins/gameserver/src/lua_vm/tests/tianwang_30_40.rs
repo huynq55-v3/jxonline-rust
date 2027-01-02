@@ -5,15 +5,15 @@
 
 use super::*;
 
-const TWNPC04: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc04\twnpc04.lua";
-const TWENEMY03: &str = r"\script\luong_ho_khu\than_nong_gia\yen_tu_dong_me_cung\npc\twenemy03\twenemy03.lua";
-const TWNPC05: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_dai_dien\npc\twnpc05\twnpc05.lua";
-const MED_BOSS: &str = r"\script\luong_ho_khu\ba_lang_huyen\npc\ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua";
-const GROCER: &str = r"\script\luong_ho_khu\ba_lang_huyen\npc\ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua";
-const TWNPC06: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc06\twnpc06.lua";
-const TWNPC07: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc07\twnpc07.lua";
-const TWNPC08: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc08\twnpc08.lua";
-const TWENEMY04: &str = r"\script\luong_ho_khu\vu_lang_son\phuc_luu_dong_me_cung\npc\twenemy04\twenemy04.lua";
+const TWNPC04: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc04\twnpc04.lua";
+const TWENEMY03: &str = r"\script\两湖区\神农架\燕子洞迷宫\npc\twenemy03\twenemy03.lua";
+const TWNPC05: &str = r"\script\两湖区\天王帮\天王大殿\npc\twnpc05\twnpc05.lua";
+const MED_BOSS: &str = r"\script\两湖区\巴陵县\npc\巴陵县_药店老板对话.lua";
+const GROCER: &str = r"\script\两湖区\巴陵县\npc\巴陵县_杂货店老板对话.lua";
+const TWNPC06: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc06\twnpc06.lua";
+const TWNPC07: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc07\twnpc07.lua";
+const TWNPC08: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc08\twnpc08.lua";
+const TWENEMY04: &str = r"\script\两湖区\武陵山\伏流洞迷宫\npc\twenemy04\twenemy04.lua";
 
 fn tw_player(tables: &PlayerTables, level: i32, task3: i32, world: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);
@@ -89,7 +89,7 @@ fn tianwang_level30_and_level40_quests_full_lua_vm_flow() {
         Some(LuaDialog::Select { options, .. }) => {
             assert!(
                 options.iter().any(|(_, cb)| cb == "yboss"),
-                "ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua phải giữ nhánh yboss: {options:?}"
+                "巴陵县_药店老板对话.lua phải giữ nhánh yboss: {options:?}"
             );
         }
         other => panic!("kỳ vọng Select chứa yboss, nhận {other:?}"),

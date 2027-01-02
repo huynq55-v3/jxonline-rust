@@ -608,7 +608,7 @@ mod tests {
         let files = Files::scan(&root);
         let mut images = Assets::<Image>::default();
         let mut cache = ItemIconCache::default();
-        let path = r"\spr\ui3\ky_nang\ky_nang-quan_be.spr";
+        let path = r"\spr\ui3\技能\技能－关闭.spr";
         let h1 = cache.get_or_load(&files, &mut images, path).expect("first load");
         let count_after_first = images.len();
         let h2 = cache.get_or_load(&files, &mut images, path).expect("cached load");
@@ -646,7 +646,7 @@ mod tests {
             mut cache: ResMut<ItemIconCache>,
             mut seen: ResMut<Seen>,
         ) {
-            if let Some(h) = cache.get_or_load(&files, &mut images, r"\spr\ui3\ky_nang\ky_nang-quan_be.spr") {
+            if let Some(h) = cache.get_or_load(&files, &mut images, r"\spr\ui3\技能\技能－关闭.spr") {
                 seen.0.push(h);
             }
         }
@@ -656,7 +656,7 @@ mod tests {
             mut cache: ResMut<ItemIconCache>,
             mut seen: ResMut<Seen>,
         ) {
-            if let Some(h) = cache.get_or_load(&files, &mut images, r"\spr\ui3\ky_nang\ky_nang-quan_be.spr") {
+            if let Some(h) = cache.get_or_load(&files, &mut images, r"\spr\ui3\技能\技能－关闭.spr") {
                 seen.0.push(h);
             }
         }

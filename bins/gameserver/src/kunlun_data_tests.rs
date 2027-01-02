@@ -25,9 +25,9 @@ fn kunlun_ice_cave_spawn_and_traps() {
         .iter()
         .filter_map(|v| v.as_str())
     {
-        if jx_data::ten_file::to_new(path).contains("bang_huyet_son_dong/trap/bang_huyet_me_cung_bang_lao") {
+        if path.contains("冰穴山洞/trap/冰穴迷宫_冰牢") {
             let vpath = format!("\\{}", path.replace('/', "\\"));
-            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath)));
+            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
             assert!(
                 !map.traps.values().any(|v| *v == id),
                 "map 132 đã đặt bẫy {path}, cần kiểm tra lại luật chìa 213"
@@ -55,12 +55,12 @@ fn kunlun_ice_cave_spawn_and_traps() {
         }
     }
     for suffix in [
-        "dai_tuyet_quai_01.lua",
-        "dai_tuyet_quai_02.lua",
-        "dai_tuyet_quai_03.lua",
-        "dai_tuyet_quai_04.lua",
-        "dai_tuyet_quai_05.lua",
-        "bang_huyet_quai_nhan.lua",
+        "大雪怪01.lua",
+        "大雪怪02.lua",
+        "大雪怪03.lua",
+        "大雪怪04.lua",
+        "大雪怪05.lua",
+        "冰穴怪人.lua",
     ] {
         let npc = map
             .npcs
@@ -96,7 +96,7 @@ fn kunlun_manifest_maps_producers_and_two_way_traps() {
         let id: i32 = id.parse().unwrap();
         let slots: Vec<_> = worlds.iter().filter(|w| w.id == id).collect();
         assert_eq!(slots.len(), 1, "WorldSet map {id} phải đăng ký đúng 1 lần");
-        assert_eq!(slots[0].folder.replace('\\', "/"), jx_data::ten_file::to_new(folder.as_str().unwrap()));
+        assert_eq!(slots[0].folder.replace('\\', "/"), folder.as_str().unwrap());
         assert!(
             matches!(slots[0].state, WorldState::Loaded { .. }),
             "map {id}: {:?}",
@@ -115,7 +115,7 @@ fn kunlun_manifest_maps_producers_and_two_way_traps() {
             let text = root.read_text(path).unwrap();
             if let Some(target) = parse_newworld_target(&text) {
                 let vpath = format!("\\{}", path.replace('/', "\\"));
-                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath))), target);
+                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath)), target);
             }
         }
     }
@@ -150,8 +150,8 @@ fn kunlun_manifest_maps_producers_and_two_way_traps() {
         "map 228 thiếu trap rời về 131"
     );
     for npc_script in [
-        "script/tay_bac_bac_khu/con_lon_phai/con_lon_phai/npc/lo_nhan_thieu_ngoc_phi.lua",
-        "script/tay_bac_bac_khu/con_lon_phai/con_lon_phai/npc/lo_nhan_ngu_to_chan.lua",
+        "script/西北北区/昆仑派/昆仑派/npc/路人_邵玉飞.lua",
+        "script/西北北区/昆仑派/昆仑派/npc/路人_鱼素真.lua",
     ] {
         let text = root.read_text(npc_script).unwrap();
         assert!(text.contains("NewWorld(228"), "{npc_script} không gọi NewWorld(228)");
@@ -159,18 +159,18 @@ fn kunlun_manifest_maps_producers_and_two_way_traps() {
 
     // Kiểm tra các producer NPC / obj nhiệm vụ Côn Lôn.
     for (id, suffix) in [
-        (122, "lo_nhan_kll60_lao_gia.lua"),
-        (125, "chien_dau_kll60_trung_nguyen_son_tac_thu_linh.lua"),
-        (126, "chien_dau_kll60_tay_nam_son_tac_thu_linh.lua"),
-        (127, "chien_dau_kll60_giang_nam_son_tac_thu_linh.lua"),
-        (128, "chien_dau_kll60_tay_bac_son_tac_thu_linh.lua"),
-        (129, "chien_dau_kll60_son_tac_thu_linh.lua"),
-        (130, "kiem_thap_kll60_bao_tuong.lua"),
-        (140, "chien_dau_kll10_dong_vat.lua"),
-        (141, "chien_dau_kll20_tho_phi.lua"),
-        (145, "chien_dau_kll30_tuyet_bao.lua"),
-        (228, "chien_dau_thieu_ngoc_phi.lua"),
-        (228, "chien_dau_ngu_to_chan.lua"),
+        (122, "路人_kll60_老者.lua"),
+        (125, "战斗_kll60_中原山贼首领.lua"),
+        (126, "战斗_kll60_西南山贼首领.lua"),
+        (127, "战斗_kll60_江南山贼首领.lua"),
+        (128, "战斗_kll60_西北山贼首领.lua"),
+        (129, "战斗_kll60_山贼首领.lua"),
+        (130, "捡拾_kll60_宝箱.lua"),
+        (140, "战斗_kll10_动物.lua"),
+        (141, "战斗_kll20_土匪.lua"),
+        (145, "战斗_kll30_雪豹.lua"),
+        (228, "战斗_邵玉飞.lua"),
+        (228, "战斗_鱼素真.lua"),
     ] {
         let map = &maps[&id];
         let matches: Vec<_> = map

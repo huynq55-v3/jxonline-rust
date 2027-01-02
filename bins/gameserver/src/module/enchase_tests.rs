@@ -370,7 +370,7 @@ fn the_blacksmith_opens_the_window() {
     let s = shop!();
     let view = &mut player_view(&s.world, ACCT).unwrap();
     let root = s.world.root.lock().unwrap();
-    let smith = "\\script\\trung_nguyen_bac_khu\\bien_kinh\\bien_kinh\\npc\\bien_kinh_thiet_tuong_1_doi_thoai.lua";
+    let smith = "\\script\\中原北区\\汴京\\汴京\\npc\\汴京_铁匠1对话.lua";
     let mut call = |func: &str| lua_vm::run_script(&root, &s.world.player_tables, &s.world.loaded_worlds, smith, func, view);
     let menu = call("onFoundry").unwrap();
     assert!(matches!(&menu.dialog, Some(lua_vm::LuaDialog::Select { options, .. }) if options.iter().any(|o| o.1 == "onFoundryItem")));

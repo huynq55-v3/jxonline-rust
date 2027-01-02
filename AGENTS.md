@@ -36,16 +36,12 @@
 
 ## File and directory names
 
-These rules are mandatory for every new or renamed file and directory, in this repo and in the runtime data (`data/`, repo `huynq55-v3/jxonline-data`):
+These rules apply to this repo and to the runtime data (`data/`, repo `huynq55-v3/jxonline-data`):
 
-- Use Vietnamese without accents, lowercase, in `snake_case`, for example `da_tau` or `ba_lang_huyen`. Use only `a-z`, `0-9`, `_`, `-` and `.`. Never use Chinese characters, accents or spaces.
-- Use the in-game Vietnamese name for places, sects and people. Use the Hán-Việt reading for the rest.
-- In `data/` (`huynq55-v3/jxonline-data`), **every** file and directory path must be strictly **lowercase**, including existing ASCII names (e.g. `obj_townportal_l.spr`, `uigive.ini`, `region_c.dat` — never `Obj_TownPortal_l.spr` or `UiGive.ini`).
-- In this code repo (`jxonline-rust`), existing ASCII names without spaces keep their name (`README.md`, `AGENTS.md`, Rust modules with English names).
-- `crates/jx-data/src/ten_file.tsv` maps each original name to its new name. When you add original game data, add one line for each new Chinese name, then run `python3 scripts/doi_ten_du_lieu.py data/client data/server` to check and again with `--ghi` to rename. Do not change the new name of an existing line.
-- In code and docs, write the new name in paths. Chinese text is allowed only where it must match file contents (column headers, dialogue, sect ids) and in the tools that read the original paks or trees.
-- Map triggers and `.pak` files use a hash of the original path. Always compute it from `jx_data::ten_file::to_original(path)`.
-- The `scripts/sync_*.py` tools read and write original names. Run `scripts/doi_ten_du_lieu.py ... --hoan-tac` before them and `--ghi` after them.
+- Original game data files and directories in `data/` keep their original Chinese names (matching client SHXT 2006 / server 6.0 / `.pak` / `region_*.dat` / Lua scripts). Do not rename original Chinese data files to Vietnamese.
+- In `data/` (`huynq55-v3/jxonline-data`), **every** ASCII / English file and directory path must be strictly **lowercase** (e.g. `obj_townportal_l.spr`, `uigive.ini`, `region_c.dat` — never `Obj_TownPortal_l.spr` or `UiGive.ini`).
+- For newly created custom files/assets (not from original game data), use lowercase `snake_case` without accents or spaces (only `a-z`, `0-9`, `_`, `-`, `.`).
+- In this code repo (`jxonline-rust`), existing ASCII names keep their name (`README.md`, `AGENTS.md`, Rust modules with English names).
 
 ## Task workflow
 

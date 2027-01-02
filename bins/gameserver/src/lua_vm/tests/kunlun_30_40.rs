@@ -4,12 +4,12 @@
 
 use super::*;
 
-const ZHU_QUE: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_chu_khuyet.lua";
-const SNOW_LEOPARD: &str = r"\script\tay_bac_bac_khu\duoc_vuong_coc\tuyet_bao_dong_tang_1\npc\chien_dau_kll30_tuyet_bao.lua";
-const QING_LIANZI: &str = r"\script\tay_bac_bac_khu\con_lon_phai\tu_vi_dien\npc\lo_nhan_thanh_lien_tu.lua";
-const BANDIT_SUB: &str = r"\script\tay_bac_bac_khu\con_lon_phai\kien_tinh_phong_son_dong\npc\chien_dau_kll40_son_tac_tieu_dau_muc.lua";
-const BANDIT_BOSS: &str = r"\script\tay_bac_bac_khu\con_lon_phai\kien_tinh_phong_son_dong\npc\chien_dau_kll40_son_tac_thu_linh.lua";
-const CHEST: &str = r"\script\tay_bac_bac_khu\con_lon_phai\kien_tinh_phong_son_dong\obj\kiem_thap_kll40_bao_tuong.lua";
+const ZHU_QUE: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_朱缺.lua";
+const SNOW_LEOPARD: &str = r"\script\西北北区\药王谷\雪豹洞一层\npc\战斗_kll30_雪豹.lua";
+const QING_LIANZI: &str = r"\script\西北北区\昆仑派\紫微殿\npc\路人_青莲子.lua";
+const BANDIT_SUB: &str = r"\script\西北北区\昆仑派\见性峰山洞\npc\战斗_kll40_山贼小头目.lua";
+const BANDIT_BOSS: &str = r"\script\西北北区\昆仑派\见性峰山洞\npc\战斗_kll40_山贼首领.lua";
+const CHEST: &str = r"\script\西北北区\昆仑派\见性峰山洞\obj\捡拾_kll40_宝箱.lua";
 
 fn kunlun_player(tables: &PlayerTables, level: i32, task9: i32, world: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

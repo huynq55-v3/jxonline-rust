@@ -24,7 +24,7 @@ fn gaibang_maps_load_server_producers_and_garden_round_trip() {
         let id: i32 = id.parse().unwrap();
         let slots: Vec<_> = worlds.iter().filter(|w| w.id == id).collect();
         assert_eq!(slots.len(), 1, "WorldSet map {id} thiếu/trùng");
-        assert_eq!(slots[0].folder.replace('\\', "/"), jx_data::ten_file::to_new(folder.as_str().unwrap()));
+        assert_eq!(slots[0].folder.replace('\\', "/"), folder.as_str().unwrap());
         assert!(matches!(slots[0].state, WorldState::Loaded { .. }));
         let map = load_map(&root, slots[0]).unwrap();
         assert!(!map.real_regions.is_empty(), "map {id} thiếu vùng thực");
@@ -32,9 +32,9 @@ fn gaibang_maps_load_server_producers_and_garden_round_trip() {
         maps.insert(id, map);
     }
     for (id, suffix) in [
-        (178, "lo_nhan_tao_cong_cong.lua"),
-        (178, "chien_dau_hoang_cung_ve_si.lua"),
-        (180, "chien_dau_gbl40_kim_quoc_lat_khach.lua"),
+        (178, "路人_曹公公.lua"),
+        (178, "战斗_皇宫卫士.lua"),
+        (180, "战斗_gbl40_金国剌客.lua"),
     ] {
         let npcs: Vec<_> = maps[&id]
             .npcs
@@ -51,13 +51,13 @@ fn gaibang_maps_load_server_producers_and_garden_round_trip() {
         }
     }
     for (from, to, path) in [
-        (177, 178, "script/giang_nam_khu/lam_an/ngu_hoa_vien/trap/ngu_hoa_vien_to_ngu_hoa_vien_son_dong.lua"),
-        (178, 177, "script/giang_nam_khu/lam_an/ngu_hoa_vien_son_dong/trap/ngu_hoa_vien_son_dong_to_ngu_hoa_vien.lua"),
+        (177, 178, "script/江南区/临安/御花园/trap/御花园to御花园山洞.lua"),
+        (178, 177, "script/江南区/临安/御花园山洞/trap/御花园山洞to御花园.lua"),
     ] {
         let script = root.read_text(path).unwrap();
         assert_eq!(parse_newworld_target(&script), Some(to));
         let vpath = format!("\\{}", path.replace('/', "\\"));
-        let trap = jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath)));
+        let trap = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
         assert!(maps[&from].traps.values().any(|id| *id == trap),
             "map {from} thiếu trap đặt thực tới {to}");
     }

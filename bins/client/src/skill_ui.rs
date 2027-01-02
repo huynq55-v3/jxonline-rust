@@ -27,7 +27,7 @@ use crate::Form;
 const PICKER_TILES: usize = CELLS * PAGES as usize;
 const KHINH_CONG: u16 = 210;
 const PASSIVE: i32 = 3;
-const DEFAULT_ICON: &str = r"\spr\Ui\ky_nang_do_tieu\icon_sk_ty_ap.spr";
+const DEFAULT_ICON: &str = r"\spr\Ui\技能图标\icon_sk_ty_ap.spr";
 
 #[derive(Component)]
 pub struct SkillsPanel;

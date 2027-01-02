@@ -214,8 +214,8 @@ fn scenario_tianwang_lv40_full_ingame_flow() {
         "",
     );
 
-    // 3. Talk to Ngô Thần Y (ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua, map 53)
-    talk_until_closed(&sc, acct, 53, "ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua");
+    // 3. Talk to Ngô Thần Y (巴陵县_药店老板对话.lua, map 53)
+    talk_until_closed(&sc, acct, 53, "巴陵县_药店老板对话.lua");
     let q3 = lv40_tracker_line(&sc, acct);
     let ok3 = task_val(&sc, acct, 3) == 40 * 256 + 50 && q3.contains("Phục Lưu Động");
     report.record(
@@ -281,7 +281,7 @@ fn scenario_tianwang_lv40_full_ingame_flow() {
     );
 
     // 8. Mua hạt sen tại Tiệm Tạp Hóa Ba Lăng Huyện (DailogClass -> lotus -> yes1)
-    let (gid, gx, gy) = find_npc(&sc, 53, "ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua");
+    let (gid, gx, gy) = find_npc(&sc, 53, "巴陵县_杂货店老板对话.lua");
     teleport_to(&sc, acct, 53, gx, gy);
     let shop_dlg = sc.exec(acct, &format!("talk {gid}"));
     let lotus_idx = shop_dlg
@@ -546,7 +546,7 @@ fn scenario_tianwang_lv50_and_lv60_ingame_flow() {
     );
 
     // Enter map 66 (Đáy Động Đình hồ tầng 1) and quest_tp -> right next to OBJ stairs to map 67
-    let (stair_id, stair_x, stair_y) = find_obj(&sc, 66, "dong_dinh_ho_de_1_to_dong_dinh_ho_de_2.lua");
+    let (stair_id, stair_x, stair_y) = find_obj(&sc, 66, "洞庭湖底1to洞庭湖底2.lua");
     teleport_to(&sc, acct, 66, 51200, 102400);
     clear_tp_cooldown(&sc, acct);
     let tp66 = sc.exec(acct, "quest_tp Nhiệm vụ Thiên Vương Bang cấp 50");

@@ -4,12 +4,12 @@
 
 use super::*;
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\con_lon_tiep_dan_de_tu.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\昆仑接引弟子.lua";
 const SKILLS_TABLE: &str = r"\script\global\skills_table.lua";
-const XIAOHAN: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_tieu_han.lua";
-const KLL10_MOB: &str = r"\script\tay_bac_bac_khu\duoc_vuong_coc\duoc_vuong_coc\npc\chien_dau_kll10_dong_vat.lua";
-const TANXI: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_than_tuc_lao_nhan.lua";
-const KLL20_MOB: &str = r"\script\tay_bac_bac_khu\duoc_vuong_coc\duoc_vuong_dong_tang_1\npc\chien_dau_kll20_tho_phi.lua";
+const XIAOHAN: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_小寒.lua";
+const KLL10_MOB: &str = r"\script\西北北区\药王谷\药王谷\npc\战斗_kll10_动物.lua";
+const TANXI: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_叹息老人.lua";
+const KLL20_MOB: &str = r"\script\西北北区\药王谷\药王洞一层\npc\战斗_kll20_土匪.lua";
 
 fn earth_player(tables: &PlayerTables, level: i32, world: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

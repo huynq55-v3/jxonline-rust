@@ -482,12 +482,12 @@ impl PreGame {
     pub fn load(files: &Files, launch: &str) -> Self {
         let mut inis = HashMap::new();
         for (name, cn_name) in [
-            ("UiInit", "khai_thuy"),
-            ("UiSelServer", "tuyen_phuc_vu_khi"),
-            ("UiLogin", "dang_luc"),
-            ("UiConnectInfo", "dang_luc_qua_trinh_de_thi"),
-            ("UiSelPlayer", "tuyen_du_hy_ton_dang_nhan_vat"),
-            ("UiLoginBg", "dang_luc_qua_trinh_boi_canh_song_khau"),
+            ("UiInit", "开始"),
+            ("UiSelServer", "选服务器"),
+            ("UiLogin", "登陆"),
+            ("UiConnectInfo", "登陆过程提示"),
+            ("UiSelPlayer", "选游戏存档人物"),
+            ("UiLoginBg", "登陆过程背景窗口"),
         ] {
             match files
                 .text(&format!(r"\Ui\ui3\{name}.ini"))
@@ -1521,12 +1521,11 @@ fn role_clip<'a>(
         .as_ref()
 }
 
-/// `KUiSelPlayer::GetRoleImageName`. The prefix of the `.ini` is a part of the original file name,
-/// so the name is put together with the original parts before it is converted.
+/// `KUiSelPlayer::GetRoleImageName`.
 fn role_sprite(prefix: &str, series: u8, sex: i32, pose: u8) -> String {
     let series = ["金", "木", "水", "火", "土"][series.min(4) as usize];
     let sex = if sex != 0 { "女" } else { "男" };
-    jx_data::ten_file::to_new(&format!("{prefix}_{series}_{sex}_{pose}.spr")).into_owned()
+    format!("{prefix}_{series}_{sex}_{pose}.spr")
 }
 
 fn show_frame(
@@ -1585,7 +1584,7 @@ mod tests {
         let prefix = sections.iter().find(|s| s.name == "SelRole").and_then(|s| s.str("PlayerImgPrefix")).unwrap();
         let layouts = [
             "UiInit", "UiLoginBg", "UiLogin", "UiSelServer", "UiSelPlayer", "UiConnectInfo", "UiPlayerBar",
-            "UiHeaderControlBar", "UiToolsControlBar", "UiSkillTree", "dan_xuat_thuyet_minh_van_tu", "UiPubLicSetting",
+            "UiHeaderControlBar", "UiToolsControlBar", "UiSkillTree", "弹出说明文字", "UiPubLicSetting",
         ];
         let mut seen = 0;
         for name in layouts {

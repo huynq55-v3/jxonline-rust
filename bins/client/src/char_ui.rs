@@ -249,18 +249,18 @@ fn decode_portrait_clip(spr: &Spr, images: &mut Assets<Image>) -> Option<Portrai
 impl CharUiAssets {
     pub fn load(files: &Files, images: &mut Assets<Image>) -> Self {
         let mut out = Self::default();
-        out.bg_login2 = load_jpg_image(files, images, r"\Spr\Ui3\dang_nhap_gioi_dien\dang_nhap-de_do_2.jpg");
-        out.panel_native = load_spr_single(files, images, r"\Spr\Ui3\dang_nhap_gioi_dien\dang_nhap-tuyen_tan_thu_thon.spr");
-        out.panel_create = load_spr_single(files, images, r"\Spr\Ui3\dang_nhap_gioi_dien\dang_nhap-tan_kien_giac_sac_2.spr");
+        out.bg_login2 = load_jpg_image(files, images, r"\Spr\Ui3\登入界面\登入-底图2.jpg");
+        out.panel_native = load_spr_single(files, images, r"\Spr\Ui3\登入界面\登入-选新手村.spr");
+        out.panel_create = load_spr_single(files, images, r"\Spr\Ui3\登入界面\登入-新建角色2.spr");
         out.btn_ok = load_spr_btn3(
             files,
             images,
-            r"\Spr\Ui3\dang_nhap_gioi_dien\tuyen_ton_dang_giac_sac_nut\dang_nhap-tuyen_ton_dang_giac_sac-xac_dinh.spr",
+            r"\Spr\Ui3\登入界面\选存档角色按钮\登入-选存档角色－确定.spr",
         );
         out.btn_cancel = load_spr_btn3(
             files,
             images,
-            r"\Spr\Ui3\dang_nhap_gioi_dien\tuyen_ton_dang_giac_sac_nut\dang_nhap-tuyen_ton_dang_giac_sac-thu_tieu.spr",
+            r"\Spr\Ui3\登入界面\选存档角色按钮\登入-选存档角色－取消.spr",
         );
 
         if let Some(txt) = files.text("settings/NativePlaceList.ini") {
@@ -305,7 +305,7 @@ impl CharUiAssets {
         }
 
         for (i, suffix) in SERIES_SPR_SUFFIX.iter().enumerate() {
-            let vpath = format!(r"\Spr\Ui3\dang_nhap_gioi_dien\tan_kien_giac_sac_nut\dang_nhap-tan_kien_giac_sac-{suffix}.spr");
+            let vpath = format!(r"\Spr\Ui3\登入界面\新建角色按钮\dang_nhap-tan_kien_giac_sac-{suffix}.spr");
             if let Some(spr) = files.spr(&vpath) {
                 if let (Some(f0), Some(f1)) =
                     (full_frame_image(&spr, 0), full_frame_image(&spr, 1))
@@ -315,7 +315,7 @@ impl CharUiAssets {
             }
         }
 
-        if let Some(txt) = files.text("ui/ngu_hanh.ini") {
+        if let Some(txt) = files.text("ui/五行.ini") {
             let sections = crate::ui::parse_ini(&txt);
             for (i, sec_key) in SERIES_INI_KEYS.iter().enumerate() {
                 let Some(sec) = sections.iter().find(|s| s.name.eq_ignore_ascii_case(sec_key)) else {
@@ -352,7 +352,7 @@ impl CharUiAssets {
         if !self.portraits.contains_key(&key) {
             let el = SERIES_CN[key.0 as usize];
             let g = if key.1 != 0 { "nu" } else { "nam" };
-            let vpath = format!(r"\Spr\Ui3\dang_nhap_gioi_dien\tuyen_ton_dang_nhan_vat\giac_sac_{el}_{g}_{}.spr", key.2);
+            let vpath = format!(r"\Spr\Ui3\登入界面\选存档人物\giac_sac_{el}_{g}_{}.spr", key.2);
             let clip = files
                 .spr(&vpath)
                 .and_then(|spr| decode_portrait_clip(&spr, images));
@@ -648,7 +648,7 @@ fn spawn_char_screen(
     win_w: f32,
     win_h: f32,
 ) {
-    // Exact 800x600 SHXT 2006 / VNG layout from tuyen_tan_thu_thon.ini and tan_kien_giac_sac.ini
+    // Exact 800x600 SHXT 2006 / VNG layout from 选新手村.ini and 新建角色.ini
     const SERIES_POS: [(f32, f32); 5] = [
         (372.0, 70.0),  // Gold
         (372.0, 132.0), // Wood
@@ -691,7 +691,7 @@ fn spawn_char_screen(
             })
             .with_children(|stage_root| {
                 // ===========================================================
-                // Pane 1: NativePlace (ui/ui3/tuyen_tan_thu_thon.ini)
+                // Pane 1: NativePlace (ui/ui3/选新手村.ini)
                 // ===========================================================
                 stage_root
                     .spawn((
@@ -826,7 +826,7 @@ fn spawn_char_screen(
                     });
 
                 // ===========================================================
-                // Pane 2: CharCreate (ui/ui3/tan_kien_giac_sac.ini)
+                // Pane 2: CharCreate (ui/ui3/新建角色.ini)
                 // ===========================================================
                 stage_root
                     .spawn((
@@ -917,7 +917,7 @@ fn spawn_char_screen(
                             ));
                         });
 
-                        // 5 Five Elements sprite buttons at exact tan_kien_giac_sac.ini coordinates
+                        // 5 Five Elements sprite buttons at exact 新建角色.ini coordinates
                         for s in 0..=4u8 {
                             let (lx, ty) = SERIES_POS[s as usize];
                             let mut btn = cr.spawn((
@@ -1436,7 +1436,7 @@ pub fn sync_char_panes(
         };
         match btn.0 {
             CharBtnKind::Village(_) => {
-                // Exact tuyen_tan_thu_thon.ini [List] SelItemBgColor=150,142,105
+                // Exact 选新手村.ini [List] SelItemBgColor=150,142,105
                 bg.0 = if is_selected {
                     Color::srgb_u8(150, 142, 105)
                 } else if hot {
@@ -1569,7 +1569,7 @@ pub fn sync_char_texts(
                     _ => false,
                 };
                 text.color = if let CharBtnKind::Village(idx) = kind {
-                    // Exact tuyen_tan_thu_thon.ini [List] SelColor / Color
+                    // Exact 选新手村.ini [List] SelColor / Color
                     if char_ui.selected_place_idx == *idx {
                         Color::srgb_u8(255, 253, 122)
                     } else {

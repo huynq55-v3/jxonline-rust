@@ -2,69 +2,69 @@
 use super::*;
 use crate::quest_walk::{data, Walk};
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\thien_vuong_tiep_dan_de_tu.lua";
-const TWNPC02: &str = r"\script\luong_ho_khu\thien_vuong_bang\tien_dien\npc\twnpc02\twnpc02.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\天王接引弟子.lua";
+const TWNPC02: &str = r"\script\两湖区\天王帮\前殿\npc\twnpc02\twnpc02.lua";
 const TWENEMY01: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_dao_son_dong\npc\twenemy01\twenemy01.lua";
+    r"\script\两湖区\天王帮\天王岛山洞\npc\twenemy01\twenemy01.lua";
 const TWNPC03: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc03\twnpc03.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc03\twnpc03.lua";
 const TWENEMY02_1: &str =
-    r"\script\luong_ho_khu\vu_lang_son\bach_thuy_dong_me_cung\npc\twenemy02_1\twenemy02_1.lua";
+    r"\script\两湖区\武陵山\白水洞迷宫\npc\twenemy02_1\twenemy02_1.lua";
 const TWENEMY02_2: &str =
-    r"\script\luong_ho_khu\vu_lang_son\bach_thuy_dong_me_cung\npc\twenemy02_2\twenemy02_2.lua";
+    r"\script\两湖区\武陵山\白水洞迷宫\npc\twenemy02_2\twenemy02_2.lua";
 const TWENEMY02_3: &str =
-    r"\script\luong_ho_khu\vu_lang_son\bach_thuy_dong_me_cung\npc\twenemy02_3\twenemy02_3.lua";
+    r"\script\两湖区\武陵山\白水洞迷宫\npc\twenemy02_3\twenemy02_3.lua";
 const TWNPC04: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc04\twnpc04.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc04\twnpc04.lua";
 const TWENEMY03: &str =
-    r"\script\luong_ho_khu\than_nong_gia\yen_tu_dong_me_cung\npc\twenemy03\twenemy03.lua";
+    r"\script\两湖区\神农架\燕子洞迷宫\npc\twenemy03\twenemy03.lua";
 const TWNPC05: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_dai_dien\npc\twnpc05\twnpc05.lua";
+    r"\script\两湖区\天王帮\天王大殿\npc\twnpc05\twnpc05.lua";
 const MED_BOSS: &str =
-    r"\script\luong_ho_khu\ba_lang_huyen\npc\ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua";
+    r"\script\两湖区\巴陵县\npc\巴陵县_药店老板对话.lua";
 const GROCER: &str =
-    r"\script\luong_ho_khu\ba_lang_huyen\npc\ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua";
+    r"\script\两湖区\巴陵县\npc\巴陵县_杂货店老板对话.lua";
 const TWNPC06: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc06\twnpc06.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc06\twnpc06.lua";
 const TWNPC07: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc07\twnpc07.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc07\twnpc07.lua";
 const TWNPC08: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc08\twnpc08.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc08\twnpc08.lua";
 const TWENEMY04: &str =
-    r"\script\luong_ho_khu\vu_lang_son\phuc_luu_dong_me_cung\npc\twenemy04\twenemy04.lua";
+    r"\script\两湖区\武陵山\伏流洞迷宫\npc\twenemy04\twenemy04.lua";
 const NPC50: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc09\twnpc09.lua";
-const MASTER: &str = r"\script\luong_ho_khu\thien_vuong_bang\tam_cung\npc\twnpc10\twnpc10.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc09\twnpc09.lua";
+const MASTER: &str = r"\script\两湖区\天王帮\寝宫\npc\twnpc10\twnpc10.lua";
 const WATER: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\dong_dinh_ho_de_son_dong_2\npc\twenemy05\twenemy05.lua";
-const BOAT: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\thien_vuong_bang_ma_dau_bang_chung_doi_thoai.lua";
+    r"\script\两湖区\天王帮\洞庭湖底山洞2\npc\twenemy05\twenemy05.lua";
+const BOAT: &str = r"\script\两湖区\天王帮\天王帮\npc\天王帮_码头帮众对话.lua";
 const RETURN_BOAT: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\npc\twnpc11\twnpc11.lua";
+    r"\script\两湖区\天王帮\青螺岛\npc\twnpc11\twnpc11.lua";
 const ISLAND: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\npc\twenemy06_1\twenemy06_1.lua";
+    r"\script\两湖区\天王帮\青螺岛\npc\twenemy06_1\twenemy06_1.lua";
 const CAVE: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao_son_dong\npc\twenemy06_2\twenemy06_2.lua";
-const CHEST: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\obj\twobj01.lua";
-const ENTER_CAVE: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\trap\thanh_loa_dao_to_thanh_loa_dao_son_dong.lua";
-const EXIT_CAVE: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao_son_dong\trap\thanh_loa_dao_son_dong_to_thanh_loa_dao.lua";
+    r"\script\两湖区\天王帮\青螺岛山洞\npc\twenemy06_2\twenemy06_2.lua";
+const CHEST: &str = r"\script\两湖区\天王帮\青螺岛\obj\twobj01.lua";
+const ENTER_CAVE: &str = r"\script\两湖区\天王帮\青螺岛\trap\青螺岛to青螺岛山洞.lua";
+const EXIT_CAVE: &str = r"\script\两湖区\天王帮\青螺岛山洞\trap\青螺岛山洞to青螺岛.lua";
 const ENTER_PALACE: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\trap\thien_vuong_bang_to_tam_cung.lua";
+    r"\script\两湖区\天王帮\天王帮\trap\天王帮to寝宫.lua";
 const EXIT_PALACE: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\tam_cung\trap\tam_cung_to_thien_vuong_bang.lua";
+    r"\script\两湖区\天王帮\寝宫\trap\寝宫to天王帮.lua";
 const TWNPC01: &str =
-    r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc01\twnpc01.lua";
+    r"\script\两湖区\天王帮\天王帮\npc\twnpc01\twnpc01.lua";
 const WINE_BOSS: &str =
-    r"\script\luong_ho_khu\ba_lang_huyen\npc\ba_lang_huyen_tuu_diem_lao_ban_doi_thoai.lua";
-const TW_ONTIME: &str = r"\script\luong_ho_khu\ba_lang_huyen\npc\tw_ontime.lua";
-const TWOBJ02: &str = r"\script\luong_ho_khu\vu_lang_son\vu_lang_son\obj\twobj02.lua";
-const TWOBJ03: &str = r"\script\luong_ho_khu\vu_lang_son\vu_lang_son\obj\twobj03.lua";
-const TWOBJ04: &str = r"\script\luong_ho_khu\vu_lang_son\vu_lang_son\obj\twobj04.lua";
+    r"\script\两湖区\巴陵县\npc\巴陵县_酒店老板对话.lua";
+const TW_ONTIME: &str = r"\script\两湖区\巴陵县\npc\tw_ontime.lua";
+const TWOBJ02: &str = r"\script\两湖区\武陵山\武陵山\obj\twobj02.lua";
+const TWOBJ03: &str = r"\script\两湖区\武陵山\武陵山\obj\twobj03.lua";
+const TWOBJ04: &str = r"\script\两湖区\武陵山\武陵山\obj\twobj04.lua";
 const ZHANG_XIAOQUAN: &str =
-    r"\script\giang_nam_khu\lam_an\lam_an\npc\lo_nhan_truong_tieu_tuyen.lua";
+    r"\script\江南区\临安\临安\npc\路人_张小泉.lua";
 const HE_MUXUE: &str =
-    r"\script\tay_nam_nam_khu\thuy_yen_mon\bach_hoa_dinh\npc\lo_nhan_ha_mo_tuyet.lua";
+    r"\script\西南南区\翠烟门\百花厅\npc\路人_何暮雪.lua";
 const QIU_YING: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_khau_anh.lua";
+    r"\script\西北北区\昆仑派\昆仑派\npc\路人_丘英.lua";
 
 fn relog(w: &mut Walk) {
     use crate::listen::Role;

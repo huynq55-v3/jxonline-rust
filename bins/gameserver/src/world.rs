@@ -49,7 +49,7 @@ pub fn worlds_of(root: &DataRoot, ids: &[i32]) -> Vec<WorldSlot> {
     for (index, &id) in (0..).zip(ids) {
         let folder = maplist
             .get("List", &id.to_string())
-            .map(|f| jx_data::ten_file::to_new(f).into_owned())
+            .map(|f| f.to_string())
             .unwrap_or_default();
         let state = if folder.is_empty() {
             WorldState::NoFolder

@@ -66,21 +66,21 @@ pub(crate) fn build_map_objs(root: &DataRoot, maps: &[LoadedMap]) -> Vec<MapObjI
 /// match the chest order and `AddEventItem(...)` rewards.
 pub(super) fn wudang_quest_obj_name(script: &str) -> Option<&'static str> {
     let low = script.replace('/', "\\").to_ascii_lowercase();
-    if low.ends_with(r"\vo_dang_phai\vo_dang_phai\obj\wdobj01.lua") {
+    if low.ends_with(r"\武当派\武当派\obj\wdobj01.lua") {
         Some("Bảo rương 1")
-    } else if low.ends_with(r"\vo_dang_phai\vo_dang_phai\obj\wdobj02.lua") {
+    } else if low.ends_with(r"\武当派\武当派\obj\wdobj02.lua") {
         Some("Bảo rương 2")
-    } else if low.ends_with(r"\vo_dang_phai\vo_dang_phai\obj\wdobj03.lua") {
+    } else if low.ends_with(r"\武当派\武当派\obj\wdobj03.lua") {
         Some("Bảo rương 3")
-    } else if low.ends_with(r"\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj04.lua") {
+    } else if low.ends_with(r"\伏牛山\伏牛山东\obj\wdobj04.lua") {
         Some("Đương Quy")
-    } else if low.ends_with(r"\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj05.lua") {
+    } else if low.ends_with(r"\伏牛山\伏牛山东\obj\wdobj05.lua") {
         Some("Hợp Hoan")
-    } else if low.ends_with(r"\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj06.lua") {
+    } else if low.ends_with(r"\伏牛山\伏牛山东\obj\wdobj06.lua") {
         Some("Huyền Sâm")
-    } else if low.ends_with(r"\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj07.lua") {
+    } else if low.ends_with(r"\伏牛山\伏牛山东\obj\wdobj07.lua") {
         Some("Phòng Kỷ")
-    } else if low.ends_with(r"\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj08.lua") {
+    } else if low.ends_with(r"\伏牛山\伏牛山东\obj\wdobj08.lua") {
         Some("Chu Sa")
     } else {
         None
@@ -165,7 +165,7 @@ pub(super) fn index_trap_scripts(root: &DataRoot) -> HashMap<u32, String> {
             continue;
         }
         let vpath = format!("\\{}", rel.trim_start_matches('/').replace('/', "\\"));
-        let gbk = jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath));
+        let gbk = jx_data::encode_gbk(&vpath);
         let id = jx_pak::file_name_to_id(&gbk);
         map.entry(id).or_insert(vpath);
     }
@@ -429,22 +429,17 @@ pub(crate) fn sync_world_transition_fight_state(
 mod tests {
     use super::*;
 
-    /// Trap trong file bản đồ lưu mã băm của đường dẫn gốc, nên tên trên đĩa không được làm đổi mã.
     #[test]
     fn trap_ids_come_from_the_original_names() {
-        let new = r"\script\luong_ho_khu\ba_lang_huyen\trap\a.lua";
-        let old = jx_data::ten_file::to_original(new);
-        assert_ne!(old, new);
-        for (case, on_disk) in [("old", old.as_ref()), ("new", new)] {
-            let dir = std::env::temp_dir().join(format!("jx-trap-ids-{case}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            let file = dir.join(on_disk.trim_start_matches('\\').replace('\\', "/"));
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, "function main() end").unwrap();
-            let root = DataRoot::open(&dir).unwrap();
-            // Mã băm GBK của đường dẫn gốc, tính bằng một chương trình khác.
-            assert_eq!(index_trap_scripts(&root), HashMap::from([(0xfb37_0eab, new.to_string())]), "{case}");
-            let _ = std::fs::remove_dir_all(&dir);
-        }
+        let path = r"\script\两湖区\巴陵县\trap\a.lua";
+        let dir = std::env::temp_dir().join(format!("jx-trap-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(path.trim_start_matches('\\').replace('\\', "/"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "function main() end").unwrap();
+        let root = DataRoot::open(&dir).unwrap();
+        // Mã băm GBK của đường dẫn gốc, tính bằng một chương trình khác.
+        assert_eq!(index_trap_scripts(&root), HashMap::from([(0xfb37_0eab, path.to_string())]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -147,15 +147,15 @@ impl StatusBtn {
     ];
 
     /// The ini section. "Vật phẩm" lives in `vltk_vi`, because Chinese art with the same
-    /// name exists in `Spr/Ui3/trang_thai_du_trang_bi/`.
+    /// name exists in `Spr/Ui3/状态与装备/`.
     pub fn spec(self) -> BtnSpec {
-        const PLUS: &str = r"\Spr\Ui3\trang_thai_du_trang_bi\trang_thai_gia_diem_nut_cai.spr";
+        const PLUS: &str = r"\Spr\Ui3\状态与装备\状态加点按钮改.spr";
         // `Up=1 Down=0 DisableFrame=2`: red plus, empty box, grey plus.
         let plus = |left, top| BtnSpec { path: PLUS, left, top, w: 14.0, h: 14.0, up: 1, down: 0, over: None, disable: Some(2) };
         let wide = |path, left| BtnSpec { path, left, top: 369.0, w: 207.0, h: 29.0, up: 0, down: 1, over: Some(2), disable: None };
         match self {
             StatusBtn::Item => wide(r"\Spr\Ui3\vltk_vi\status_item.spr", 7.0),
-            StatusBtn::Close => wide(r"\spr\Ui3\trang_thai_du_trang_bi\trang_bi_hoa_thuoc_tinh-quan_be.spr", 214.0),
+            StatusBtn::Close => wide(r"\spr\Ui3\状态与装备\装备和属性－关闭.spr", 214.0),
             StatusBtn::AddStrength => plus(89.0, 224.0),
             StatusBtn::AddDexterity => plus(185.0, 224.0),
             StatusBtn::AddVitality => plus(89.0, 239.0),

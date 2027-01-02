@@ -7,7 +7,7 @@ use crate::bag_layout::BtnSpec;
 pub type Rect4 = (f32, f32, f32, f32);
 
 /// `[Main]`: the art has the title, the grid, the money icon and the two text bars drawn in.
-pub const BOX_IMG: &str = r"\spr\Ui3\tru_vat_tuong\tru_vat_tuong_canh_tan.spr";
+pub const BOX_IMG: &str = r"\spr\Ui3\储物箱\储物箱更新.spr";
 pub const BOX_W: f32 = 214.0;
 pub const BOX_H: f32 = 454.0;
 
@@ -32,7 +32,7 @@ pub const INPUT_RGB: (u8, u8, u8) = (255, 253, 122);
 pub const INPUT_BORDER_RGB: (u8, u8, u8) = (255, 0, 0);
 
 /// `UiGetString.ini`: the box of the same size that asks for the points of an attribute.
-pub const POINTS_IMG: &str = r"\Spr\Ui3\dac_thu_doi_thoai_dieu\thau_nhap_van_tu_dieu_2.spr";
+pub const POINTS_IMG: &str = r"\Spr\Ui3\特殊对话条\输入文字条2.spr";
 pub const TITLE_RECT: Rect4 = (5.0, 7.0, 112.0, 14.0);
 pub const TITLE_RGB: (u8, u8, u8) = (255, 252, 178);
 pub const POINTS_TITLE: &str = "Nhập số điểm";
@@ -58,7 +58,7 @@ impl BoxBtn {
         let b = |path, (left, top, w, h): Rect4, over| BtnSpec { path, left, top, w, h, up: 0, down: 1, over, disable: None };
         match self {
             BoxBtn::Withdraw => b(r"\Spr\Ui3\vltk_vi\box_getmoney.spr", (9.0, 394.0, 85.0, 28.0), Some(2)),
-            BoxBtn::Close => b(r"\spr\Ui3\tru_vat_tuong\tru_tang_tuong-quan_be.spr", (109.0, 394.0, 80.0, 28.0), Some(2)),
+            BoxBtn::Close => b(r"\spr\Ui3\储物箱\储藏箱－关闭.spr", (109.0, 394.0, 80.0, 28.0), Some(2)),
             BoxBtn::PrevPage => b(r"\Spr\Ui3\NewUi\Left.spr", (172.0, 374.0, 15.0, 20.0), None),
             BoxBtn::NextPage => b(r"\Spr\Ui3\NewUi\Right.spr", (191.0, 374.0, 15.0, 20.0), None),
             BoxBtn::MoneyOk => b(r"\Spr\Ui3\vltk_vi\money_ok.spr", (5.0, 73.0, 56.0, 18.0), Some(2)),

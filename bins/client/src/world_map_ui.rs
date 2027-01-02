@@ -254,20 +254,20 @@ pub fn spawn_world_map_ui(
 ) {
     let placed = resolve_world_map_layout(WORLD_MAP_NODES);
     let wm_ini = files
-        .text(r"\Ui\ui3\tieu_dia_do_the_gioi_dia_do_ban.ini")
+        .text(r"\Ui\ui3\小地图_世界地图版.ini")
         .or_else(|| files.text(r"\Ui\ui3\UiWorldMap.ini"))
         .unwrap_or_default();
     let wm_secs = crate::ui::parse_ini(&wm_ini);
     let wm_sec = |name: &str| wm_secs.iter().find(|s| s.name.eq_ignore_ascii_case(name));
     let bg_path = wm_sec("WorldMap")
         .and_then(|s| s.str("Image"))
-        .unwrap_or(r"\Spr\Ui3\tieu_dia_do\kiem_hiep_dai_dia_do_2.spr");
+        .unwrap_or(r"\Spr\Ui3\小地图\剑侠大地图2.spr");
     let sign_path = wm_sec("Sign")
         .and_then(|s| s.str("Image"))
-        .unwrap_or(r"\Spr\Ui3\tieu_dia_do\arrow.spr");
+        .unwrap_or(r"\Spr\Ui3\小地图\arrow.spr");
     let close_path = wm_sec("CloseBtn")
         .and_then(|s| s.str("Image"))
-        .unwrap_or(r"\spr\Ui3\nhiem_vu_ky_su\nhiem_vu_ky_su-quan_be.spr");
+        .unwrap_or(r"\spr\Ui3\任务记事\任务记事－关闭.spr");
     let bg_img = crate::ui::load_spr_frame(files, images, bg_path, 0);
     let sign_img = crate::ui::load_spr_frame(files, images, sign_path, 0);
     let close_img = crate::ui::load_spr_frame(files, images, close_path, 0);
@@ -336,7 +336,7 @@ pub fn spawn_world_map_ui(
                     ));
                 });
 
-                // Landmark boxes at physical coordinates on kiem_hiep_dai_dia_do_2.spr
+                // Landmark boxes at physical coordinates on 剑侠大地图2.spr
                 for b in &placed {
                     let (bg, border, text_col) = world_map_tile_colors(b.node.kind, false, false);
                     area.spawn((

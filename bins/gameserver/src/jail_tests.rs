@@ -12,9 +12,9 @@ use crate::lua_vm::{run_script_with_arg, ScriptOutcome, ScriptPlayerView};
 use crate::player::{CharacterStats, PlayerTables};
 use crate::team::{self, TeamManager};
 
-const GUARD: &str = r"\script\global\tay_pk_dich_nha_dich.lua";
-const JAILER: &str = r"\script\global\tay_pk_dich_lao_dau.lua";
-const TIMER: &str = r"\script\global\tay_pk_ke_thi_khi.lua";
+const GUARD: &str = r"\script\global\洗pk的衙役.lua";
+const JAILER: &str = r"\script\global\洗pk的牢头.lua";
+const TIMER: &str = r"\script\global\洗pk计时器.lua";
 const PERIOD_FRAMES: u64 = 12 * 600 * 18;
 
 fn server_root() -> DataRoot {
@@ -276,8 +276,8 @@ fn map_208_loads_on_server_and_client() {
     );
     let ml = root.read_text("settings/MapList.ini").expect("MapList.ini");
     assert!(ml.lines().any(|l| l.trim().starts_with("208=")));
-    assert!(root.dir("maps/trung_nguyen_nam_khu/dai_lao").is_some());
-    assert!(DataRoot::open(client_dir()).unwrap().dir("maps/trung_nguyen_nam_khu/dai_lao").is_some());
+    assert!(root.dir("maps/中原南区/大牢").is_some());
+    assert!(DataRoot::open(client_dir()).unwrap().dir("maps/中原南区/大牢").is_some());
 
     let slots = crate::boot::boot(&root, None).worlds;
     let slot_208 = slots.iter().find(|s| s.id == 208).expect("world 208 slot in boot");
