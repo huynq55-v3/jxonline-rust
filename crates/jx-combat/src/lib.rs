@@ -303,22 +303,55 @@ impl CombatStatus {
     }
 
     /// Applies or refreshes a curse/debuff (`KNpc::SetStateSkillEffect` `0x080a11b0`).
-    /// - If an active curse with the same `skill_id` has a strictly higher `level`, ignore.
-    /// - Same `level` refreshes duration; higher `level` upgrades.
+    /// - Lower `level`: ignored.
+    /// - Same `level`: refreshes duration (`until_tick`).
+    /// - Higher `level`: replaces level & attributes, KEEPS existing `until_tick`.
     /// - Does NOT retroactively modify running `m_PoisonState` (`poison_ticks`).
     pub fn apply_curse(&mut self, now: u64, curse: &jx_player::EvaluatedCurse) {
         self.prune_curses(now);
-        if let Some(existing) = self.curses.iter().find(|c| c.skill_id == curse.skill_id) {
+        let new_until = now.saturating_add(curse.duration_frames.max(18));
+        if let Some(existing) = self.curses.iter_mut().find(|c| c.skill_id == curse.skill_id) {
             if curse.level < existing.level {
                 return;
             }
+            if curse.level == existing.level {
+                existing.until_tick = new_until;
+                return;
+            }
+            let keep_until = existing.until_tick;
+            *existing = NpcCurseState {
+                skill_id: curse.skill_id,
+                level: curse.level,
+                state_special_id: curse.state_special_id,
+                until_tick: keep_until,
+                poison_time_reduce_p: curse.poison_time_reduce_p,
+                freeze_time_reduce_p: curse.freeze_time_reduce_p,
+                stun_time_reduce_p: curse.stun_time_reduce_p,
+                poison_res_p: curse.poison_res_p,
+                fire_res_p: curse.fire_res_p,
+                cold_res_p: curse.cold_res_p,
+                light_res_p: curse.light_res_p,
+                phys_res_p: curse.phys_res_p,
+                all_res_p: curse.all_res_p,
+                def_add: curse.def_add,
+                walk_speed_p: curse.walk_speed_p,
+                melee_return_p: curse.melee_return_p,
+                ar_pct: curse.ar_pct,
+                phys_dmg_p: curse.phys_dmg_p,
+                hit_recover_v: curse.hit_recover_v,
+                life_replenish_v: curse.life_replenish_v,
+                deadly_strike_p: curse.deadly_strike_p,
+                cast_speed_v: curse.cast_speed_v,
+                range_return_p: curse.range_return_p,
+                mana_replenish_v: curse.mana_replenish_v,
+            };
+            return;
         }
-        self.curses.retain(|c| c.skill_id != curse.skill_id);
         self.curses.push(NpcCurseState {
             skill_id: curse.skill_id,
             level: curse.level,
             state_special_id: curse.state_special_id,
-            until_tick: now.saturating_add(curse.duration_frames.max(18)),
+            until_tick: new_until,
             poison_time_reduce_p: curse.poison_time_reduce_p,
             freeze_time_reduce_p: curse.freeze_time_reduce_p,
             stun_time_reduce_p: curse.stun_time_reduce_p,

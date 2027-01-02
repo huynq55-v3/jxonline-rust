@@ -93,7 +93,12 @@ impl LifeReplenish {
         let last_frame = now + m.frames + 1;
         match self.states.iter_mut().find(|s| s.skill_id == m.skill_id) {
             Some(s) if s.level > m.level => {}
-            Some(s) => *s = HealState { skill_id: m.skill_id, level: m.level, amount: m.amount, last_frame },
+            Some(s) if s.level == m.level => s.last_frame = last_frame,
+            Some(s) => {
+                // `KNpc::SetStateSkillEffect` (`0x080a11b0`): higher level keeps `last_frame`.
+                s.level = m.level;
+                s.amount = m.amount;
+            }
             None => self.states.push(HealState {
                 skill_id: m.skill_id,
                 level: m.level,

@@ -95,6 +95,22 @@ pub fn extract_timed_bonus_from_attrs(
     (bonus, max_f)
 }
 
+/// Ordered variant of [`extract_timed_bonus_from_attrs`] matching `KSkill::CastInitiativeSkill`
+/// (`0x08107a10`, `KSkill.c:3795`): takes duration from `m_sStateAttribs[0].nValue[1]` (the first
+/// state attribute with positive duration), NOT `max` across all attributes.
+pub fn extract_timed_bonus_from_ordered_attrs(
+    attrs: &[(String, (i32, i32, i32))],
+) -> (AuraStateBonus, i32) {
+    let map: HashMap<String, (i32, i32, i32)> = attrs.iter().cloned().collect();
+    let (bonus, max_f) = extract_timed_bonus_from_attrs(&map);
+    let first_f = attrs
+        .iter()
+        .find(|(_, (v, f, _))| *v != 0 && *f > 0)
+        .map(|(_, (_, f, _))| *f)
+        .unwrap_or(max_f);
+    (bonus, first_f)
+}
+
 pub fn damage_roll(min_dmg: i32, max_dmg: i32, seed: u64) -> i32 {
     let lo = min_dmg.max(1);
     let hi = max_dmg.max(lo);
@@ -5330,8 +5346,18 @@ impl CharacterStats {
             eff_eng,
             self.attr_points,
             self.skill_points,
-            (self.walk_speed * (100 + curse_walk_speed_p).clamp(10, 300) / 100).max(1),
-            (self.run_speed * (100 + curse_walk_speed_p).clamp(10, 300) / 100).max(1),
+            {
+                let aura_speed_pct: i32 = self.state_bonuses().map(|ab| ab.speed_pct).sum();
+                let base_ws = (self.walk_speed - self.equip_ws_bonus).max(1);
+                let eff_pct = (100 + eb.speed_pct + aura_speed_pct + curse_walk_speed_p).clamp(10, 300);
+                (base_ws * eff_pct / 100).max(1)
+            },
+            {
+                let aura_speed_pct: i32 = self.state_bonuses().map(|ab| ab.speed_pct).sum();
+                let base_rs = (self.run_speed - self.equip_speed_bonus).max(1);
+                let eff_pct = (100 + eb.speed_pct + aura_speed_pct + curse_walk_speed_p).clamp(10, 300);
+                (base_rs * eff_pct / 100).max(1)
+            },
             tables.attack_frame,
             tables.cast_frame,
             eb.attack_speed,

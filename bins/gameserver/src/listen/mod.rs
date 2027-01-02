@@ -376,12 +376,14 @@ pub(crate) fn boss_death_news_msg(
 }
 
 /// Lua attributes of `def` at `level`.
-fn skill_attribs(world: &World, def: &SkillDef, level: i32) -> HashMap<String, (i32, i32, i32)> {
+fn skill_attribs_ordered(world: &World, def: &SkillDef, level: i32) -> Vec<(String, (i32, i32, i32))> {
     let script = def.lvl_set_script.replace('/', "\\");
     let root = world.root.lock().expect("root");
-    crate::lua_vm::eval_skill_script_attribs(&root, &script, &def.lvl_settings, level)
-        .into_iter()
-        .collect()
+    crate::lua_vm::eval_skill_script_attribs_ordered(&root, &script, &def.lvl_settings, level)
+}
+
+fn skill_attribs(world: &World, def: &SkillDef, level: i32) -> HashMap<String, (i32, i32, i32)> {
+    skill_attribs_ordered(world, def, level).into_iter().collect()
 }
 
 /// Re-evaluates persisted timed self-buffs (`skill_states`) via Lua on login/restart

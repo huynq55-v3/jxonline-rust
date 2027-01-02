@@ -88,6 +88,7 @@ pub fn resolve_aura_spec<S: ScriptSource + ?Sized>(
         || (!target_enemy && !target_ally);
 
     let mut attrs: HashMap<String, (i32, i32, i32)> = HashMap::new();
+    let mut ordered_attrs: Vec<(String, (i32, i32, i32))> = Vec::new();
     let boosted_skills = stats.skills_with_equip_bonus(tables);
     // Normalize script path separators so both `\script\skill\wudu\无形蛊.lua`
     // and `/script/skill/wudu/无形蛊.lua` resolve consistently across platforms.
@@ -116,13 +117,16 @@ pub fn resolve_aura_spec<S: ScriptSource + ?Sized>(
             let iv = if eval.poison_interval > 0 { eval.poison_interval } else { 18 };
             entry.2 = iv as i32;
         }
-        for (k, v) in jx_player::skill_eval::eval_skill_script_attribs(
+        for (k, v) in jx_player::skill_eval::eval_skill_script_attribs_ordered(
             root,
             &norm_script,
             &def.lvl_settings,
             level,
         ) {
-            attrs.entry(k).or_insert(v);
+            if !attrs.contains_key(&k) {
+                ordered_attrs.push((k.clone(), v));
+                attrs.insert(k, v);
+            }
         }
     }
 
@@ -181,7 +185,11 @@ pub fn resolve_aura_spec<S: ScriptSource + ?Sized>(
         .map(|&(_, f, _)| f.max(18))
         .unwrap_or(0);
 
-    let (timed_bonus, timed_frames) = extract_timed_bonus_from_attrs(&attrs);
+    let (timed_bonus, timed_frames) = if ordered_attrs.is_empty() {
+        extract_timed_bonus_from_attrs(&attrs)
+    } else {
+        extract_timed_bonus_from_ordered_attrs(&ordered_attrs)
+    };
 
     Some(AuraEffectSpec {
         skill_id: aura_id,
@@ -213,7 +221,7 @@ pub fn resolve_aura_spec<S: ScriptSource + ?Sized>(
 }
 
 /// Extracts generic timed stat bonuses and max duration (frames) from any skill Lua script.
-pub use jx_player::extract_timed_bonus_from_attrs;
+pub use jx_player::{extract_timed_bonus_from_attrs, extract_timed_bonus_from_ordered_attrs};
 
 pub fn apply_aura_poison(
     npc: &mut NpcInstance,
