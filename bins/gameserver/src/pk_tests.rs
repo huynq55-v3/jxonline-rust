@@ -740,8 +740,8 @@ fn tianren_six_curse_helpers_wired_into_pvp_and_combat_284() {
     let mut t = jx_legacy_loader::load_player_tables(&root);
     t.pk.rate = 100;
 
-    // 1. `curse_phys_dmg_p` lowers physical damage in PvP (`143` Lịch Ma Đoạt Hồn).
-    let phys_eval = EvaluatedSkillDamage { phys_dmg: 1000, is_outer: true, ..Default::default() };
+    // 1. `curse_phys_dmg_p` lowers physical damage linearly via `GetWeaponEnhance()` in PvP (`143` Lịch Ma Đoạt Hồn).
+    let phys_eval = EvaluatedSkillDamage { phys_dmg: 1000, phys_base_in: 1000, is_outer: true, ..Default::default() };
     let (mut a0, mut b0) = (person(&t, "A0", 1, 1), person(&t, "B0", 2, 1));
     let dmg_base = strike_detailed(&t, &mut a0, "a0", &mut b0, "b0", &blow(&phys_eval)).unwrap().dmg;
     let (mut a1, mut b1) = (person(&t, "A1", 1, 1), person(&t, "B1", 2, 1));
@@ -749,6 +749,13 @@ fn tianren_six_curse_helpers_wired_into_pvp_and_combat_284() {
     let dmg_cursed = strike_detailed(&t, &mut a1, "a1", &mut b1, "b1", &blow(&phys_eval)).unwrap().dmg;
     assert!(dmg_cursed < dmg_base, "phys curse must reduce PvP damage: {dmg_cursed} vs {dmg_base}");
     assert!((dmg_cursed - dmg_base / 2).abs() <= 1);
+    // Boosted outer skill (base 100, +300% skill, +100% synergy -> 800, +150% weapon_enh -> 950)
+    // cursed by 143 Lv.20 (-215%): reduces only `base * 215 / 100` -> 735 (never 0).
+    let boosted_eval = EvaluatedSkillDamage { phys_dmg: 950, phys_base_in: 100, weapon_enh_pct: 150, is_outer: true, ..Default::default() };
+    let (mut a1b, mut b1b) = (person(&t, "A1b", 1, 1), person(&t, "B1b", 2, 1));
+    a1b.status.apply_curse(100, &EvaluatedCurse { skill_id: 143, duration_frames: 200, phys_dmg_p: -215, ..Default::default() });
+    let dmg_boosted_cursed = strike_detailed(&t, &mut a1b, "a1b", &mut b1b, "b1b", &blow(&boosted_eval)).unwrap().dmg;
+    assert_eq!(dmg_boosted_cursed, 735);
 
     // 2. `curse_deadly_strike_p` lowers deadly strike chance in PvP (`391` Nhiếp Hồn Loạn Tâm).
     let crit_eval = EvaluatedSkillDamage { phys_dmg: 1000, deadly_pct: 100, is_outer: true, ..Default::default() };
@@ -787,9 +794,12 @@ fn tianren_six_curse_helpers_wired_into_pvp_and_combat_284() {
     // 6. `curse_life_replenish_v` and `apply_curse_phys_dmg` (`391`, `143`).
     st.apply_curse(100, &EvaluatedCurse { skill_id: 391, duration_frames: 200, life_replenish_v: -25, ..Default::default() });
     assert_eq!(st.curse_life_replenish_v(100), -25);
-    assert_eq!(crate::listen::apply_curse_phys_dmg(1000, &st, 100), 1000);
+    assert_eq!(crate::listen::apply_curse_phys_dmg(1000, 1000, 0, &st, 100), 1000);
     st.apply_curse(100, &EvaluatedCurse { skill_id: 143, duration_frames: 200, phys_dmg_p: -30, ..Default::default() });
-    assert_eq!(crate::listen::apply_curse_phys_dmg(1000, &st, 100), 700);
+    assert_eq!(crate::listen::apply_curse_phys_dmg(1000, 1000, 0, &st, 100), 700);
+    // Negative curse `-215%` subtracts from `weapon_enh_pct` linearly on `phys_base_in` instead of zeroing.
+    st.apply_curse(100, &EvaluatedCurse { skill_id: 143, duration_frames: 200, phys_dmg_p: -215, ..Default::default() });
+    assert_eq!(crate::listen::apply_curse_phys_dmg(950, 100, 150, &st, 100), 735);
 }
 
 #[test]
