@@ -6,7 +6,7 @@ Chạy với thư mục data/server, thêm --check để chỉ kiểm tra.
 import argparse
 from pathlib import Path
 
-SCRIPT = Path("script/global/cac_phai_tiep_dan_de_tu/nga_my_tiep_dan_de_tu.lua")
+SCRIPT = Path("script/global/各派接引弟子/峨嵋接引弟子.lua")
 
 
 def patched(source: bytes) -> bytes:

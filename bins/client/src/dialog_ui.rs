@@ -109,7 +109,7 @@ fn rows_of(r: Rect4) -> usize {
     (r.h / LINE_H) as usize
 }
 
-/// `con_dong_tuyen_trach_gioi_dien.ini`
+/// `滚动选择界面.ini`
 #[derive(Resource, Clone)]
 pub struct DialogLayout {
     panel: Rect4,
@@ -123,7 +123,7 @@ pub struct DialogLayout {
 
 impl DialogLayout {
     fn load(files: &crate::files::Files) -> Self {
-        let ini = Ini::load(files, "con_dong_tuyen_trach_gioi_dien");
+        let ini = Ini::load(files, "滚动选择界面");
         let thumb = ini.rect("Select_Scroll_Btn");
         Self {
             panel: ini.rect("Main"),
@@ -187,8 +187,8 @@ pub fn spawn_dialog_ui(
     images: &mut Assets<Image>,
 ) {
     let layout = DialogLayout::load(files);
-    let art = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\npc_doi_thoai_dieu\con_dong_tuyen_trach_doi_thoai_dieu-tieu_2.spr", 0);
-    let thumb = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\hao_huu_qq\thong_dung_tha_dong_dieu.spr", 0);
+    let art = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\npc对话条\滚动选择对话条-小2.spr", 0);
+    let thumb = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\好友qq\通用拖动条.spr", 0);
     let at = |r: Rect4| Node {
         position_type: PositionType::Absolute,
         left: Val::Px(r.x),

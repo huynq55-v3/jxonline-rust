@@ -5,16 +5,16 @@
 
 use super::*;
 
-const TWNPC01: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc01\twnpc01.lua";
-const WINE_BOSS: &str = r"\script\luong_ho_khu\ba_lang_huyen\npc\ba_lang_huyen_tuu_diem_lao_ban_doi_thoai.lua";
-const TW_ONTIME: &str = r"\script\luong_ho_khu\ba_lang_huyen\npc\tw_ontime.lua";
-const TWOBJ02: &str = r"\script\luong_ho_khu\vu_lang_son\vu_lang_son\obj\twobj02.lua";
-const TWOBJ03: &str = r"\script\luong_ho_khu\vu_lang_son\vu_lang_son\obj\twobj03.lua";
-const TWOBJ04: &str = r"\script\luong_ho_khu\vu_lang_son\vu_lang_son\obj\twobj04.lua";
+const TWNPC01: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc01\twnpc01.lua";
+const WINE_BOSS: &str = r"\script\两湖区\巴陵县\npc\巴陵县_酒店老板对话.lua";
+const TW_ONTIME: &str = r"\script\两湖区\巴陵县\npc\tw_ontime.lua";
+const TWOBJ02: &str = r"\script\两湖区\武陵山\武陵山\obj\twobj02.lua";
+const TWOBJ03: &str = r"\script\两湖区\武陵山\武陵山\obj\twobj03.lua";
+const TWOBJ04: &str = r"\script\两湖区\武陵山\武陵山\obj\twobj04.lua";
 const SHOPS: [(&str, i32); 3] = [
-    (r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\thien_vuong_bang_mai_binh_khi_dich_doi_thoai.lua", 57),
-    (r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\thien_vuong_bang_mai_duoc_dich_doi_thoai.lua", 59),
-    (r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\thien_vuong_bang_mai_trang_bi_dich_doi_thoai.lua", 58),
+    (r"\script\两湖区\天王帮\天王帮\npc\天王帮_卖兵器的对话.lua", 57),
+    (r"\script\两湖区\天王帮\天王帮\npc\天王帮_卖药的对话.lua", 59),
+    (r"\script\两湖区\天王帮\天王帮\npc\天王帮_卖装备的对话.lua", 58),
 ];
 const ONE_HOUR_FRAMES: u64 = 1 * 600 * 18; // 1 * CTime * FramePerSec = 10800
 

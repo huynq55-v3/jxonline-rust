@@ -115,6 +115,7 @@ pub(crate) fn new_simbot_test_world(host: crate::module::simbot::SimbotHost) -> 
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: HashSet::new(),
+        no_spawn_worlds: Default::default(),
         map_names,
         pending_dismiss_mates: Default::default(),
         social: Default::default(),

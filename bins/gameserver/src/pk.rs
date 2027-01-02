@@ -327,21 +327,31 @@ pub fn strike_detailed(
     );
 
     let hp_before = target.stats.life.max(0);
-    let (dmg, new_mana) = apply_mana_shield(scaled_dmg, target.stats.mana, tb.mana_shield_pct);
+    let (dmg, new_mana) = if target.dev_flags.god {
+        (0, target.stats.mana)
+    } else {
+        apply_mana_shield(scaled_dmg, target.stats.mana, tb.mana_shield_pct)
+    };
     let (phys_after_shield, _) =
         apply_mana_shield(tables.pk.scale(phys), target.stats.mana, tb.mana_shield_pct);
     let phys_hp_lost = phys_after_shield.clamp(0, hp_before);
     target.stats.mana = new_mana;
-    target.stats.life = (target.stats.life - dmg).max(0);
-    let fatal_extra = apply_fatally_strike(
-        target.stats.life,
-        eval.fatally_strike_pct,
-        tb.fatally_strike_res,
-        seed ^ 0xFA7A,
-    );
-    if fatal_extra > 0 {
-        target.stats.life = (target.stats.life - fatal_extra).max(0);
-    }
+    let fatal_extra = if target.dev_flags.god {
+        target.stats.life = target.stats.life_max;
+        0
+    } else {
+        target.stats.life = (target.stats.life - dmg).max(0);
+        let fe = apply_fatally_strike(
+            target.stats.life,
+            eval.fatally_strike_pct,
+            tb.fatally_strike_res,
+            seed ^ 0xFA7A,
+        );
+        if fe > 0 {
+            target.stats.life = (target.stats.life - fe).max(0);
+        }
+        fe
+    };
     if target.stats.life > 0
         && eval.do_hurt > 0
         && (eval.do_hurt >= 100 || crate::combat::rng_percent(seed ^ 0xD048_5552) < eval.do_hurt)
@@ -383,7 +393,7 @@ pub fn strike_detailed(
         ab.return_res_p,
         tables.pk.rate,
     );
-    if returned_raw > 0 {
+    if returned_raw > 0 && !attacker.dev_flags.god {
         let (returned, new_atk_mana) =
             apply_mana_shield(returned_raw, attacker.stats.mana, ab.mana_shield_pct);
         attacker.stats.mana = new_atk_mana;

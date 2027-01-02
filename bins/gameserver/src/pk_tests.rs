@@ -51,6 +51,7 @@ pub(crate) fn person(tables: &PlayerTables, name: &str, camp: i32, pk_mode: u8) 
         last_quest_hash: 0,
         team_id: 0,
         is_simbot: false,
+        dev_flags: crate::listen::DevFlags::default(),
     }
 }
 
@@ -107,6 +108,8 @@ pub(crate) fn item(uid: u32, genre: u8) -> ItemInstance {
         magic_times: Vec::new(),
         magic_level_sum: 0,
         base_price: 0,
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     }
 }
 

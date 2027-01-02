@@ -148,8 +148,8 @@ fn tay_son_dao_342_loads_regions_npcs_mobs_droprate_and_shxt_scripts() {
 
     // Kiểm tra hai script lối vào sạch PGaming / hậu SHXT.
     for path in [
-        r"\script\giang_nam_khu\tay_son_thon\npc\npc_buxingrenshi.lua",
-        r"\script\giang_nam_khu\tay_son_thon\npc\npc_xishanxiaoer.lua",
+        r"\script\江南区\西山村\npc\npc_buxingrenshi.lua",
+        r"\script\江南区\西山村\npc\npc_xishanxiaoer.lua",
     ] {
         let txt = server_root.read_text(path).expect(path);
         for banned in ["DiViSonDao", "pgaming", "G_ACTIVITY", "DailogClass"] {

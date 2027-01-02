@@ -71,7 +71,7 @@ pub struct AudioTables {
     pub ui_sounds: HashMap<UiSound, String>,
     pub game_sounds: HashMap<GameSound, String>,
     pub player_sounds: HashMap<PlayerAction, String>,
-    /// Per-action player sounds from `settings/npcres/chu_giac_dong_tac_thanh_am_bieu.txt`, keyed by
+    /// Per-action player sounds from `settings/npcres/主角动作声音表.txt`, keyed by
     /// `(sex: 0 = MainMan / 1 = MainLady, canonical_action_key)`.
     pub player_action_sounds: HashMap<(i32, String), String>,
     pub npc_sounds: HashMap<(String, NpcAction), String>,
@@ -94,7 +94,7 @@ impl AudioTables {
     pub fn load(files: &Files) -> Self {
         let mut out = Self::default();
 
-        if let Some(txt) = files.text("ui/tap_hoi.ini") {
+        if let Some(txt) = files.text("ui/杂烩.ini") {
             let sections = parse_ini(&txt);
             if let Some(sec) = sections.iter().find(|s| s.name.eq_ignore_ascii_case("JustLaunched")) {
                 let count = sec.num("TitleMusicCount").unwrap_or(0.0).max(0.0) as usize;
@@ -153,7 +153,7 @@ impl AudioTables {
             }
         }
 
-        if let Some(txt) = files.text("settings/npcres/chu_giac_dong_tac_thanh_am_bieu.txt") {
+        if let Some(txt) = files.text("settings/npcres/主角动作声音表.txt") {
             let rows: Vec<Vec<&str>> = txt
                 .lines()
                 .map(|l| l.trim_end_matches('\r').split('\t').map(str::trim).collect())
@@ -208,7 +208,7 @@ impl AudioTables {
             }
         }
 
-        if let Some(txt) = files.text("settings/npcres/npc_dong_tac_thanh_am_bieu.txt") {
+        if let Some(txt) = files.text("settings/npcres/npc动作声音表.txt") {
             for line in txt.lines().skip(1) {
                 let cols: Vec<&str> = line.trim_end_matches('\r').split('\t').map(str::trim).collect();
                 let Some(res) = cols.first().filter(|s| !s.is_empty()) else {
@@ -490,7 +490,7 @@ impl BgmStream {
 }
 
 /// Extracts the raw MP3 payload from a RIFF/WAVE file encoded with format tag `0x0055`
-/// (MPEG Layer 3 inside `.wav`, e.g. `\sound\skill\thoi_son_dien_hai.wav`).
+/// (MPEG Layer 3 inside `.wav`, e.g. `\sound\skill\推山填海.wav`).
 fn extract_riff_mp3_payload(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
@@ -1584,7 +1584,7 @@ impl Audio {
         self.play_player_oneshot_for(action, 0, false);
     }
 
-    /// Plays the authentic weapon/action sound from `settings/npcres/chu_giac_dong_tac_thanh_am_bieu.txt`
+    /// Plays the authentic weapon/action sound from `settings/npcres/主角动作声音表.txt`
     /// (e.g. `RangeWPuncture` -> `sound_m06.wav` for spear thrust, `RangeWCut` -> `sound_m07.wav`,
     /// `MeleeWCut` -> `sound_m05.wav`, `RidePuncture` -> `sound_m16.wav`, and `MainLady` variants).
     pub fn play_player_action_name(
@@ -1761,7 +1761,7 @@ mod tests {
         assert!(files.find(walk).is_some(), "missing {walk}");
         assert!(files.find(run).is_some(), "missing {run}");
 
-        // Weapon-specific action sounds from chu_giac_dong_tac_thanh_am_bieu.txt (Spear thrust, Blade slash, Mounted puncture, Female)
+        // Weapon-specific action sounds from 主角动作声音表.txt (Spear thrust, Blade slash, Mounted puncture, Female)
         let spear_thrust = tables
             .player_action_sounds
             .get(&(0, canonical_action_sound_key("RangeWPuncture")))
@@ -1828,7 +1828,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn decodes_mp3_in_wav_sfx() {
         let Some(files) = client_files() else { return };
-        let wav = r"\sound\skill\thoi_son_dien_hai.wav";
+        let wav = r"\sound\skill\推山填海.wav";
         let bytes = files.read(wav).expect("mp3-in-wav file present");
         assert!(
             extract_riff_mp3_payload(&bytes).is_some(),

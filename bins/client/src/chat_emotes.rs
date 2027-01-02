@@ -1,4 +1,4 @@
-//! SHXT 2006 chat emotes (`Ui/bieu_tinh_dai_toan.ini`, `Ui/ChatPics.ini`, `Ui/ui3/bieu_tinh_phu_hieu_tuyen_trach_song_khau.ini`)
+//! SHXT 2006 chat emotes (`Ui/表情大全.ini`, `Ui/ChatPics.ini`, `Ui/ui3/表情符号选择窗口.ini`)
 //! and quick phrases (`Ui/autoexec.lua`, `Alt+0`..`Alt+9`).
 
 use std::collections::HashSet;
@@ -15,7 +15,7 @@ pub const SHXT_EMOTE_COUNT: usize = 58;
 pub const EMOTE_COLS: usize = 3;
 pub const QUICK_PHRASE_COUNT: usize = 10;
 
-/// One SHXT 2006 chat emote loaded from `Ui/bieu_tinh_dai_toan.ini` and validated against `Ui/ChatPics.ini`.
+/// One SHXT 2006 chat emote loaded from `Ui/表情大全.ini` and validated against `Ui/ChatPics.ini`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmoteDef {
     pub code: String,
@@ -102,13 +102,13 @@ impl ChatEmoteCatalog {
     }
 
     /// Loads strictly the SHXT 2006 emotes listed in `Ui/ChatPics.ini`, using shortcuts and tips
-    /// from `Ui/bieu_tinh_dai_toan.ini`. Post-SHXT entries (59+) are excluded.
+    /// from `Ui/表情大全.ini`. Post-SHXT entries (59+) are excluded.
     pub fn load(files: &Files) -> Self {
         let allowed = load_chat_pics(files);
         if allowed.is_empty() {
             return Self::default();
         }
-        let Some(text) = files.text(r"\Ui\bieu_tinh_dai_toan.ini") else {
+        let Some(text) = files.text(r"\Ui\表情大全.ini") else {
             return Self::default();
         };
         let sections = parse_ini(&text);
@@ -313,7 +313,7 @@ fn load_chat_pics(files: &Files) -> HashSet<String> {
     allowed
 }
 
-/// Layout and colours of `Ui/ui3/bieu_tinh_phu_hieu_tuyen_trach_song_khau.ini`.
+/// Layout and colours of `Ui/ui3/表情符号选择窗口.ini`.
 #[derive(Clone, Debug)]
 pub struct FacePickerConfig {
     pub cols_small: usize,
@@ -345,8 +345,8 @@ impl Default for FacePickerConfig {
             bg_color: Color::srgba(0.0, 0.0, 0.0, 0.88),
             bg_over: Color::srgb_u8(54, 86, 68),
             border_color: Color::srgb_u8(87, 85, 79),
-            more_img: r"\Spr\Ui3\chu_gioi_dien\bieu_tinh_phu_hieu_khoach_trien.spr".into(),
-            less_img: r"\Spr\Ui3\chu_gioi_dien\bieu_tinh_phu_hieu_khoach_trien_2.spr".into(),
+            more_img: r"\Spr\Ui3\主界面\表情符号扩展.spr".into(),
+            less_img: r"\Spr\Ui3\主界面\表情符号扩展2.spr".into(),
             more_tip: "Biểu thị nhiều hơn".into(),
             less_tip: "Biểu thị ít hơn".into(),
         }
@@ -355,7 +355,7 @@ impl Default for FacePickerConfig {
 
 impl FacePickerConfig {
     pub fn load(files: &Files) -> Self {
-        let ini = Ini::load(files, "bieu_tinh_phu_hieu_tuyen_trach_song_khau");
+        let ini = Ini::load(files, "表情符号选择窗口");
         Self::from_sections(ini.find("Main"), ini.find("BtnMore"), ini.find("BtnLess"))
     }
 
@@ -428,7 +428,7 @@ impl FacePickerConfig {
         }
         if let Some(more) = more {
             if let Some(img) = more.str("Image").filter(|s| !s.is_empty()) {
-                cfg.more_img = jx_data::ten_file::to_new(img).into_owned();
+                cfg.more_img = img.to_string();
             }
             if let Some(tip) = more.str("Tip").filter(|s| !s.is_empty()) {
                 cfg.more_tip = tip.trim().to_string();
@@ -436,7 +436,7 @@ impl FacePickerConfig {
         }
         if let Some(less) = less {
             if let Some(img) = less.str("Image").filter(|s| !s.is_empty()) {
-                cfg.less_img = jx_data::ten_file::to_new(img).into_owned();
+                cfg.less_img = img.to_string();
             }
             if let Some(tip) = less.str("Tip").filter(|s| !s.is_empty()) {
                 cfg.less_tip = tip.trim().to_string();
@@ -550,67 +550,67 @@ fn extract_lua_quoted(s: &str, quote: char) -> Option<String> {
     None
 }
 
-/// The 58 SHXT 2006 emotes (`Face1`..`Face58` in `Ui/bieu_tinh_dai_toan.ini`, matching `Ui/ChatPics.ini`).
+/// The 58 SHXT 2006 emotes (`Face1`..`Face58` in `Ui/表情大全.ini`, matching `Ui/ChatPics.ini`).
 fn default_shxt_emotes() -> Vec<EmoteDef> {
     const TABLE: [(&str, &str, &str); SHXT_EMOTE_COUNT] = [
-        (":)", "Mỉm cười", r"\Spr\Ui3\bieu_tinh\01.spr"),
-        (":D", "cười lớn", r"\Spr\Ui3\bieu_tinh\02.spr"),
-        (":o", "Giật mình", r"\Spr\Ui3\bieu_tinh\03.spr"),
-        (":(", "Khó xử", r"\Spr\Ui3\bieu_tinh\04.spr"),
-        (":L", "Khóc la", r"\Spr\Ui3\bieu_tinh\05.spr"),
-        (":B", "Bẽn lẽn", r"\Spr\Ui3\bieu_tinh\06.spr"),
-        (":@", "Thịnh nộ", r"\Spr\Ui3\bieu_tinh\07.spr"),
-        (":0", "Mỹ nữ", r"\Spr\Ui3\bieu_tinh\08.spr"),
-        (":$", "Giật mình", r"\Spr\Ui3\bieu_tinh\09.spr"),
-        ("@@", "Hôn mê", r"\Spr\Ui3\bieu_tinh\10.spr"),
-        (":H", "lạnh...", r"\Spr\Ui3\bieu_tinh\11.spr"),
-        ("^^", "Mồ hôi", r"\Spr\Ui3\bieu_tinh\12.spr"),
-        (":P", "Nhăn mặt", r"\Spr\Ui3\bieu_tinh\13.spr"),
-        (":M", "U sầu", r"\Spr\Ui3\bieu_tinh\14.spr"),
-        (":S", "im lặng", r"\Spr\Ui3\bieu_tinh\15.spr"),
-        (":T", "Khinh miệt", r"\Spr\Ui3\bieu_tinh\16.spr"),
-        (":Z", "Cân nhắc", r"\Spr\Ui3\bieu_tinh\17.spr"),
-        (":F", "Hăm dọa", r"\Spr\Ui3\bieu_tinh\18.spr"),
-        (":<", "Phiền muộn", r"\Spr\Ui3\bieu_tinh\19.spr"),
-        (r":\", "bị bạn đánh bại", r"\Spr\Ui3\bieu_tinh\20.spr"),
-        (":E", "Cười xấu xí", r"\Spr\Ui3\bieu_tinh\21.spr"),
-        (":!", "Bảo mật", r"\Spr\Ui3\bieu_tinh\22.spr"),
-        (":I", "nghe tôi nói", r"\Spr\Ui3\bieu_tinh\23.spr"),
-        ("^m^", "hey hey", r"\Spr\Ui3\bieu_tinh\24.spr"),
-        ("^0^", "Thân mật 1", r"\Spr\Ui3\bieu_tinh\25.spr"),
-        ("^o^", "Thân mật 2", r"\Spr\Ui3\bieu_tinh\26.spr"),
-        (":U", "Nước miếng", r"\Spr\Ui3\bieu_tinh\27.spr"),
-        (":-", "Ngủ", r"\Spr\Ui3\bieu_tinh\28.spr"),
-        (":K", "Rất", r"\Spr\Ui3\bieu_tinh\29.spr"),
-        (":W", "Bị đánh", r"\Spr\Ui3\bieu_tinh\30.spr"),
-        ("(bl)", "Trái dứa", r"\Spr\Ui3\bieu_tinh\31.spr"),
-        ("(bz)", "Túi", r"\Spr\Ui3\bieu_tinh\32.spr"),
-        ("(hz)", "Lạnh~", r"\Spr\Ui3\bieu_tinh\33.spr"),
-        ("(kl)", "Sọ người", r"\Spr\Ui3\bieu_tinh\34.spr"),
-        ("(pg)", "Trái táo", r"\Spr\Ui3\bieu_tinh\35.spr"),
-        ("(tl)", "Mặt trời", r"\Spr\Ui3\bieu_tinh\36.spr"),
-        ("(sl)", "Thắng lợi", r"\Spr\Ui3\bieu_tinh\37.spr"),
-        ("(xg)", "Trái dưa", r"\Spr\Ui3\bieu_tinh\38.spr"),
-        ("(xj)", "Trái chuối", r"\Spr\Ui3\bieu_tinh\39.spr"),
-        ("(db)", "Một đống túi", r"\Spr\Ui3\bieu_tinh\40.spr"),
-        ("(yt)", "Anh đào", r"\Spr\Ui3\bieu_tinh\41.spr"),
-        ("(yl)", "ánh trăng", r"\Spr\Ui3\bieu_tinh\42.spr"),
-        ("(zt)", "Đầu heo", r"\Spr\Ui3\bieu_tinh\43.spr"),
-        ("(xy)", "Mưa rơi", r"\Spr\Ui3\bieu_tinh\44.spr"),
-        ("(wh)", "Hỏi", r"\Spr\Ui3\bieu_tinh\45.spr"),
-        ("(sd)", "thiểm điện", r"\Spr\Ui3\bieu_tinh\46.spr"),
-        ("(gt)", "Kêu lên", r"\Spr\Ui3\bieu_tinh\47.spr"),
-        ("(qt)", "Nắm đấm", r"\Spr\Ui3\bieu_tinh\48.spr"),
-        ("(dm)", "Ngón cái", r"\Spr\Ui3\bieu_tinh\49.spr"),
-        ("(hx)", "Hồng tâm", r"\Spr\Ui3\bieu_tinh\55.spr"),
-        ("(gw1)", "Cống hoàn 1", r"\Spr\Ui3\bieu_tinh\50.spr"),
-        ("(gw2)", "Cống hoàn 2", r"\Spr\Ui3\bieu_tinh\51.spr"),
-        ("(gw3)", "Cống hoàn 3", r"\Spr\Ui3\bieu_tinh\52.spr"),
-        ("(gw4)", "Cống hoàn 4", r"\Spr\Ui3\bieu_tinh\53.spr"),
-        ("(gw5)", "Cống hoàn 5", r"\Spr\Ui3\bieu_tinh\54.spr"),
-        ("(jt)", "Tĩnh rượu", r"\Spr\Ui3\bieu_tinh\56.spr"),
-        ("(xm)", "Ngón tay nhỏ", r"\Spr\Ui3\bieu_tinh\57.spr"),
-        ("(xh)", "Hoa tươi", r"\Spr\Ui3\bieu_tinh\58.spr"),
+        (":)", "Mỉm cười", r"\Spr\Ui3\表情\01.spr"),
+        (":D", "cười lớn", r"\Spr\Ui3\表情\02.spr"),
+        (":o", "Giật mình", r"\Spr\Ui3\表情\03.spr"),
+        (":(", "Khó xử", r"\Spr\Ui3\表情\04.spr"),
+        (":L", "Khóc la", r"\Spr\Ui3\表情\05.spr"),
+        (":B", "Bẽn lẽn", r"\Spr\Ui3\表情\06.spr"),
+        (":@", "Thịnh nộ", r"\Spr\Ui3\表情\07.spr"),
+        (":0", "Mỹ nữ", r"\Spr\Ui3\表情\08.spr"),
+        (":$", "Giật mình", r"\Spr\Ui3\表情\09.spr"),
+        ("@@", "Hôn mê", r"\Spr\Ui3\表情\10.spr"),
+        (":H", "lạnh...", r"\Spr\Ui3\表情\11.spr"),
+        ("^^", "Mồ hôi", r"\Spr\Ui3\表情\12.spr"),
+        (":P", "Nhăn mặt", r"\Spr\Ui3\表情\13.spr"),
+        (":M", "U sầu", r"\Spr\Ui3\表情\14.spr"),
+        (":S", "im lặng", r"\Spr\Ui3\表情\15.spr"),
+        (":T", "Khinh miệt", r"\Spr\Ui3\表情\16.spr"),
+        (":Z", "Cân nhắc", r"\Spr\Ui3\表情\17.spr"),
+        (":F", "Hăm dọa", r"\Spr\Ui3\表情\18.spr"),
+        (":<", "Phiền muộn", r"\Spr\Ui3\表情\19.spr"),
+        (r":\", "bị bạn đánh bại", r"\Spr\Ui3\表情\20.spr"),
+        (":E", "Cười xấu xí", r"\Spr\Ui3\表情\21.spr"),
+        (":!", "Bảo mật", r"\Spr\Ui3\表情\22.spr"),
+        (":I", "nghe tôi nói", r"\Spr\Ui3\表情\23.spr"),
+        ("^m^", "hey hey", r"\Spr\Ui3\表情\24.spr"),
+        ("^0^", "Thân mật 1", r"\Spr\Ui3\表情\25.spr"),
+        ("^o^", "Thân mật 2", r"\Spr\Ui3\表情\26.spr"),
+        (":U", "Nước miếng", r"\Spr\Ui3\表情\27.spr"),
+        (":-", "Ngủ", r"\Spr\Ui3\表情\28.spr"),
+        (":K", "Rất", r"\Spr\Ui3\表情\29.spr"),
+        (":W", "Bị đánh", r"\Spr\Ui3\表情\30.spr"),
+        ("(bl)", "Trái dứa", r"\Spr\Ui3\表情\31.spr"),
+        ("(bz)", "Túi", r"\Spr\Ui3\表情\32.spr"),
+        ("(hz)", "Lạnh~", r"\Spr\Ui3\表情\33.spr"),
+        ("(kl)", "Sọ người", r"\Spr\Ui3\表情\34.spr"),
+        ("(pg)", "Trái táo", r"\Spr\Ui3\表情\35.spr"),
+        ("(tl)", "Mặt trời", r"\Spr\Ui3\表情\36.spr"),
+        ("(sl)", "Thắng lợi", r"\Spr\Ui3\表情\37.spr"),
+        ("(xg)", "Trái dưa", r"\Spr\Ui3\表情\38.spr"),
+        ("(xj)", "Trái chuối", r"\Spr\Ui3\表情\39.spr"),
+        ("(db)", "Một đống túi", r"\Spr\Ui3\表情\40.spr"),
+        ("(yt)", "Anh đào", r"\Spr\Ui3\表情\41.spr"),
+        ("(yl)", "ánh trăng", r"\Spr\Ui3\表情\42.spr"),
+        ("(zt)", "Đầu heo", r"\Spr\Ui3\表情\43.spr"),
+        ("(xy)", "Mưa rơi", r"\Spr\Ui3\表情\44.spr"),
+        ("(wh)", "Hỏi", r"\Spr\Ui3\表情\45.spr"),
+        ("(sd)", "thiểm điện", r"\Spr\Ui3\表情\46.spr"),
+        ("(gt)", "Kêu lên", r"\Spr\Ui3\表情\47.spr"),
+        ("(qt)", "Nắm đấm", r"\Spr\Ui3\表情\48.spr"),
+        ("(dm)", "Ngón cái", r"\Spr\Ui3\表情\49.spr"),
+        ("(hx)", "Hồng tâm", r"\Spr\Ui3\表情\55.spr"),
+        ("(gw1)", "Cống hoàn 1", r"\Spr\Ui3\表情\50.spr"),
+        ("(gw2)", "Cống hoàn 2", r"\Spr\Ui3\表情\51.spr"),
+        ("(gw3)", "Cống hoàn 3", r"\Spr\Ui3\表情\52.spr"),
+        ("(gw4)", "Cống hoàn 4", r"\Spr\Ui3\表情\53.spr"),
+        ("(gw5)", "Cống hoàn 5", r"\Spr\Ui3\表情\54.spr"),
+        ("(jt)", "Tĩnh rượu", r"\Spr\Ui3\表情\56.spr"),
+        ("(xm)", "Ngón tay nhỏ", r"\Spr\Ui3\表情\57.spr"),
+        ("(xh)", "Hoa tươi", r"\Spr\Ui3\表情\58.spr"),
     ];
     TABLE
         .into_iter()
@@ -698,15 +698,15 @@ BtnWidth=26
 BtnHeight=26
 [BtnMore]
 Left=105
-Image=\\Spr\\Ui3\\chu_gioi_dien\\bieu_tinh_phu_hieu_khoach_trien.spr
+Image=\\Spr\\Ui3\\主界面\\表情符号扩展.spr
 [BtnLess]
 Left=235
-Image=\\Spr\\Ui3\\chu_gioi_dien\\bieu_tinh_phu_hieu_khoach_trien_2.spr
+Image=\\Spr\\Ui3\\主界面\\表情符号扩展2.spr
 ";
         let shxt = FacePickerConfig::from_ini_text(shxt_ini);
         assert_eq!((shxt.cols_small, shxt.cols_large, shxt.rows), (5, 10, 6));
-        assert!(shxt.more_img.ends_with("bieu_tinh_phu_hieu_khoach_trien.spr"));
-        assert!(shxt.less_img.ends_with("bieu_tinh_phu_hieu_khoach_trien_2.spr"));
+        assert!(shxt.more_img.ends_with("表情符号扩展.spr"));
+        assert!(shxt.less_img.ends_with("表情符号扩展2.spr"));
 
         // Localized VNG variant: `ColumnCount=10`, `BigColumnCount=5`, `Width=130`.
         let vng_ini = "\
@@ -720,10 +720,10 @@ BtnWidth=26
 BtnHeight=26
 [BtnMore]
 Left=235
-Image=\\Spr\\Ui3\\chu_gioi_dien\\bieu_tinh_phu_hieu_khoach_trien_3.spr
+Image=\\Spr\\Ui3\\主界面\\表情符号扩展3.spr
 [BtnLess]
 Left=209
-Image=\\Spr\\Ui3\\chu_gioi_dien\\bieu_tinh_phu_hieu_khoach_trien_4.spr
+Image=\\Spr\\Ui3\\主界面\\表情符号扩展4.spr
 ";
         let vng = FacePickerConfig::from_ini_text(vng_ini);
         assert_eq!((vng.cols_small, vng.cols_large, vng.rows), (5, 10, 6));
@@ -747,7 +747,7 @@ Image=\\Spr\\Ui3\\chu_gioi_dien\\bieu_tinh_phu_hieu_khoach_trien_4.spr
             let spr = files.spr(&e.spr).unwrap_or_else(|| panic!("missing sprite {}", e.spr));
             assert!(!spr.frames.is_empty(), "empty sprite {}", e.spr);
         }
-        // Picker layout matches bieu_tinh_phu_hieu_tuyen_trach_song_khau.ini (both SHXT 2006 and VNG variants).
+        // Picker layout matches 表情符号选择窗口.ini (both SHXT 2006 and VNG variants).
         let picker = FacePickerConfig::load(&files);
         assert_eq!((picker.cols_small, picker.cols_large, picker.rows), (5, 10, 6));
         assert_eq!((picker.btn_w, picker.btn_h), (26.0, 26.0));

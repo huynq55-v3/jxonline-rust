@@ -19,6 +19,26 @@ const LUA_TNUMBER: c_int = 3;
 const LUA_TSTRING: c_int = 4;
 const LUA_TFUNCTION: c_int = 6;
 
+const LUA_SANDBOX: &str = r#"
+local _os_date, _os_time, _os_clock, _os_difftime = os and os.date, os and os.time, os and os.clock, os and os.difftime
+os = { date = _os_date, time = _os_time, clock = _os_clock, difftime = _os_difftime }
+if string then string.dump = nil end
+io = nil
+package = nil
+require = nil
+debug = nil
+dofile = nil
+loadfile = nil
+load = nil
+loadstring = nil
+module = nil
+collectgarbage = nil
+newproxy = nil
+coroutine = nil
+jit = nil
+ffi = nil
+"#;
+
 const LUA_SKILL_PRELUDE: &str = r#"
 strfind = string.find
 strsub = string.sub
@@ -56,6 +76,54 @@ type FnType = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type FnToLString = unsafe extern "C" fn(*mut c_void, c_int, *mut usize) -> *const c_char;
 type FnToNumberX = unsafe extern "C" fn(*mut c_void, c_int, *mut c_int) -> f64;
 type FnSetTop = unsafe extern "C" fn(*mut c_void, c_int);
+type FnSetHook = unsafe extern "C" fn(
+    *mut c_void,
+    Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    c_int,
+    c_int,
+);
+type FnError = unsafe extern "C" fn(*mut c_void) -> c_int;
+type FnGC = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
+
+const LUA_MASKCOUNT: c_int = 8;
+const LUA_GCCOUNT: c_int = 3;
+const LUA_HOOK_COUNT: c_int = 10_000;
+const MAX_HOOK_ISLAND_KB: c_int = 65_536; // 64 MB memory ceiling
+
+thread_local! {
+    static SKILL_LUA_BUDGET_ISLANDS: std::cell::Cell<i64> = const { std::cell::Cell::new(200) };
+}
+
+fn reset_skill_lua_budget() {
+    SKILL_LUA_BUDGET_ISLANDS.with(|b| b.set(200)); // 2M VM instructions per call
+}
+
+unsafe extern "C" fn skill_lua_guard_hook(l: *mut c_void, _ar: *mut c_void) {
+    let exhausted = SKILL_LUA_BUDGET_ISLANDS.with(|b| {
+        let v = b.get();
+        if v <= 0 {
+            true
+        } else {
+            b.set(v - 1);
+            false
+        }
+    });
+    let over_mem = match skill_lua_lib() {
+        Ok(lib) => (lib.gc)(l, LUA_GCCOUNT, 0) > MAX_HOOK_ISLAND_KB,
+        Err(_) => false,
+    };
+    if exhausted || over_mem {
+        if let Ok(lib) = skill_lua_lib() {
+            let msg: &[u8] = if over_mem {
+                b"script memory limit exceeded"
+            } else {
+                b"script instruction budget exceeded"
+            };
+            (lib.pushlstring)(l, msg.as_ptr() as *const c_char, msg.len());
+            (lib.error)(l);
+        }
+    }
+}
 
 use jx_lua as _;
 
@@ -85,6 +153,18 @@ extern "C" {
     fn lua_tolstring(l: *mut c_void, idx: c_int, len: *mut usize) -> *const c_char;
     fn lua_tonumberx(l: *mut c_void, idx: c_int, isnum: *mut c_int) -> f64;
     fn lua_settop(l: *mut c_void, idx: c_int);
+    fn lua_sethook(
+        l: *mut c_void,
+        func: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+        mask: c_int,
+        count: c_int,
+    );
+    fn lua_error(l: *mut c_void) -> c_int;
+    fn lua_gc(l: *mut c_void, what: c_int, ...) -> c_int;
+}
+
+unsafe extern "C" fn lua_gc_wrapper(l: *mut c_void, what: c_int, data: c_int) -> c_int {
+    lua_gc(l, what, data)
 }
 
 struct SkillLuaLib {
@@ -100,6 +180,9 @@ struct SkillLuaLib {
     tolstring: FnToLString,
     tonumberx: FnToNumberX,
     settop: FnSetTop,
+    sethook: FnSetHook,
+    error: FnError,
+    gc: FnGC,
 }
 
 unsafe impl Send for SkillLuaLib {}
@@ -121,6 +204,9 @@ fn skill_lua_lib() -> Result<&'static SkillLuaLib, String> {
         tolstring: lua_tolstring,
         tonumberx: lua_tonumberx,
         settop: lua_settop,
+        sethook: lua_sethook,
+        error: lua_error,
+        gc: lua_gc_wrapper,
     }))
 }
 
@@ -136,8 +222,12 @@ impl SkillLuaState {
         if ptr.is_null() {
             return Err("luaL_newstate returned null".into());
         }
-        unsafe { (lib.openlibs)(ptr) };
+        unsafe {
+            (lib.openlibs)(ptr);
+            (lib.sethook)(ptr, Some(skill_lua_guard_hook), LUA_MASKCOUNT, LUA_HOOK_COUNT);
+        }
         let st = Self { lib, ptr };
+        st.exec_chunk("jx_skill_sandbox", LUA_SANDBOX)?;
         st.exec_chunk("jx_skill_prelude", LUA_SKILL_PRELUDE)?;
         Ok(st)
     }
@@ -146,13 +236,14 @@ impl SkillLuaState {
         let cname = CString::new(name.replace('\0', "_"))
             .unwrap_or_else(|_| CString::new("skill").unwrap());
         let bytes = code.as_bytes();
+        reset_skill_lua_budget();
         unsafe {
             let rc = (self.lib.loadbufferx)(
                 self.ptr,
                 bytes.as_ptr() as *const c_char,
                 bytes.len(),
                 cname.as_ptr(),
-                ptr::null(),
+                c"t".as_ptr(),
             );
             if rc != 0 {
                 return Err(self.pop_err());
@@ -179,6 +270,7 @@ impl SkillLuaState {
 
     fn call_level_data(&self, setting: &str, data: &str, level: i32) -> Option<(i32, i32, i32)> {
         let cfn = CString::new("GetSkillLevelData").unwrap();
+        reset_skill_lua_budget();
         unsafe {
             let ty = (self.lib.getglobal)(self.ptr, cfn.as_ptr());
             if ty != LUA_TFUNCTION {
@@ -997,5 +1089,94 @@ mod tests {
         let stats = PlayerStats { skill_bonus: bonus, ..default() };
         assert_eq!([(65, 1), (63, 1), (357, 3), (210, -1), (53, -1)].map(|(id, s)| stats.added_skill_level(id, s)), [6, 3, 1, 1, 0]);
         assert_eq!(SkillBonus::parse(&["1", "0"]), None);
+    }
+
+    #[test]
+    fn lua_sandbox_strips_dangerous_globals_and_os_functions() {
+        let st = SkillLuaState::new().expect("SkillLuaState::new");
+        st.exec_chunk(
+            "check_sandbox",
+            r#"
+            local forbidden = {
+                { "os.execute", os and os.execute },
+                { "os.remove", os and os.remove },
+                { "os.rename", os and os.rename },
+                { "os.tmpname", os and os.tmpname },
+                { "os.getenv", os and os.getenv },
+                { "os.setlocale", os and os.setlocale },
+                { "os.exit", os and os.exit },
+                { "io", io },
+                { "package", package },
+                { "require", require },
+                { "debug", debug },
+                { "dofile", dofile },
+                { "loadfile", loadfile },
+                { "load", load },
+                { "loadstring", loadstring },
+                { "module", module },
+                { "collectgarbage", collectgarbage },
+                { "newproxy", newproxy },
+                { "coroutine", coroutine },
+                { "jit", jit },
+                { "ffi", ffi },
+                { "string.dump", string and string.dump },
+            }
+            for i = 1, #forbidden do
+                local name, val = forbidden[i][1], forbidden[i][2]
+                assert(val == nil, name .. " must be nil in sandbox")
+            end
+            assert(type(os.date) == "function", "os.date should remain available")
+            assert(type(os.time) == "function", "os.time should remain available")
+            assert(type(os.clock) == "function", "os.clock should remain available")
+            assert(type(os.difftime) == "function", "os.difftime should remain available")
+            "#,
+        )
+        .expect("sandbox assertions should pass");
+    }
+
+    #[test]
+    fn lua_sandbox_rejects_precompiled_bytecode() {
+        let st = SkillLuaState::new().expect("SkillLuaState::new");
+        let err = st
+            .exec_chunk("bytecode_chunk", "\x1bLua\x54\x00\x19\r\n\x1a\n")
+            .expect_err("precompiled Lua bytecode must be rejected");
+        assert!(
+            err.contains("binary") || err.contains("text"),
+            "unexpected error for bytecode rejection: {err}"
+        );
+    }
+
+    #[test]
+    fn lua_sandbox_aborts_infinite_loop() {
+        let st = SkillLuaState::new().expect("SkillLuaState::new");
+        let err = st
+            .exec_chunk("infinite_loop", "while true do end")
+            .expect_err("infinite loop must be aborted by instruction guard");
+        assert!(
+            err.contains("instruction budget"),
+            "unexpected error for infinite loop: {err}"
+        );
+    }
+
+    #[test]
+    fn lua_sandbox_allows_normal_skill_tooltip_script() {
+        let st = SkillLuaState::new().expect("SkillLuaState::new");
+        st.exec_chunk(
+            "normal_skill",
+            r#"
+            function GetSkillLevelData(levelname, data, level)
+                if levelname == "skill_cost_v" then
+                    return floor(10 + level * 2)
+                elseif levelname == "physicsdamage_v" then
+                    return format("%d,%d,%d", level * 5, 0, level * 10)
+                end
+                return ""
+            end
+            "#,
+        )
+        .expect("normal skill script should load");
+        assert_eq!(st.call_level_data("skill_cost_v", "", 5), Some((20, 0, 0)));
+        assert_eq!(st.call_level_data("physicsdamage_v", "", 5), Some((25, 0, 50)));
+        assert_eq!(st.call_level_data("unknown", "", 5), None);
     }
 }

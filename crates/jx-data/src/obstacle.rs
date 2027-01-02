@@ -167,8 +167,8 @@ mod tests {
     #[cfg_attr(any(no_client_data, no_server_data), ignore = "cần data/client và data/server")]
     fn baling_region_101_95_at_521_977_is_walkable() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let srv = crate::DataRoot::open(manifest.join("../../data/server")).ok().and_then(|r| r.path("maps/luong_ho_khu/ba_lang_huyen/v_095/101_region_s.dat")).unwrap_or_default();
-        let cli = crate::DataRoot::open(manifest.join("../../data/client")).ok().and_then(|r| r.path("maps/luong_ho_khu/ba_lang_huyen/v_095/101_region_c.dat")).unwrap_or_default();
+        let srv = crate::DataRoot::open(manifest.join("../../data/server")).ok().and_then(|r| r.path("maps/两湖区/巴陵县/v_095/101_region_s.dat")).unwrap_or_default();
+        let cli = crate::DataRoot::open(manifest.join("../../data/client")).ok().and_then(|r| r.path("maps/两湖区/巴陵县/v_095/101_region_c.dat")).unwrap_or_default();
         if !srv.is_file() || !cli.is_file() {
             return;
         }

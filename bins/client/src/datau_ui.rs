@@ -95,12 +95,12 @@ impl DaTauLayout {
             notice,
             notice_color,
             reward_imgs: [
-                str_or("ExpBtn", "Image", r"\Spr\Ui\Custom\DaTau\ExpBtn.spr"),
-                str_or("MoneyBtn", "Image", r"\Spr\Ui\Custom\DaTau\Money.spr"),
-                str_or("ItemBtn", "Image", r"\Spr\Ui\Custom\DaTau\Item.spr"),
-                str_or("PointBtn", "Image", r"\Spr\Ui\Custom\DaTau\PointBtn.spr"),
-                str_or("LuckyBtn", "Image", r"\Spr\Ui\Custom\DaTau\Lucky.spr"),
-                str_or("RandomBtn", "Image", r"\Spr\Ui\Custom\DaTau\Random.spr"),
+                str_or("ExpBtn", "Image", r"\spr\ui\custom\datau\expbtn.spr"),
+                str_or("MoneyBtn", "Image", r"\spr\ui\custom\datau\money.spr"),
+                str_or("ItemBtn", "Image", r"\spr\ui\custom\datau\item.spr"),
+                str_or("PointBtn", "Image", r"\spr\ui\custom\datau\pointbtn.spr"),
+                str_or("LuckyBtn", "Image", r"\spr\ui\custom\datau\lucky.spr"),
+                str_or("RandomBtn", "Image", r"\spr\ui\custom\datau\random.spr"),
             ],
             reward_tips: [
                 str_or("ExpBtn", "Tip", "Kinh nghiệm"),

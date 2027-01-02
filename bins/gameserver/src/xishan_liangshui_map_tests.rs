@@ -53,7 +53,7 @@ fn collect_trap_targets(root: &DataRoot, dir: &str, out: &mut HashMap<u32, i32>)
             if let Ok(text) = root.read_text(rel) {
                 if let Some(target) = parse_newworld_target(&text) {
                     let vpath = format!("\\{}", rel.replace('/', "\\"));
-                    out.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath))), target);
+                    out.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath)), target);
                 }
             }
         }
@@ -105,11 +105,11 @@ fn xishan_liangshui_maps_load_traps_and_levels() {
     // Kiểm tra đủ các cặp trap hai chiều (ngoại trừ lối sang map 196 thuộc #298).
     let mut targets = HashMap::new();
     for dir in [
-        "script/giang_nam_khu/tay_son_thon",
-        "script/giang_nam_khu/la_tieu_son/luong_thuy_dong_me_cung",
-        "script/giang_nam_khu/la_tieu_son/la_tieu_son/trap",
-        "script/giang_nam_khu/vu_di_son/vu_di_son/trap",
-        "script/giang_nam_khu/nhan_dang_son/nhan_dang_son/trap",
+        "script/江南区/西山村",
+        "script/江南区/罗霄山/两水洞迷宫",
+        "script/江南区/罗霄山/罗霄山/trap",
+        "script/江南区/武夷山/武夷山/trap",
+        "script/江南区/雁荡山/雁荡山/trap",
     ] {
         collect_trap_targets(&server_root, dir, &mut targets);
     }

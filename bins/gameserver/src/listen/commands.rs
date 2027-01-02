@@ -498,7 +498,15 @@ pub(crate) fn run_quest_tp(
         let mut out = String::new();
         out.push_str(&format!("warp {dest_world} {wx} {wy}\n"));
         out.push_str(&role.stats.stat_line(&world.player_tables));
-        emit_datau_lines(role, false, &mut out);
+        emit_datau_lines(
+            role,
+            false,
+            &world.modules,
+            Some(&world.root),
+            &world.player_tables,
+            &world.item_catalog,
+            &mut out,
+        );
         push_quest_lines_and_hash(world, role, &mut out);
         out.push_str(&format!(
             "msg Đã dùng Thần Hành Phù dịch chuyển đến {map_name} ({hx}, {hy})!\n"
@@ -538,7 +546,15 @@ pub(super) fn emit_store_box_lines(role: &Role, out: &mut String) {
     out.push_str("box_end\n");
 }
 
-pub(super) fn emit_datau_lines(role: &Role, open_ui: bool, out: &mut String) {
+pub(super) fn emit_datau_lines(
+    role: &Role,
+    open_ui: bool,
+    modules: &crate::module::Modules,
+    root: Option<&Mutex<DataRoot>>,
+    tables: &PlayerTables,
+    item_catalog: &ItemCatalog,
+    out: &mut String,
+) {
     let packed = role.stats.tasks.get(&1020).copied().unwrap_or(0) as u32;
     let times = (packed & 0xFF) as i32;
     let links = ((packed >> 8) & 0xFF) as i32;
@@ -551,6 +567,10 @@ pub(super) fn emit_datau_lines(role: &Role, open_ui: bool, out: &mut String) {
         out.push_str("datau_open\n");
     }
     out.push_str(&format!("datau {streak} {course} {links} {loops} {cancels} {ready}\n"));
+    let task_line = modules.datau_task_line(root, &role.stats, tables, item_catalog);
+    if !task_line.is_empty() {
+        out.push_str(&task_line);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -697,6 +717,8 @@ pub(super) fn give_script_items(
                     icon: String::new(),
                     magic: Vec::new(),
                     magic_times: Vec::new(),
+                    forbit_sell: false,
+                    stack: jx_item::StackRule::NONE,
                 });
             if role.stats.add_to_bag(item).is_ok() {
                 added = true;
@@ -791,7 +813,7 @@ fn emit_script_outcome_inner(
         role.open_ktc = false;
         out.push_str(&format!("warp {w} {x} {y}\n"));
         migrate_legacy_datau_tasks(role);
-        emit_datau_lines(role, false, out);
+        emit_datau_lines(role, false, modules, Some(root), tables, item_catalog, out);
     }
     if let Some(shop_id) = outcome.open_shop {
         role.open_shop_at = Some((role.world, role.x, role.y));
@@ -814,13 +836,13 @@ fn emit_script_outcome_inner(
         out.push_str("tong_none\n");
     }
     if outcome.open_datau {
-        emit_datau_lines(role, true, out);
+        emit_datau_lines(role, true, modules, Some(root), tables, item_catalog, out);
     }
     for (obj_id, w, x, y, label) in &outcome.minimap_objs {
         out.push_str(&format!("minimap_obj {obj_id} {w} {x} {y} {}\n", clean_line(label)));
     }
     if script.to_ascii_lowercase().contains("seasonnpc") {
-        emit_datau_lines(role, false, out);
+        emit_datau_lines(role, false, modules, Some(root), tables, item_catalog, out);
     }
     let qlines = modules.status_lines(role);
     role.last_quest_hash = crate::listen::fnv1a_64(&qlines);
@@ -3684,19 +3706,10 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
         }
     };
 
-    let grant_starter_potions = |s: &mut CharacterStats| {
-        for &(detail, level, qty) in &[(0u8, 1i32, 5u16), (1, 1, 5), (2, 1, 2)] {
-            let _ = s.add_potion(&world.item_catalog, detail, level, qty, &mut || {
-                world.next_uid.fetch_add(1, Ordering::Relaxed)
-            });
-        }
-    };
-
     let make_starter = || {
         let mut s = CharacterStats::new_wood(&world.player_tables);
         if !apply_vip_if_needed(&mut s) {
             s.cash = 500;
-            grant_starter_potions(&mut s);
         }
         let mut r = Role {
             name: role_name.to_string(),
@@ -3733,6 +3746,7 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
             last_quest_hash: 0,
             team_id: 0,
             is_simbot: false,
+            dev_flags: DevFlags::default(),
         };
         let _ = sync_zone_fight_state(&world.safe_zones, &mut r);
         r.stat_dirty = false;
@@ -3790,9 +3804,6 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                     stats.mana = stats.mana.max(data.mana.min(stats.mana_max));
                 }
                 let vip_upgraded = apply_vip_if_needed(&mut r.stats);
-                if is_brand_new && !vip_upgraded {
-                    grant_starter_potions(&mut r.stats);
-                }
                 let min_cells = if world.indoor_worlds.contains(&r.world) {
                     1
                 } else {
@@ -3889,7 +3900,27 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                 .map(|r| crate::social::format_sync_lines(r, &accounts))
                 .unwrap_or_default();
             if let Some(r) = accounts.get_mut(acct_name).and_then(|a| a.role.as_mut()) {
+                r.dev_flags = DevFlags::default();
+                let no_spawn = u8::from(
+                    world
+                        .no_spawn_worlds
+                        .lock()
+                        .expect("no_spawn_worlds")
+                        .contains(&r.world),
+                );
+                r.pending_events.push(format!("tt_flags 0 0 0 0 {no_spawn}"));
                 r.pending_events.extend(sync_lines);
+                let mut datau_out = String::new();
+                emit_datau_lines(
+                    r,
+                    false,
+                    &world.modules,
+                    Some(&world.root),
+                    &world.player_tables,
+                    &world.item_catalog,
+                    &mut datau_out,
+                );
+                r.pending_events.extend(datau_out.lines().map(str::to_string));
                 // Deliver queued offline whispers AFTER `friend_sync_*` so the client already knows
                 // whether each sender is a friend (pink `TextColorFriend` vs `TextColorUnknown`).
                 let whisper_muted = (r.muted_channels & (1u32 << 4)) != 0;
@@ -4178,7 +4209,7 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
         let root = world.root.lock().expect("root");
         d.skill_cost_at_level(&root, skill_lv)
     };
-    if !attacker.stats.can_pay_skill_cost(cost_type, skill_cost) {
+    if !attacker.can_pay_skill_cost(cost_type, skill_cost) {
         return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
     }
     let max_range = {
@@ -4191,7 +4222,7 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
     if let Err(code) = attacker.check_skill_cadence(skill_id, now) {
         return format!("fail {code}\n");
     }
-    if !attacker.stats.try_pay_skill_cost(cost_type, skill_cost) {
+    if !attacker.try_pay_skill_cost(cost_type, skill_cost) {
         return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
     }
     attacker.commit_skill_timers(&world.player_tables, skill_id, now);
@@ -4484,8 +4515,8 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
     if struck.is_some() && !is_pure_curse && crate::player::roll_skill_exp_gain(seed) {
         let leveled = sdef.and_then(|d| {
             let root = world.root.lock().expect("root");
-            let gain = d.skill_exp_gain_at_level(&root, skill_lv);
-            attacker.stats.add_skill_exp_with_root(skill_id, gain, &world.player_tables, &root)
+            let (exp_skill_id, gain) = d.skill_exp_award_at_level(&root, skill_lv);
+            attacker.stats.add_skill_exp_with_root(exp_skill_id, gain, &world.player_tables, &root)
         });
         if let Some((new_lv, true)) = leveled {
             attacker
@@ -4682,7 +4713,7 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
             let rng = world.player_tables.skill_range_at_level(&root, skill_id, lv) as f64;
             (ct, sc, rng.max(d.attack_radius as f64))
         };
-        if !role.stats.can_pay_skill_cost(cost_type, skill_cost) {
+        if !role.can_pay_skill_cost(cost_type, skill_cost) {
             return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
         }
         if let Err(code) = role.check_skill_cadence(skill_id, now) {
@@ -4743,17 +4774,19 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
     // Deduct caster cost and commit action/delay timers.
     let caster_stat_line = {
         let role = accounts.get_mut(name).and_then(|a| a.role.as_mut()).expect("checked");
-        if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+        if !role.try_pay_skill_cost(cost_type, skill_cost) {
             return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
         }
-        let pre_action_frames = role.action_frames(&world.player_tables, skill_id, now).max(0) as u64;
-        role.action_ready_frame = now.saturating_add(pre_action_frames);
-        let pre_delay_frames = role.stats.skill_delay_frames(&world.player_tables, skill_id);
-        if pre_delay_frames > 0 {
-            role.skill_next_cast_frame
-                .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
-        } else {
-            role.skill_next_cast_frame.remove(&skill_id);
+        if !role.dev_flags.no_cd {
+            let pre_action_frames = role.action_frames(&world.player_tables, skill_id, now).max(0) as u64;
+            role.action_ready_frame = now.saturating_add(pre_action_frames);
+            let pre_delay_frames = role.stats.skill_delay_frames(&world.player_tables, skill_id);
+            if pre_delay_frames > 0 {
+                role.skill_next_cast_frame
+                    .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
+            } else {
+                role.skill_next_cast_frame.remove(&skill_id);
+            }
         }
         role.stat_dirty = true;
         role.stats.stat_line_with_curse(
@@ -4812,7 +4845,7 @@ fn lay_trap(world: &World, name: &str, skill_id: u16) -> String {
     let (cost_type, skill_cost, resolved, eval_dmg) = {
         let root = world.root.lock().expect("root");
         let (cost_type, skill_cost) = sdef.skill_cost_at_level(&root, lv);
-        if !role.stats.can_pay_skill_cost(cost_type, skill_cost) {
+        if !role.can_pay_skill_cost(cost_type, skill_cost) {
             return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
         }
         let ev = role.stats.eval_skill_hit(
@@ -4826,7 +4859,7 @@ fn lay_trap(world: &World, name: &str, skill_id: u16) -> String {
         );
         (cost_type, skill_cost, sdef.resolved_at_level(&root, lv), ev)
     };
-    if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+    if !role.try_pay_skill_cost(cost_type, skill_cost) {
         return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
     }
     role.commit_skill_timers(&world.player_tables, skill_id, now);
@@ -5723,7 +5756,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let root = world.root.lock().expect("root");
                 d.skill_cost_at_level(&root, lv)
             };
-            if !role.stats.can_pay_skill_cost(cost_type, skill_cost) {
+            if !role.can_pay_skill_cost(cost_type, skill_cost) {
                 return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
             }
             let Some((lx, ly)) = compute_jump_pos(
@@ -5741,7 +5774,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
             let sx = role.x;
             let sy = role.y;
             let fworld = role.world;
-            if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+            if !role.try_pay_skill_cost(cost_type, skill_cost) {
                 return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
             }
             if role.stats.move_state == MoveState::Sit {
@@ -6155,7 +6188,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let Some(role) = accounts.get(&name).and_then(|a| a.role.as_ref()) else {
                     return "fail enter first\n".to_string();
                 };
-                if !role.stats.can_pay_skill_cost(cost_type, skill_cost) {
+                if !role.can_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
             }
@@ -6201,7 +6234,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 } else {
                     role.dir
                 };
-                if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                if !role.try_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
                 role.commit_skill_timers(&world.player_tables, skill_id, now);
@@ -6306,7 +6339,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         seed ^ 0x5A5A,
                     )
                 };
-                if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                if !role.try_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
                 role.commit_skill_timers(&world.player_tables, skill_id, now);
@@ -6415,7 +6448,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let elem = eval_dmg.elem;
                 let uses_ar = d.is_use_ar;
 
-                if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                if !role.try_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
                 role.commit_skill_timers(&world.player_tables, skill_id, now);
@@ -6615,15 +6648,17 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             if let Err(code) = role.check_skill_cadence(skill_id, now) {
                                 return format!("fail {code}\n");
                             }
-                            if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                            if !role.try_pay_skill_cost(cost_type, skill_cost) {
                                 return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                             }
-                            role.action_ready_frame = now.saturating_add(pre_action_frames);
-                            if pre_delay_frames > 0 {
-                                role.skill_next_cast_frame
-                                    .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
-                            } else {
-                                role.skill_next_cast_frame.remove(&skill_id);
+                            if !role.dev_flags.no_cd {
+                                role.action_ready_frame = now.saturating_add(pre_action_frames);
+                                if pre_delay_frames > 0 {
+                                    role.skill_next_cast_frame
+                                        .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
+                                } else {
+                                    role.skill_next_cast_frame.remove(&skill_id);
+                                }
                             }
                             if let Some((new_lv, true)) = role.stats.add_skill_exp(skill_id, 1, &world.player_tables) {
                                 role.pending_msgs
@@ -6638,15 +6673,17 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         if let Err(code) = role.check_skill_cadence(skill_id, now) {
                             return format!("fail {code}\n");
                         }
-                        if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                        if !role.try_pay_skill_cost(cost_type, skill_cost) {
                             return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                         }
-                        role.action_ready_frame = now.saturating_add(pre_action_frames);
-                        if pre_delay_frames > 0 {
-                            role.skill_next_cast_frame
-                                .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
-                        } else {
-                            role.skill_next_cast_frame.remove(&skill_id);
+                        if !role.dev_flags.no_cd {
+                            role.action_ready_frame = now.saturating_add(pre_action_frames);
+                            if pre_delay_frames > 0 {
+                                role.skill_next_cast_frame
+                                    .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
+                            } else {
+                                role.skill_next_cast_frame.remove(&skill_id);
+                            }
                         }
                         if role.stats.move_state == MoveState::Sit {
                             role.stats.move_state = MoveState::Stand;
@@ -6662,15 +6699,17 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         if let Err(code) = role.check_skill_cadence(skill_id, now) {
                             return format!("fail {code}\n");
                         }
-                        if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                        if !role.try_pay_skill_cost(cost_type, skill_cost) {
                             return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                         }
-                        role.action_ready_frame = now.saturating_add(pre_action_frames);
-                        if pre_delay_frames > 0 {
-                            role.skill_next_cast_frame
-                                .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
-                        } else {
-                            role.skill_next_cast_frame.remove(&skill_id);
+                        if !role.dev_flags.no_cd {
+                            role.action_ready_frame = now.saturating_add(pre_action_frames);
+                            if pre_delay_frames > 0 {
+                                role.skill_next_cast_frame
+                                    .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
+                            } else {
+                                role.skill_next_cast_frame.remove(&skill_id);
+                            }
                         }
                         if role.stats.move_state == MoveState::Sit {
                             role.stats.move_state = MoveState::Stand;
@@ -6686,15 +6725,17 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         if let Err(code) = role.check_skill_cadence(skill_id, now) {
                             return format!("fail {code}\n");
                         }
-                        if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                        if !role.try_pay_skill_cost(cost_type, skill_cost) {
                             return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                         }
-                        role.action_ready_frame = now.saturating_add(pre_action_frames);
-                        if pre_delay_frames > 0 {
-                            role.skill_next_cast_frame
-                                .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
-                        } else {
-                            role.skill_next_cast_frame.remove(&skill_id);
+                        if !role.dev_flags.no_cd {
+                            role.action_ready_frame = now.saturating_add(pre_action_frames);
+                            if pre_delay_frames > 0 {
+                                role.skill_next_cast_frame
+                                    .insert(skill_id, now.saturating_add(pre_delay_frames as u64));
+                            } else {
+                                role.skill_next_cast_frame.remove(&skill_id);
+                            }
                         }
                         if role.stats.move_state == MoveState::Sit {
                             role.stats.move_state = MoveState::Stand;
@@ -6936,7 +6977,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     let root = world.root.lock().expect("root");
                     d.skill_cost_at_level(&root, skill_lv)
                 };
-                if !role.stats.can_pay_skill_cost(cost_type, skill_cost) {
+                if !role.can_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
                 let max_range = {
@@ -7025,7 +7066,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     format!("pcast {caster_hash} {aact} {adir} {skill_id} {adur_ms} {ax} {ay} {tx} {ty}{srv}\n"),
                 ));
 
-                if !role.stats.try_pay_skill_cost(cost_type, skill_cost) {
+                if !role.try_pay_skill_cost(cost_type, skill_cost) {
                     return format!("fail {}\n", CharacterStats::skill_cost_fail_code(cost_type));
                 }
                 role.commit_skill_timers(&world.player_tables, skill_id, now);
@@ -7351,15 +7392,15 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             seed ^ 0xC817,
                         );
                         primary_phys_lost = phys_lost;
-                        let dmg = hit_res.dmg;
+                        let dmg = if role.dev_flags.one_hit { npc.hp.max(1) } else { hit_res.dmg };
                         let tokens = hit_res.tokens();
                         if crate::player::roll_skill_exp_gain(seed ^ 0xC817) {
                             if let Some(dsdef) = sdef {
                                 let leveled = {
                                     let root = world.root.lock().expect("root");
-                                    let gain = dsdef.skill_exp_gain_at_level(&root, skill_lv);
+                                    let (exp_skill_id, gain) = dsdef.skill_exp_award_at_level(&root, skill_lv);
                                     role.stats.add_skill_exp_with_root(
-                                        skill_id,
+                                        exp_skill_id,
                                         gain,
                                         &world.player_tables,
                                         &root,
@@ -7481,7 +7522,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             elem,
                             seed ^ 0xC817 ^ (other.id as u64),
                         );
-                        let sdmg = hit_res.dmg;
+                        let sdmg = if role.dev_flags.one_hit { other.hp.max(1) } else { hit_res.dmg };
                         let tokens = hit_res.tokens();
                         other.record_damage(&atk_key, sdmg);
                         other.hp = (other.hp - sdmg).max(0);
@@ -10850,11 +10891,15 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let Some(idx) = role.stats.bag.iter().position(|i| i.uid == uid) else {
                     return "msg Vật phẩm không còn trong hành trang.\nok sell fail\n".to_string();
                 };
+                world.item_catalog.stamp_forbit_sell(&mut role.stats.bag[idx]);
                 if world.modules.is_bound(&role.stats.bag[idx]) {
                     return "msg Vật phẩm cố định không thể bán!\nok sell fail\n".to_string();
                 }
-                if !role.stats.bag[idx].is_sellable() {
+                if role.stats.bag[idx].genre == crate::item::ITEM_GENRE_QUEST {
                     return "msg Vật phẩm nhiệm vụ không thể bán!\nok sell fail\n".to_string();
+                }
+                if !role.stats.bag[idx].is_sellable() {
+                    return "msg Vật phẩm này không thể bán!\nok sell fail\n".to_string();
                 }
                 let available = role.stats.bag[idx].count.max(1);
                 let sell_qty = match requested_qty {
@@ -10992,8 +11037,15 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let mut total_gain = 0i32;
                 let mut cash_cursor = role.stats.cash;
                 let mut overflow = false;
+                for it in &mut role.stats.bag {
+                    world.item_catalog.stamp_forbit_sell(it);
+                }
                 role.stats.bag.retain(|it| {
-                    if it.genre == crate::item::ITEM_GENRE_EQUIP && it.quality == 0 && it.is_sellable() {
+                    if it.genre == crate::item::ITEM_GENRE_EQUIP
+                        && it.quality == 0
+                        && it.is_sellable()
+                        && !world.modules.is_bound(it)
+                    {
                         let gain = it.sell_price();
                         if let Some(next) = crate::item::checked_add_cash(cash_cursor, gain) {
                             cash_cursor = next;
@@ -11144,19 +11196,33 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         let spent = unit_price.saturating_mul(bought as i32);
                         role.stats.cash -= spent;
                         role.stat_dirty = false;
-                        if bought > 1 {
+                        let mut out = if bought > 1 {
                             format!(
-                                "msg Đã mua x{bought} [{iname}] (-{spent} lượng).\n{}{}ok buy {item_key}\n",
+                                "msg Đã mua x{bought} [{iname}] (-{spent} lượng).\n{}{}",
                                 role.stats.stat_line(&world.player_tables),
                                 role.stats.inv_lines()
                             )
                         } else {
                             format!(
-                                "msg Đã mua [{iname}] (-{spent} lượng).\n{}{}ok buy {item_key}\n",
+                                "msg Đã mua [{iname}] (-{spent} lượng).\n{}{}",
                                 role.stats.stat_line(&world.player_tables),
                                 role.stats.inv_lines()
                             )
+                        };
+                        push_quest_lines_and_hash(world, role, &mut out);
+                        if role.stats.tasks.get(&1028).copied() == Some(1) {
+                            emit_datau_lines(
+                                role,
+                                false,
+                                &world.modules,
+                                Some(&world.root),
+                                &world.player_tables,
+                                &world.item_catalog,
+                                &mut out,
+                            );
                         }
+                        out.push_str(&format!("ok buy {item_key}\n"));
+                        out
                     }
                 }
             };

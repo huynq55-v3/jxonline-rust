@@ -407,7 +407,7 @@ impl FontSet {
     pub fn load(files: &Files) -> Self {
         let Some(text) = files
             .text(r"\Ui\ui3\UiPubLicSetting.ini")
-            .or_else(|| files.text(r"\ui\ui3\cong_cong.ini"))
+            .or_else(|| files.text(r"\ui\ui3\公共.ini"))
         else {
             warn!("missing UiPubLicSetting.ini; UI text falls back to Noto");
             return Self::default();

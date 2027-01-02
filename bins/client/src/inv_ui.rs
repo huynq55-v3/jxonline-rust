@@ -235,6 +235,10 @@ pub struct ClientItem {
     pub gold_id: u16,
     /// Enchasing slots of a purple item. `magic` holds the filled ones, in order.
     pub enchase_slots: u8,
+    /// `bForbitSell` từ server (`forbititem.ini`).
+    pub forbit_sell: bool,
+    /// Giới hạn xếp chồng từ server (`*_stack.txt`, `1` nếu không xếp chồng).
+    pub max_stack: u16,
     pub gold_set_id: u16,
     pub gold_set_total: u8,
     pub magic_level_sum: i32,
@@ -285,9 +289,9 @@ impl ClientItem {
         self.magic.iter().any(|&(a, _)| a == 43) || (self.max_durability > 0 && self.durability < 0)
     }
 
-    /// Mirrors `KBuySell::Sell` (`KBuySell.cpp:217`): quest items (`genre == 4`) cannot be sold.
+    /// Mirrors `KBuySell::Sell` (`0x081fbd50`): genre 4 and `bForbitSell` cannot be sold.
     pub fn is_sellable(&self) -> bool {
-        self.genre != 4
+        self.genre != 4 && !self.forbit_sell
     }
 
     /// Mirrors `KBuySell::Sell` (`0x081fbd50`, `BUY_SELL_SCALE = 4`): `(price * count) / 4`, no min 1.
@@ -355,6 +359,8 @@ impl ClientItem {
             base_price,
             gold_id,
             enchase_slots,
+            forbit_sell,
+            max_stack,
             name_start,
         ) = if let Some(rest) = p[15].strip_prefix('g') {
             let segs: Vec<&str> = rest.split(':').collect();
@@ -407,16 +413,18 @@ impl ClientItem {
                         b_price,
                         g_id,
                         segs.get(18).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0).min(6),
+                        segs.get(19).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0) != 0,
+                        segs.get(20).and_then(|s| s.parse::<u16>().ok()).unwrap_or(1).max(1),
                         16usize,
                     )
                 } else {
-                    (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, 15usize)
+                    (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, false, 1u16, 15usize)
                 }
             } else {
-                (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, 15usize)
+                (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, false, 1u16, 15usize)
             }
         } else {
-            (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, 15usize)
+            (0u8, 1u16, -1i32, 0i32, 1u8, 1u8, u8::MAX, u8::MAX, 0u8, 0, 0, None, 0, 0, 0, 0, 0, 0, 0, false, 1u16, 15usize)
         };
         let name = if name_start < p.len() {
             crate::vi::item_name(&p[name_start..].join(" ").replace('_', " "))
@@ -452,6 +460,8 @@ impl ClientItem {
             grid_tab,
             gold_id,
             enchase_slots,
+            forbit_sell,
+            max_stack,
             gold_set_id,
             gold_set_total,
             magic_level_sum,
@@ -925,6 +935,12 @@ pub fn spawn_inventory_panel(
 
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct InvUpdateExtras<'w> {
+    kb_focus: Option<Res<'w, crate::ui_kit::UiKeyboardFocus>>,
+    give: Option<ResMut<'w, crate::give_item_ui::GiveItemState>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn update_inventory_ui(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -935,15 +951,16 @@ pub fn update_inventory_ui(
     mut shop: ResMut<crate::jx_features::ShopState>,
     magics: Res<MagicItemCatalog>,
     mut p0: ResMut<P0State>,
+    extras: InvUpdateExtras,
     ui_state: Res<InGameUiState>,
     mut inv: ResMut<InventoryState>,
-    mut give: Option<ResMut<crate::give_item_ui::GiveItemState>>,
     mut ui_pointer: ResMut<UiPointerState>,
     tab_q: Query<(&InvBagTabBtn, &ComputedNode, &UiGlobalTransform), (Without<InvEquipSlotBtn>, Without<InvBagSlotBtn>, Without<InvBagCell>)>,
     eq_q: Query<(&InvEquipSlotBtn, &ComputedNode, &UiGlobalTransform), (Without<InvBagSlotBtn>, Without<InvBagCell>, Without<InvBagTabBtn>)>,
     bag_q: Query<(&InvBagSlotBtn, &ComputedNode, &UiGlobalTransform), (Without<InvEquipSlotBtn>, Without<InvBagCell>, Without<InvBagTabBtn>)>,
     bag_cell_q: Query<(&InvBagCell, &ComputedNode, &UiGlobalTransform), (Without<InvEquipSlotBtn>, Without<InvBagSlotBtn>, Without<InvBagTabBtn>)>,
 ) {
+    let InvUpdateExtras { kb_focus, mut give } = extras;
     inv.click_consumed = false;
 
     if let Some(held) = inv.held {
@@ -1132,7 +1149,7 @@ pub fn update_inventory_ui(
                     }
                 }
                 Some(InvSlotRef::Bag(idx)) => {
-                    if let Some((uid, genre, count, item_name, quality, sellable, repairable)) = inv
+                    if let Some((uid, genre, count, item_name, sellable, repairable)) = inv
                         .bag
                         .get(idx)
                         .map(|item| {
@@ -1141,7 +1158,6 @@ pub fn update_inventory_ui(
                                 item.genre,
                                 item.count,
                                 item.name.clone(),
-                                item.quality,
                                 item.is_sellable(),
                                 item.can_be_repaired(),
                             )
@@ -1149,7 +1165,7 @@ pub fn update_inventory_ui(
                     {
                         let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
                         if shop.open && shop.sell_mode {
-                            if sellable && quality < 2 {
+                            if sellable {
                                 shop.confirm = inv.bag.get(idx).map(|item| crate::jx_features::ShopConfirmState::for_item(item, false));
                                 audio.play_ui(UiSound::WndOpenClose);
                             }
@@ -1200,7 +1216,7 @@ pub fn update_inventory_ui(
             };
             if let Some(item) = item {
                 if shop.repair_mode && item.can_be_repaired() { inv.pending_repair = Some(item.uid); }
-                else if shop.sell_mode && matches!(inv.hovered, Some(InvSlotRef::Bag(_))) && item.is_sellable() && item.quality < 2 { inv.pending_sell = Some(item.uid); }
+                else if shop.sell_mode && matches!(inv.hovered, Some(InvSlotRef::Bag(_))) && item.is_sellable() { inv.pending_sell = Some(item.uid); }
             }
             inv.click_consumed = true;
             ui_pointer.consume_right();
@@ -1213,10 +1229,10 @@ pub fn update_inventory_ui(
         } else {
             match inv.hovered {
                 Some(InvSlotRef::Bag(idx)) => {
-                    if let Some((uid, genre, quality, sellable)) = inv
+                    if let Some((uid, genre, sellable)) = inv
                         .bag
                         .get(idx)
-                        .map(|item| (item.uid, item.genre, item.quality, item.is_sellable()))
+                        .map(|item| (item.uid, item.genre, item.is_sellable()))
                     {
                         inv.click_consumed = true;
                         ui_pointer.consume_right();
@@ -1230,7 +1246,7 @@ pub fn update_inventory_ui(
                             inv.pending_box_put = Some((uid, None));
                             audio.play_ui(UiSound::PickPutItem);
                         } else if shop.open {
-                            if sellable && quality < 2 {
+                            if sellable {
                                 inv.pending_sell = Some(uid);
                                 audio.play_ui(UiSound::PickPutItem);
                             }
@@ -1255,7 +1271,7 @@ pub fn update_inventory_ui(
         }
     }
 
-    if !p0.blocks_keyboard() && allow_ptr {
+    if !kb_focus.as_deref().is_some_and(|focus| focus.is_blocked()) && allow_ptr {
         if let Some(InvSlotRef::Bag(idx)) = inv.hovered {
             if let Some((genre, detail, particular, level)) = inv
                 .bag
@@ -1491,21 +1507,21 @@ mod tests {
         }
         let files = crate::files::Files::scan(&root);
         let want: [(&str, u16, u16, usize); 15] = [
-            (r"\spr\ui3\dao_cu\daojumianban.spr", 214, 474, 1),
-            (r"\Spr\Ui3\dao_cu\name.spr", 202, 30, 1),
-            (r"\spr\ui3\dao_cu\yingliangtubiao.spr", 18, 18, 1),
+            (r"\spr\ui3\道具\daojumianban.spr", 214, 474, 1),
+            (r"\Spr\Ui3\道具\name.spr", 202, 30, 1),
+            (r"\spr\ui3\道具\yingliangtubiao.spr", 18, 18, 1),
             (r"\spr\item\tongqian.spr", 24, 24, 1),
             (r"\Spr\Ui3\vltk_vi\bag_getmoney.spr", 64, 28, 3),
             (r"\Spr\Ui3\vltk_vi\bag_equip.spr", 72, 28, 3),
             (r"\Spr\Ui3\vltk_vi\bag_close.spr", 65, 28, 3),
-            (r"\spr\Ui3\dao_cu\dao_cu-bai_than_quang_cao.spr", 64, 20, 3),
-            (r"\spr\Ui3\dao_cu\dao_cu-bai_than_tieu_gia.spr", 64, 20, 3),
-            (r"\spr\Ui3\dao_cu\dao_cu-bai_than_khai_quan.spr", 64, 20, 2),
+            (r"\spr\Ui3\道具\道具－摆摊广告.spr", 64, 20, 3),
+            (r"\spr\Ui3\道具\道具－摆摊标价.spr", 64, 20, 3),
+            (r"\spr\Ui3\道具\道具－摆摊开关.spr", 64, 20, 2),
             (r"\Spr\thuoctinh\f3nam.spr", 428, 430, 1),
             (r"\Spr\thuoctinh\f3nu.spr", 428, 430, 1),
             (r"\Spr\Ui3\vltk_vi\status_item.spr", 207, 29, 3),
-            (r"\spr\Ui3\trang_thai_du_trang_bi\trang_bi_hoa_thuoc_tinh-quan_be.spr", 207, 29, 3),
-            (r"\Spr\Ui3\trang_thai_du_trang_bi\trang_thai_gia_diem_nut_cai.spr", 14, 14, 3),
+            (r"\spr\Ui3\状态与装备\装备和属性－关闭.spr", 207, 29, 3),
+            (r"\Spr\Ui3\状态与装备\状态加点按钮改.spr", 14, 14, 3),
         ];
         for (path, w, h, frames) in want {
             let spr = files.spr(path).unwrap_or_else(|| panic!("{path} is missing"));

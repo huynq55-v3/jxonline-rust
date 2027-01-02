@@ -57,26 +57,18 @@ REQUIRED = INCOMING + [
 BOM = b"\xef\xbb\xbf"
 
 
-# Dữ liệu có thể còn tên gốc hoặc đã đổi theo bảng tên của dự án.
-NAMES = dict(line.split("\t", 1) for line in
-             (ROOT / "crates/jx-data/src/ten_file.tsv").read_text(encoding="utf-8").splitlines()
-             if "\t" in line and not line.startswith("#"))
-OTHER_NAMES = NAMES | {new: old for old, new in NAMES.items()}
-
-
 def find_ci(base: Path, rel: str) -> Path:
     current = base
     for part in rel.replace("\\", "/").split("/"):
         if not part:
             continue
-        alternate = OTHER_NAMES.get(part.lower(), part)
         if current.is_dir():
             children = {p.name.casefold(): p for p in current.iterdir()}
-            match = children.get(part.casefold()) or children.get(alternate.casefold())
+            match = children.get(part.casefold())
             if match is not None:
                 current = match
                 continue
-        current = current / NAMES.get(part.lower(), part)
+        current = current / part
     return current
 
 

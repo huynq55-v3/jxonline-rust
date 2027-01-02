@@ -197,6 +197,7 @@ mod tests {
                 last_quest_hash: 0,
                 team_id: 7,
                 is_simbot: false,
+                dev_flags: crate::listen::DevFlags::default(),
             };
             real_clone.stats.life = 700;
             accounts.insert(

@@ -15,30 +15,30 @@ const CLEARSKILL_SCRIPTS: [&str; 7] = [
 ];
 
 const NPC_THICH_MINH: &str =
-    r"\script\global\dac_thu_dung_dia\mong_canh\npc\lo_nhan_ban_tang.lua";
+    r"\script\global\特殊用地\梦境\npc\路人_叛僧.lua";
 const NPC_DUOC_PHIEN: &str =
-    r"\script\global\dac_thu_dung_dia\mong_canh\npc\lo_nhan_duoc_phien.lua";
+    r"\script\global\特殊用地\梦境\npc\路人_药贩.lua";
 
 const ISLAND_TRAPS: [&str; 8] = [
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_1.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_2.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_3.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_4.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\mong_canh_to_mong_canh_son_dong_1.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\mong_canh_to_mong_canh_son_dong_2.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\mong_canh_to_mong_canh_son_dong_3.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\mong_canh_to_mong_canh_son_dong_4.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点1.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点2.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点3.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点4.lua",
+    r"\script\global\特殊用地\梦境\trap\梦境to梦境山洞1.lua",
+    r"\script\global\特殊用地\梦境\trap\梦境to梦境山洞2.lua",
+    r"\script\global\特殊用地\梦境\trap\梦境to梦境山洞3.lua",
+    r"\script\global\特殊用地\梦境\trap\梦境to梦境山洞4.lua",
 ];
 
 const CAVE_TRAPS: [&str; 4] = [
-    r"\script\global\dac_thu_dung_dia\mong_canh_son_dong\trap\mong_canh_son_dong_to_mong_canh_1.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh_son_dong\trap\mong_canh_son_dong_to_mong_canh_2.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh_son_dong\trap\mong_canh_son_dong_to_mong_canh_3.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh_son_dong\trap\mong_canh_son_dong_to_mong_canh_4.lua",
+    r"\script\global\特殊用地\梦境山洞\trap\梦境山洞to梦境1.lua",
+    r"\script\global\特殊用地\梦境山洞\trap\梦境山洞to梦境2.lua",
+    r"\script\global\特殊用地\梦境山洞\trap\梦境山洞to梦境3.lua",
+    r"\script\global\特殊用地\梦境山洞\trap\梦境山洞to梦境4.lua",
 ];
 
 fn trap_id_of(vpath: &str) -> u32 {
-    let gbk = jx_data::encode_gbk(&jx_data::ten_file::to_original(vpath));
+    let gbk = jx_data::encode_gbk(vpath);
     jx_pak::file_name_to_id(&gbk)
 }
 
@@ -141,16 +141,16 @@ fn tay_tuy_dao_maps_242_318_configs_npcs_dummies_and_traps_load_cleanly_843() {
     let has_thich_minh = island_npcs.iter().any(|n| {
         n.script
             .to_ascii_lowercase()
-            .ends_with(r"lo_nhan_ban_tang.lua")
+            .ends_with(r"路人_叛僧.lua")
     });
-    assert!(has_thich_minh, "map 242 thiếu NPC lo_nhan_ban_tang.lua (Thích Minh)");
+    assert!(has_thich_minh, "map 242 thiếu NPC 路人_叛僧.lua (Thích Minh)");
 
     let has_duoc_phien = island_npcs.iter().any(|n| {
         n.script
             .to_ascii_lowercase()
-            .ends_with(r"lo_nhan_duoc_phien.lua")
+            .ends_with(r"路人_药贩.lua")
     });
-    assert!(has_duoc_phien, "map 242 thiếu NPC lo_nhan_duoc_phien.lua");
+    assert!(has_duoc_phien, "map 242 thiếu NPC 路人_药贩.lua");
 
     let dummies: HashSet<(i32, i32)> = island_npcs
         .iter()
@@ -168,7 +168,7 @@ fn tay_tuy_dao_maps_242_318_configs_npcs_dummies_and_traps_load_cleanly_843() {
         );
     }
 
-    // 6. Kiểm tra đủ 12 trap khớp bảng băm ten_file.tsv và gắn thực tế vào map 242 / 249.
+    // 6. Kiểm tra đủ 12 trap khớp mã băm GBK và gắn thực tế vào map 242 / 249.
     let island_trap_ids: HashSet<u32> = maps
         .iter()
         .find(|m| m.id == 242)
@@ -216,15 +216,15 @@ fn tay_tuy_dao_scripts_are_shxt_clean_and_compile_in_lua_vm_843() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
     let root = DataRoot::open(&data).expect("data/server");
 
-    // 1. Kiểm tra bản vá SHXT trong lo_nhan_ban_tang.lua, clearhole.lua và head.lua.
-    let ban_tang = root.read_text(NPC_THICH_MINH).expect("lo_nhan_ban_tang.lua");
+    // 1. Kiểm tra bản vá SHXT trong 路人_叛僧.lua, clearhole.lua và head.lua.
+    let ban_tang = root.read_text(NPC_THICH_MINH).expect("路人_叛僧.lua");
     assert!(
         !ban_tang.contains("OnCanCel"),
-        "lo_nhan_ban_tang.lua vẫn còn lỗi gõ nhầm OnCanCel"
+        "路人_叛僧.lua vẫn còn lỗi gõ nhầm OnCanCel"
     );
     assert!(
         ban_tang.contains("function OnCancel()"),
-        "lo_nhan_ban_tang.lua thiếu hàm OnCancel()"
+        "路人_叛僧.lua thiếu hàm OnCancel()"
     );
 
     let clearhole = root
@@ -371,7 +371,7 @@ fn tay_tuy_dao_seven_cities_gates_free_and_jewel_entries_844() {
         assert!(p.stats.disabled_stall, "DisabledStall(1)");
         assert_eq!(p.stats.fight_state, 0, "SetFightState(0)");
 
-        // Rời đảo qua Thích Minh (lo_nhan_ban_tang.lua -> LeaveHere_yes); giả lập đang có tổ đội trên đảo.
+        // Rời đảo qua Thích Minh (路人_叛僧.lua -> LeaveHere_yes); giả lập đang có tổ đội trên đảo.
         p.world = island;
         p.x = 1615 * 32;
         p.y = 3200 * 32;
@@ -1044,6 +1044,8 @@ fn tay_tuy_dao_respec_props_all_five_series_task88_gear_reqs_asknum_and_clear_ty
         icon: String::new(),
         magic: vec![crate::item::MagicLine { attr_id: 85, val: 250, param3: 0 }],
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     };
     role.stats.equipped[2] = Some(heavy_blade);
     role.stats.recalc_equip_bonuses(&world.player_tables);

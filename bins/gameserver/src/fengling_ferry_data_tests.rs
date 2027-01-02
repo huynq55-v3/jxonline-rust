@@ -114,8 +114,8 @@ fn fengling_ferry_scripts_clean_and_tabfile_loads_via_lua() {
         r"\script\missions\fengling_ferry\fldmap_boat3.lua",
         r"\script\missions\fengling_ferry\mission.lua",
         r"\script\missions\fengling_ferry\shuizeideath.lua",
-        r"\script\trung_nguyen_bac_khu\phong_lang_do\npc\south_boatman_head.lua",
-        r"\script\trung_nguyen_bac_khu\phong_lang_do\npc\north_boatman_head.lua",
+        r"\script\中原北区\风陵渡\npc\south_boatman_head.lua",
+        r"\script\中原北区\风陵渡\npc\north_boatman_head.lua",
     ];
     for path in scripts {
         let text = root.read_text(path).unwrap_or_else(|e| panic!("đọc {path}: {e}"));
@@ -134,7 +134,7 @@ fn fengling_ferry_scripts_clean_and_tabfile_loads_via_lua() {
     let fld_head = root.read_text(r"\script\missions\fengling_ferry\fld_head.lua").unwrap();
     assert!(fld_head.contains("posation <= 0 or posation > 3"));
 
-    // Xác nhận do_thuyen_loat_quai_diem.txt nạp qua TabFile_Load / fld_getadata và fld_landingpos chạy đúng.
+    // Xác nhận 渡船刷怪点.txt nạp qua TabFile_Load / fld_getadata và fld_landingpos chạy đúng.
     let stats = CharacterStats::new_wood(&tables);
     let mut player = ScriptPlayerView {
         name: "test_fld".to_string(),

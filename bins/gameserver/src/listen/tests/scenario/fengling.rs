@@ -62,6 +62,8 @@ fn give_bag_item(
             base_price: 0,
             magic: Vec::new(),
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         });
     item.count = count;
     sc.with_role_mut(acct, |r| {
@@ -94,19 +96,19 @@ fn fengling_schedule_and_boarding_scenario() {
         &sc,
         7001,
         "Thuyền phu Giáp",
-        r"\script\trung_nguyen_bac_khu\phong_lang_do\npc\south_boatman1.lua",
+        r"\script\中原北区\风陵渡\npc\south_boatman1.lua",
     );
     spawn_boatman_npc(
         &sc,
         7002,
         "Thuyền phu Ất",
-        r"\script\trung_nguyen_bac_khu\phong_lang_do\npc\south_boatman2.lua",
+        r"\script\中原北区\风陵渡\npc\south_boatman2.lua",
     );
     spawn_boatman_npc(
         &sc,
         7003,
         "Thuyền phu Bính",
-        r"\script\trung_nguyen_bac_khu\phong_lang_do\npc\south_boatman3.lua",
+        r"\script\中原北区\风陵渡\npc\south_boatman3.lua",
     );
 
     for (acct, name, camp) in [

@@ -1,25 +1,25 @@
 //! #574: Thiên Nhẫn xuất sư (5 đoản kiếm Biện Kinh + Thánh động 1-2) và trùng phản sư môn.
 use super::*;
 
-const TR09: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\trnpc09\trnpc09.lua";
-const BLACKSMITH: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_thiet_tuong_1_doi_thoai.lua";
-const WIDOW: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_lo_nhan_13_truong_qua_phu_doi_thoai.lua";
-const SCHOLAR: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_lo_nhan_12_ton_tu_tai_doi_thoai.lua";
-const GAMBLER: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_do_do_1_doi_thoai.lua";
-const DONGMEI: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_lo_nhan_14_dong_mai_doi_thoai.lua";
-const XIAOHAI: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_lo_nhan_3_tieu_hai_doi_thoai.lua";
-const BEGGAR: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_lo_nhan_16_khat_cai_doi_thoai.lua";
+const TR09: &str = r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc09\trnpc09.lua";
+const BLACKSMITH: &str = r"\script\中原北区\汴京\汴京\npc\汴京_铁匠1对话.lua";
+const WIDOW: &str = r"\script\中原北区\汴京\汴京\npc\汴京_路人13张寡妇对话.lua";
+const SCHOLAR: &str = r"\script\中原北区\汴京\汴京\npc\汴京_路人12孙秀才对话.lua";
+const GAMBLER: &str = r"\script\中原北区\汴京\汴京\npc\汴京_赌徒1对话.lua";
+const DONGMEI: &str = r"\script\中原北区\汴京\汴京\npc\汴京_路人14冬梅对话.lua";
+const XIAOHAI: &str = r"\script\中原北区\汴京\汴京\npc\汴京_路人3小海对话.lua";
+const BEGGAR: &str = r"\script\中原北区\汴京\汴京\npc\汴京_路人16乞丐对话.lua";
 
-const TRAP_TO_SANCTUM1: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\trap\thien_nhan_giao_that_noi_3_to_thien_nhan_giao_thanh_dong_1.lua";
-const TRAP_TO_SANCTUM2: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_1\trap\thien_nhan_giao_thanh_dong_1_to_thien_nhan_giao_thanh_dong_2.lua";
+const TRAP_TO_SANCTUM1: &str = r"\script\中原北区\天忍教\天忍教室内3\trap\天忍教室内3to天忍教圣洞1.lua";
+const TRAP_TO_SANCTUM2: &str = r"\script\中原北区\天忍教\天忍教圣洞1\trap\天忍教圣洞1to天忍教圣洞2.lua";
 const SANCTUM1_BOSSES: [&str; 4] = [
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_1\npc\trenemy06_1\trenemy06_1.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_1\npc\trenemy06_2\trenemy06_2.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_1\npc\trenemy06_3\trenemy06_3.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_1\npc\trenemy06_4\trenemy06_4.lua",
+    r"\script\中原北区\天忍教\天忍教圣洞1\npc\trenemy06_1\trenemy06_1.lua",
+    r"\script\中原北区\天忍教\天忍教圣洞1\npc\trenemy06_2\trenemy06_2.lua",
+    r"\script\中原北区\天忍教\天忍教圣洞1\npc\trenemy06_3\trenemy06_3.lua",
+    r"\script\中原北区\天忍教\天忍教圣洞1\npc\trenemy06_4\trenemy06_4.lua",
 ];
-const SANCTUM2_BOSS: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_2\npc\trenemy06_5\trenemy06_5.lua";
-const SANCTUM2_CHEST: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_thanh_dong_2\obj\trobj04.lua";
+const SANCTUM2_BOSS: &str = r"\script\中原北区\天忍教\天忍教圣洞2\npc\trenemy06_5\trenemy06_5.lua";
+const SANCTUM2_CHEST: &str = r"\script\中原北区\天忍教\天忍教圣洞2\obj\trobj04.lua";
 
 fn player(tables: &PlayerTables, level: i32, cash: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

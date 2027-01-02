@@ -2,11 +2,11 @@
 
 use super::*;
 
-const TANXI: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_than_tuc_lao_nhan.lua";
-const SHAO_NPC: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_thieu_ngoc_phi.lua";
-const YU_NPC: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_ngu_to_chan.lua";
-const SHAO_BOSS: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_hau_son\npc\chien_dau_thieu_ngoc_phi.lua";
-const YU_BOSS: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_hau_son\npc\chien_dau_ngu_to_chan.lua";
+const TANXI: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_叹息老人.lua";
+const SHAO_NPC: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_邵玉飞.lua";
+const YU_NPC: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_鱼素真.lua";
+const SHAO_BOSS: &str = r"\script\西北北区\昆仑派\昆仑后山\npc\战斗_邵玉飞.lua";
+const YU_BOSS: &str = r"\script\西北北区\昆仑派\昆仑后山\npc\战斗_鱼素真.lua";
 
 fn player90(tables: &PlayerTables, level: i32, camp: i32, faction: &str, task9: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

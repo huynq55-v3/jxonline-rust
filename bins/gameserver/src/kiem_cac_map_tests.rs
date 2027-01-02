@@ -65,27 +65,27 @@ fn kiem_cac_known_incoming_traps() {
     let mut loaded_maps = HashMap::new();
     for (from, to, path) in [
         // 11 <-> 19 (Thành Đô <-> Kiếm Các Tây Nam)
-        (11, 19, "script/tay_nam_bac_khu/thanh_do/thanh_do/lien_tiep_trap/thanh_do_to_kiem_cac_tay_nam.lua"),
-        (19, 11, "script/tay_nam_bac_khu/kiem_cac_tay_nam/trap/kiem_cac_tay_nam_to_thanh_do.lua"),
+        (11, 19, "script/西南北区/成都/成都/连接trap/成都to剑阁西南.lua"),
+        (19, 11, "script/西南北区/剑阁西南/trap/剑阁西南to成都.lua"),
         // 42 <-> 43 (Thiên Tâm động 4 <-> Kiếm Các Trung Nguyên)
-        (42, 43, "script/trung_nguyen_bac_khu/phuc_nguu_son/thien_tam_dong_me_cung/trap/thien_tam_dong_4_to_kiem_cac_trung_nguyen.lua"),
-        (43, 42, "script/trung_nguyen_bac_khu/kiem_cac_trung_nguyen/trap/kiem_cac_trung_nguyen_to_thien_tam_dong_4.lua"),
+        (42, 43, "script/中原北区/伏牛山/天心洞迷宫/trap/天心洞4to剑阁中原.lua"),
+        (43, 42, "script/中原北区/剑阁中原/trap/剑阁中原to天心洞4.lua"),
         // 19 <-> 5 (Kiếm Các Tây Nam <-> Kinh Hoàng động)
-        (19, 5, "script/tay_nam_bac_khu/kiem_cac_tay_nam/trap/kiem_cac_tay_nam_to_kinh_hoang_dong.lua"),
-        (5, 19, "script/tay_bac_nam_khu/kiem_cac_tay_bac/kinh_hoang_dong_me_cung/kinh_hoang_dong_to_kiem_cac_tay_nam.lua"),
+        (19, 5, "script/西南北区/剑阁西南/trap/剑阁西南to经皇洞.lua"),
+        (5, 19, "script/西北南区/剑阁西北/经皇洞迷宫/经皇洞to剑阁西南.lua"),
         // 43 <-> 6 (Kiếm Các Trung Nguyên <-> Tỏa Vân động)
-        (43, 6, "script/trung_nguyen_bac_khu/kiem_cac_trung_nguyen/trap/kiem_cac_trung_nguyen_to_toa_van_dong.lua"),
-        (6, 43, "script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung/toa_van_dong_to_kiem_cac_trung_nguyen.lua"),
+        (43, 6, "script/中原北区/剑阁中原/trap/剑阁中原to锁云洞.lua"),
+        (6, 43, "script/西北南区/剑阁西北/锁云洞迷宫/锁云洞to剑阁中原.lua"),
         // 5 <-> 6 (Kinh Hoàng động <-> Tỏa Vân động) & 6 <-> 6 nội bộ
-        (5, 6, "script/tay_bac_nam_khu/kiem_cac_tay_bac/kinh_hoang_dong_me_cung/kinh_hoang_dong_to_toa_van_dong.lua"),
-        (6, 5, "script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung/toa_van_dong_to_kinh_hoang_dong.lua"),
-        (6, 6, "script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung/toa_van_dong_1_to_toa_van_dong_2.lua"),
-        (6, 6, "script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung/toa_van_dong_2_to_toa_van_dong_1.lua"),
+        (5, 6, "script/西北南区/剑阁西北/经皇洞迷宫/经皇洞to锁云洞.lua"),
+        (6, 5, "script/西北南区/剑阁西北/锁云洞迷宫/锁云洞to经皇洞.lua"),
+        (6, 6, "script/西北南区/剑阁西北/锁云洞迷宫/锁云洞1to锁云洞2.lua"),
+        (6, 6, "script/西北南区/剑阁西北/锁云洞迷宫/锁云洞2to锁云洞1.lua"),
         // Các lối nối sang Kim Quang động (map 4, ngoài phạm vi #364 / thuộc #240)
-        (5, 4, "script/tay_bac_nam_khu/kiem_cac_tay_bac/kinh_hoang_dong_me_cung/kinh_hoang_dong_1_to_kim_quang_dong_1.lua"),
-        (5, 4, "script/tay_bac_nam_khu/kiem_cac_tay_bac/kinh_hoang_dong_me_cung/kinh_hoang_dong_2_to_kim_quang_dong_2.lua"),
-        (5, 4, "script/tay_bac_nam_khu/kiem_cac_tay_bac/kinh_hoang_dong_me_cung/kinh_hoang_dong_3_to_kim_quang_dong_3.lua"),
-        (6, 4, "script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung/toa_van_dong_to_kim_quang_dong.lua"),
+        (5, 4, "script/西北南区/剑阁西北/经皇洞迷宫/经皇洞1to金光洞1.lua"),
+        (5, 4, "script/西北南区/剑阁西北/经皇洞迷宫/经皇洞2to金光洞2.lua"),
+        (5, 4, "script/西北南区/剑阁西北/经皇洞迷宫/经皇洞3to金光洞3.lua"),
+        (6, 4, "script/西北南区/剑阁西北/锁云洞迷宫/锁云洞to金光洞.lua"),
     ] {
         let script = root
             .read_text(path)
@@ -93,7 +93,7 @@ fn kiem_cac_known_incoming_traps() {
         assert_eq!(parse_newworld_target(&script), Some(to), "đích sai ở {path}");
         let vp = format!("\\{}", path.replace('/', "\\"));
         let tid =
-            jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vp)));
+            jx_pak::file_name_to_id(&jx_data::encode_gbk(&vp));
         let map = loaded_maps.entry(from).or_insert_with(|| {
             let world = worlds.iter().find(|w| w.id == from).unwrap();
             load_map(&root, world).unwrap()

@@ -59,7 +59,7 @@ lua_cb!(cb_include, |ctx, lib, l| {
     let cname = CString::new(vpath.replace('\0', "_")).unwrap_or_else(|_| CString::new("inc").unwrap());
     let rewritten = lua4_compat_source(&code);
     let bytes = rewritten.as_bytes();
-    let rc = (lib.loadbufferx)(l, bytes.as_ptr() as *const c_char, bytes.len(), cname.as_ptr(), ptr::null());
+    let rc = (lib.loadbufferx)(l, bytes.as_ptr() as *const c_char, bytes.len(), cname.as_ptr(), c"t".as_ptr());
     if rc != 0 {
         let _ = pop_err(lib, l);
         return 0;
@@ -230,7 +230,7 @@ lua_cb!(cb_set_logout_rv, |ctx, lib, l| {
 lua_cb!(cb_set_death_script, |ctx, lib, l| {
     let script = arg_string(lib, l, 1);
     if let Some(slot) = ctx.cur_slot_mut(l) {
-        slot.view.stats.death_script = jx_data::ten_file::to_new(&script).replace('/', "\\");
+        slot.view.stats.death_script = script.replace('/', "\\");
     }
     0
 });

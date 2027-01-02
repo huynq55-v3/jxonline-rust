@@ -16,7 +16,7 @@ fn challenge_of_time_maps_464_to_495_registered_and_loadable() {
         let slots: Vec<_> = worlds.iter().filter(|s| s.id == id).collect();
         assert_eq!(slots.len(), 1, "WorldSet thiếu/trùng map {id}");
         let slot = slots[0];
-        assert_eq!(slot.folder, r"dac_thu_dung_dia\sat_thu_dich_thi_luyen", "map {id} folder mismatch");
+        assert_eq!(slot.folder, r"特殊用地\杀手的试炼", "map {id} folder mismatch");
         assert!(
             matches!(slot.state, WorldState::Loaded { .. }),
             "map {id} failed to load .wor: {:?}",
@@ -83,8 +83,8 @@ fn killer_boss_table_and_droprates_present() {
 fn challenge_of_time_wor_matches_shxt_client() {
     let server = DataRoot::open("../../data/server").expect("cần data/server");
     let client = DataRoot::open("../../data/client").expect("cần data/client");
-    let s_wor = IniFile::parse(&server.read_text(r"\maps\dac_thu_dung_dia\sat_thu_dich_thi_luyen.wor").unwrap());
-    let c_wor = IniFile::parse(&client.read_text(r"\maps\dac_thu_dung_dia\sat_thu_dich_thi_luyen.wor").unwrap());
+    let s_wor = IniFile::parse(&server.read_text(r"\maps\特殊用地\杀手的试炼.wor").unwrap());
+    let c_wor = IniFile::parse(&client.read_text(r"\maps\特殊用地\杀手的试炼.wor").unwrap());
     assert_eq!(
         s_wor.get_rect("MAIN", "rect"),
         c_wor.get_rect("MAIN", "rect"),
