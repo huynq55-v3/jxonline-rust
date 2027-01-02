@@ -277,7 +277,7 @@ pub fn update_store_box(
         let (gx, gy) = inv.find_held_item(&p0).map_or(cell, |it| put_down_cell(it, cell));
         match held.origin {
             // A worn item goes to the bag only, so it stays on the mouse.
-            HeldOrigin::Worn | HeldOrigin::Trade | HeldOrigin::QuickSlot(_) => return,
+            HeldOrigin::Worn | HeldOrigin::Trade | HeldOrigin::GiveItem | HeldOrigin::QuickSlot(_) => return,
             HeldOrigin::StoreBox => {
                 let same_place = p0
                     .box_items

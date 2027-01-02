@@ -27,6 +27,7 @@ mod tong_ui;
 mod view_equip_ui;
 mod files;
 mod friend_ui;
+mod give_item_ui;
 mod sysmsg_ui;
 mod hotkeys;
 mod hud_ui;
@@ -1114,6 +1115,8 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
         .insert_resource(jx_features::ShopState::default())
         .insert_resource(initial_chat)
         .insert_resource(p0_ui::P0State::default())
+        .insert_resource(give_item_ui::GiveItemState::default())
+        .init_resource::<give_item_ui::GiveItemLayout>()
         .insert_resource(p0_ui::EliteAuraAssets::default())
         .add_plugins(test_tool_ui::plugin)
         .insert_resource(ui_manager::UiPointerState::default())
@@ -1205,6 +1208,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         p0_ui::handle_p0_buttons_and_keys,
                         p0_ui::scroll_auto_page,
                         (store_box_ui::update_store_box, ktc_ui::update_ktc).chain(),
+                        give_item_ui::update_give_item_ui,
                         inv_ui::update_inventory_ui,
                         (skill_ui::update_skill_ui, hud_ui::sync_button_states).chain(),
                         (ui_kit::sync_keyboard_focus, ui_kit::update_spr_buttons, hud_ui::update_ui_input).chain(),
@@ -1230,6 +1234,8 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         .in_set(ClientSet::Input),
                     (
                         ui_manager::enforce_window_exclusivity,
+                        give_item_ui::handle_give_item_closed,
+                        give_item_ui::flush_give_item_net,
                         item_hover::release_held_item,
                         p0_ui::tick_auto_play,
                         p0_ui::tick_auto_datau,
@@ -1258,6 +1264,8 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                             skill_ui::sync_skill_ui,
                             inv_ui::sync_inventory_ui,
                             store_box_ui::sync_store_box,
+                            give_item_ui::sync_give_item_ui,
+                            datau_ui::update_datau_reward_tooltip,
                             ktc_ui::sync_ktc,
                             item_hover::sync_carried_item,
                             item_hover::sync_item_hover,
@@ -1628,6 +1636,7 @@ struct NetExtras<'w> {
     modules: Res<'w, module::ModulesOn>,
     net_health: ResMut<'w, hud_ui::NetHealth>,
     test_tool: ResMut<'w, test_tool_ui::TestToolState>,
+    give: ResMut<'w, give_item_ui::GiveItemState>,
 }
 
 fn network(
@@ -1662,6 +1671,7 @@ fn network(
         modules,
         mut net_health,
         mut test_tool,
+        mut give,
     } = extras;
     let now_s = time.elapsed_secs_f64();
     let rx = net.rx.lock().unwrap();
@@ -2117,11 +2127,22 @@ fn network(
             continue;
         }
         if let Some(rest) = msg.strip_prefix("give_item_ui ") {
-            let mut ps = rest.splitn(3, '|');
+            let mut ps = rest.splitn(4, '|');
             let title = ps.next().unwrap_or("Giao vật phẩm").trim();
             let prompt = ps.next().unwrap_or("").trim();
+            let _cb = ps.next();
+            let is_datau = ps.next().is_some_and(|tag| tag.trim() == "datau");
             p0.datau.open = false;
             p0.ui_dirty = true;
+            if is_datau {
+                dialog.open = false;
+                dialog.give_item_uids = None;
+                dialog.options.clear();
+                dialog.hovered = None;
+                give.open_datau(title, prompt);
+                ui_state.inventory_open = true;
+                continue;
+            }
             let uids: Vec<u32> = inv.bag.iter().map(|it| it.uid).collect();
             let mut opts: Vec<String> = inv
                 .bag
@@ -2161,6 +2182,7 @@ fn network(
             dialog.give_item_uids = None;
             dialog.options.clear();
             dialog.hovered = None;
+            give.close_clear();
             continue;
         }
         if parts.first() == Some(&"warp") && parts.len() >= 4 {
@@ -2610,6 +2632,7 @@ fn enter_game(
     }
     inv_ui::spawn_inventory_panel(&mut commands, &files, &mut images, open_inv || show_tip);
     store_box_ui::spawn_store_box(&mut commands, &files, &mut images);
+    give_item_ui::setup_give_item_ui(&mut commands, &files, &mut images);
     ktc_ui::spawn_ktc_ui(&mut commands, &files, &mut images);
     item_hover::spawn_item_hover(&mut commands);
     minimap::spawn_minimap_ui(&mut commands, &files, &mut images);

@@ -35,10 +35,10 @@ impl UiLayer {
     pub const DOCK_RIGHT: i32 = 21;
     pub const DOCK_RIGHT_AUX: i32 = 22;
     /// The front one of the movable windows (`window_drag`), which take the layers from `DOCK_LEFT`.
-    pub const DOCK_FRONT: i32 = 36;
-    pub const SHOP_CONFIRM: i32 = 37;
-    pub const RANK: i32 = 38;
-    pub const POPUP: i32 = 39;
+    pub const DOCK_FRONT: i32 = 37;
+    pub const SHOP_CONFIRM: i32 = 38;
+    pub const RANK: i32 = 39;
+    pub const POPUP: i32 = 40;
     pub const MODAL_MAP: i32 = 50;
     pub const MODAL_SHOP: i32 = 52;
     pub const MONEY_BOX: i32 = 58;
@@ -69,6 +69,7 @@ pub enum UiSurfaceKind {
     StoreBoxPanel,
     EnchasePanel,
     TradePanel,
+    GiveItemPanel,
     CompanionPanel,
     /// Kỳ Trân Các and its purchase box.
     KtcPanel,

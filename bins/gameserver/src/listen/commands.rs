@@ -805,11 +805,17 @@ fn emit_script_outcome_inner(
             script: script.clone(),
             ok_cb: cb.clone(),
         });
+        let tag = if script.to_ascii_lowercase().contains("seasonnpc") {
+            "|datau"
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "give_item_ui {}|{}|{}\n",
+            "give_item_ui {}|{}|{}{}\n",
             clean_line(title),
             clean_line(prompt),
-            clean_line(cb)
+            clean_line(cb),
+            tag
         ));
     } else if let Some((cb, min, max, title)) = &outcome.ask_number {
         role.dialog = Some(ActiveDialog::AskNumber {
