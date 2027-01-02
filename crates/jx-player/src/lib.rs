@@ -421,6 +421,33 @@ pub struct EvaluatedCurse {
     pub mana_replenish_v: i32,
 }
 
+/// Adjusts an already-evaluated player physical damage value for a hit-time `addphysicsdamage_p`
+/// curse delta (e.g. 143 Lệ Ma Đoạt Hồn, 391 Nhiếp Hồn Loạn Tâm).
+///
+/// Mirrors `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`, `0x0809274b..0x0809277d`): negative
+/// `addphysicsdamage_p` adds into `KPlayer::GetWeaponEnhance()` (`0x080c3bb0`) and reduces
+/// `base * enh / 100` linearly AFTER `physicsenhance_p` and `synergy_pct`, instead of multiplying
+/// final physical damage down to `0`. Matches `KNpc::CalcDamage` (`0x0809e790`) clamping `< 1` to `1`.
+#[inline]
+pub fn apply_weapon_enhance_curse(
+    phys: i32,
+    phys_base_in: i32,
+    weapon_enh_pct: i32,
+    curse_phys_dmg_p: i32,
+) -> i32 {
+    if curse_phys_dmg_p == 0 || phys_base_in <= 0 || phys <= 0 {
+        return phys;
+    }
+    let old_enh = (i64::from(phys_base_in) * i64::from(weapon_enh_pct)) / 100;
+    let new_enh = (i64::from(phys_base_in)
+        * (i64::from(weapon_enh_pct) + i64::from(curse_phys_dmg_p)))
+        / 100;
+    let base_without_enh = i64::from(phys) - old_enh;
+    (base_without_enh + new_enh)
+        .max(1)
+        .min(i64::from(i32::MAX)) as i32
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvaluatedSkillDamage {
     pub phys_dmg: i32,
@@ -474,6 +501,13 @@ pub struct EvaluatedSkillDamage {
     pub fatally_strike_pct: i32,
     /// Stagger gate chance `nDoHurt` (`0..=100`): `Skills.txt` `DoHurt` or Lua `skill_dohurt`.
     pub do_hurt: i32,
+    /// Base physical damage (`m_PhysicsDamage + m_CurrentAddPhysicsDamage`) before `physicsenhance_p`,
+    /// `synergy_pct`, and `GetWeaponEnhance()`, used to apply negative `addphysicsdamage_p` curses
+    /// (143, 391) linearly per `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`). `0` for inner skills.
+    pub phys_base_in: i32,
+    /// `KPlayer::GetWeaponEnhance()` (`addphysicsdamage_p` from passives, equipment attr 126, and
+    /// active buffs/auras) already folded into `phys_dmg` before hit-time curses.
+    pub weapon_enh_pct: i32,
     /// Per-element split of `elem_dmg`: `[phys, cold, fire, light, poison]`.
     /// When all zeros, callers fall back to `(elem_dmg, elem)`.
     pub elem_channels: [i32; 5],
@@ -1333,6 +1367,8 @@ impl SkillDef {
                 elem_dmg: 0,
                 elem: None,
                 is_outer: true,
+                phys_base_in: base,
+                weapon_enh_pct: physical.weapon_percent,
                 ..Default::default()
             };
         }
@@ -1343,6 +1379,7 @@ impl SkillDef {
                 elem_dmg: 0,
                 elem: None,
                 is_outer: true,
+                phys_base_in: base_dmg.max(1),
                 ..Default::default()
             };
         };
@@ -1414,6 +1451,8 @@ impl SkillDef {
         let elem = Self::detect_element_from_attrs(&attrs, skill_id);
 
         let mut phys_dmg = 0i32;
+        let mut phys_base_in = 0i32;
+        let mut weapon_enh_pct = 0i32;
         let mut weapon_enh_phys = 0i32;
         let mut elem_dmg = 0i32;
         let mut passive_elem_dmg = 0i32;
@@ -1430,14 +1469,15 @@ impl SkillDef {
                 .get("addphysicsdamage_v")
                 .map(|&t| Self::roll_triple(t, seed ^ 0x1102))
                 .unwrap_or(0);
-            let phys_base_in = base_dmg.max(1) + add_phys_v;
+            phys_base_in = base_dmg.max(1) + add_phys_v;
+            weapon_enh_pct = physical.weapon_percent;
             let mut outer_phys = (phys_base_in * (100 + enh_pct).max(0)) / 100;
             if let Some(t) = physical.flat {
                 outer_phys += Self::roll_triple(t, seed ^ 0x1101);
             }
             // Mirrors `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`): `GetWeaponEnhance()`
             // (`addphysicsdamage_p`, e.g. Bổng pháp) is added AFTER `synergy_pct`.
-            weapon_enh_phys = (phys_base_in * physical.weapon_percent) / 100;
+            weapon_enh_phys = (phys_base_in * weapon_enh_pct) / 100;
             phys_dmg = outer_phys.max(1);
         } else {
             if let Some(t) = physical.flat {
@@ -1662,6 +1702,8 @@ impl SkillDef {
             poison_base,
             poison_passive_add,
             poison_energy,
+            phys_base_in,
+            weapon_enh_pct,
             ..Default::default()
         };
         if has_poison {

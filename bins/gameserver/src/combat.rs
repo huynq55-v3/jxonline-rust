@@ -1072,10 +1072,8 @@ pub fn tick_npcs_with_skill_casts(
                                     },
                                 };
                                 npc.apply_base_elem_damage(&mut eval, seed ^ 0xBA5E);
-                                let phys_p = npc.status.curse_phys_dmg_p(now);
-                                if phys_p != 0 && eval.phys_dmg > 0 {
-                                    eval.phys_dmg = (eval.phys_dmg as i64 * (100 + phys_p as i64).max(0) / 100) as i32;
-                                }
+                                // `KNpc::CalcPhysicsAttribDamage` (`0x0809272b`) checks `m_Kind == kind_player` (`1`)
+                                // before calling `GetWeaponEnhance()`; NPCs never apply `addphysicsdamage_p`.
                                 let deadly_p = npc.status.curse_deadly_strike_p(now);
                                 if deadly_p != 0 {
                                     eval.deadly_pct = (eval.deadly_pct + deadly_p).max(0);

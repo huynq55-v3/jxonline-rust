@@ -7402,7 +7402,13 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         eval_dmg.ignore_def,
                         seed,
                     ) {
-                        let eff_phys = apply_curse_phys_dmg(phys_base, &role.status, now);
+                        let eff_phys = apply_curse_phys_dmg(
+                            phys_base,
+                            eval_dmg.phys_base_in,
+                            eval_dmg.weapon_enh_pct,
+                            &role.status,
+                            now,
+                        );
                         let mut eff_eval = eval_dmg.clone();
                         eff_eval.deadly_pct = (eff_eval.deadly_pct + role.status.curse_deadly_strike_p(now)).max(0);
                         let (hit_res, phys_lost) = compute_npc_hit_damage_split(
@@ -7533,7 +7539,14 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         if !crate::combat::in_missile_damage_cells((cx_aoe, cy_aoe), (other.x, other.y), aoe_cells, false) {
                             continue;
                         }
-                        let eff_s_phys = apply_curse_phys_dmg(splash_phys, &role.status, now);
+                        let splash_base_in = (eval_dmg.phys_base_in * 75) / 100;
+                        let eff_s_phys = apply_curse_phys_dmg(
+                            splash_phys,
+                            splash_base_in,
+                            eval_dmg.weapon_enh_pct,
+                            &role.status,
+                            now,
+                        );
                         let mut eff_s_eval = eval_dmg.clone();
                         eff_s_eval.deadly_pct = (eff_s_eval.deadly_pct + role.status.curse_deadly_strike_p(now)).max(0);
                         let (hit_res, s_phys_lost) = compute_npc_hit_damage_split(

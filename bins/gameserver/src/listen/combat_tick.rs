@@ -500,13 +500,15 @@ pub(super) fn finalize_background_npc_death(world: &World, now: u64, ev: &NpcDea
 }
 
 #[inline]
-pub(crate) fn apply_curse_phys_dmg(phys: i32, status: &crate::combat::CombatStatus, now: u64) -> i32 {
+pub(crate) fn apply_curse_phys_dmg(
+    phys: i32,
+    phys_base_in: i32,
+    weapon_enh_pct: i32,
+    status: &crate::combat::CombatStatus,
+    now: u64,
+) -> i32 {
     let p = status.curse_phys_dmg_p(now);
-    if p != 0 && phys > 0 {
-        (phys as i64 * (100 + p as i64).max(0) / 100) as i32
-    } else {
-        phys
-    }
+    crate::player::apply_weapon_enhance_curse(phys, phys_base_in, weapon_enh_pct, p)
 }
 
 #[inline]
@@ -709,7 +711,13 @@ pub(super) fn tick_projectiles(world: &World, now: u64) {
                     proj.eval_dmg.ignore_def,
                     proj.seed,
                 ) {
-                    let eff_phys = apply_curse_phys_dmg(proj.phys_base, &role.status, now);
+                    let eff_phys = apply_curse_phys_dmg(
+                        proj.phys_base,
+                        proj.eval_dmg.phys_base_in,
+                        proj.eval_dmg.weapon_enh_pct,
+                        &role.status,
+                        now,
+                    );
                     let mut eff_eval = proj.eval_dmg.clone();
                     eff_eval.deadly_pct = (eff_eval.deadly_pct + role.status.curse_deadly_strike_p(now)).max(0);
                     let (hit_res, phys_lost) = compute_npc_hit_damage_split(
@@ -802,7 +810,14 @@ pub(super) fn tick_projectiles(world: &World, now: u64) {
                     if !crate::combat::in_missile_damage_cells((tx, ty), (other.x, other.y), proj.aoe_cells, false) {
                         continue;
                     }
-                    let eff_s_phys = apply_curse_phys_dmg(splash_phys, &role.status, now);
+                    let splash_base_in = (proj.eval_dmg.phys_base_in * 75) / 100;
+                    let eff_s_phys = apply_curse_phys_dmg(
+                        splash_phys,
+                        splash_base_in,
+                        proj.eval_dmg.weapon_enh_pct,
+                        &role.status,
+                        now,
+                    );
                     let mut eff_s_eval = proj.eval_dmg.clone();
                     eff_s_eval.deadly_pct = (eff_s_eval.deadly_pct + role.status.curse_deadly_strike_p(now)).max(0);
                     let (hit_res, s_phys_lost) = compute_npc_hit_damage_split(
@@ -968,7 +983,13 @@ fn apply_missile_npc_hit(
         npc.aggro = Some(m.acct.clone());
         return format!("miss {}", npc.id);
     }
-    let eff_phys = apply_curse_phys_dmg(m.phys_base, &role.status, now);
+    let eff_phys = apply_curse_phys_dmg(
+        m.phys_base,
+        m.eval_dmg.phys_base_in,
+        m.eval_dmg.weapon_enh_pct,
+        &role.status,
+        now,
+    );
     let mut eff_eval = m.eval_dmg.clone();
     eff_eval.deadly_pct = (eff_eval.deadly_pct + role.status.curse_deadly_strike_p(now)).max(0);
     let (hit_res, phys_lost) = compute_npc_hit_damage_split(
