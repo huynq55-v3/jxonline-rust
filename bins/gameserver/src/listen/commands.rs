@@ -4688,7 +4688,7 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
     else {
         return "fail target_not_found\n".to_string();
     };
-    let (caster_world, cx, cy, caster_camp, caster_pk, caster_team, lv, sdef_clone, attribs, cost_type, skill_cost, range) = {
+    let (caster_world, cx, cy, caster_camp, caster_pk, caster_team, lv, sdef_clone, attribs_ordered, cost_type, skill_cost, range) = {
         let Some(role) = accounts.get(name).and_then(|a| a.role.as_ref()) else {
             return "fail enter first\n".to_string();
         };
@@ -4723,7 +4723,7 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
                 crate::player::weapon_limit_name(eqt_limit)
             );
         }
-        let attribs = skill_attribs(world, d, lv);
+        let attribs_ordered = skill_attribs_ordered(world, d, lv);
         let (cost_type, skill_cost, range) = {
             let root = world.root.lock().expect("root");
             let (ct, sc) = d.skill_cost_at_level(&root, lv);
@@ -4745,7 +4745,7 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
             role.team_id,
             lv,
             d.clone(),
-            attribs,
+            attribs_ordered,
             cost_type,
             skill_cost,
             range,
@@ -4768,8 +4768,12 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
     };
 
     // Apply effect directly to the target ally.
-    let (bonus, frames) = crate::aura::extract_timed_bonus_from_attrs(&attribs);
-    let heal_val = attribs.get("lifereplenish_v").copied().unwrap_or_default();
+    let (bonus, frames) = crate::aura::extract_timed_bonus_from_ordered_attrs(&attribs_ordered);
+    let heal_val = attribs_ordered
+        .iter()
+        .find(|(k, _)| k == "lifereplenish_v")
+        .map(|(_, v)| *v)
+        .unwrap_or_default();
     let msg = {
         let target = accounts.get_mut(&target_acct).and_then(|a| a.role.as_mut()).expect("checked");
         if skill_id == 93 || (heal_val.0 > 0 && frames == 0) {
@@ -6205,7 +6209,8 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 };
                 (lv, targeted)
             };
-            let attribs = skill_attribs(world, sdef_ref, lv);
+            let attribs_ordered = skill_attribs_ordered(world, sdef_ref, lv);
+            let attribs: HashMap<String, (i32, i32, i32)> = attribs_ordered.iter().cloned().collect();
             let (cost_type, skill_cost) = {
                 let root = world.root.lock().expect("root");
                 sdef_ref.skill_cost_at_level(&root, lv)
@@ -6554,7 +6559,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 && !sdef_ref.is_passive()
                 && !sdef_ref.lvl_set_script.is_empty()
             {
-                let (bonus, frames) = crate::aura::extract_timed_bonus_from_attrs(&attribs);
+                let (bonus, frames) = crate::aura::extract_timed_bonus_from_ordered_attrs(&attribs_ordered);
                 if frames <= 0 {
                     return "fail unsupported_skill\n".to_string();
                 }

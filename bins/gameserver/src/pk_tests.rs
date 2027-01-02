@@ -800,7 +800,7 @@ fn tianren_six_curse_helpers_wired_into_pvp_and_combat_284() {
     st.apply_curse(100, &EvaluatedCurse { skill_id: 143, duration_frames: 200, phys_dmg_p: -30, ..Default::default() });
     assert_eq!(crate::listen::apply_curse_phys_dmg(1000, 1000, 0, &st, 100), 700);
     // Negative curse `-215%` subtracts from `weapon_enh_pct` linearly on `phys_base_in` instead of zeroing.
-    st.apply_curse(100, &EvaluatedCurse { skill_id: 143, duration_frames: 200, phys_dmg_p: -215, ..Default::default() });
+    st.apply_curse(100, &EvaluatedCurse { skill_id: 143, level: 2, duration_frames: 200, phys_dmg_p: -215, ..Default::default() });
     assert_eq!(crate::listen::apply_curse_phys_dmg(950, 100, 150, &st, 100), 735);
 }
 

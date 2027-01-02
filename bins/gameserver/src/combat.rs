@@ -997,7 +997,10 @@ pub fn tick_npcs_with_skill_casts(
                         npc.patrol_is_chase = false;
                         if now >= npc.next_attack_tick {
                             npc.hp = (npc.hp + npc.hp_max / 4).min(npc.hp_max);
-                            npc.next_attack_tick = now + npc.cast_frame.max(npc.attack_frame).max(1);
+                            let base_cast = npc.cast_frame.max(npc.attack_frame).max(1) as i32;
+                            let cast_mod = npc.status.curse_cast_speed_v(now);
+                            npc.next_attack_tick =
+                                now + crate::player::action_total_frames(base_cast, cast_mod) as u64;
                             npc.state = NpcState::Attack { until: now + 10 };
                         }
                         continue;
@@ -1080,7 +1083,9 @@ pub fn tick_npcs_with_skill_casts(
                                 npc.next_attack_tick = if matches!(follow_action, FollowAttackAction::CastSkill { .. })
                                     && (dist > 112.0 || !is_melee)
                                 {
-                                    now + npc.cast_frame.max(npc.attack_frame).max(1)
+                                    let base_cast = npc.cast_frame.max(npc.attack_frame).max(1) as i32;
+                                    let cast_mod = npc.status.curse_cast_speed_v(now);
+                                    now + crate::player::action_total_frames(base_cast, cast_mod) as u64
                                 } else {
                                     now + npc.attack_frame.max(1)
                                 };

@@ -335,3 +335,268 @@ fn scenario_skill_audit_fixes_cast_speed_range_ret_fallback_and_orbit_780() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_pr7_curses_speed_duration_780() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "PR 7 (#780): fastwalkrun_p tuyến tính (HIGH-21), bùa Côn Lôn PvP AoE (HIGH-24), CastSpeedV NPC (MED-09), SetStateSkillEffect không reset thời gian (MED-10), thời lượng 150 Lv30 (MED-11)",
+    );
+
+    // 1. HIGH-21: fastwalkrun_p curse adds linearly with equip/buff speed_pct (KNpcAttribModify::FastWalkRunP).
+    sc.spawn_player(PlayerCfg {
+        level: 80,
+        series: 4,
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        ..PlayerCfg::new("p_spd", "TocChay")
+    });
+    let (base_rs, buffed_rs, cursed_rs) = {
+        let mut acc = sc.world.accounts.lock().unwrap();
+        let r = acc.get_mut("p_spd").unwrap().role.as_mut().unwrap();
+        let base_rs = r.stats.run_speed;
+        r.stats.apply_skill_state(171, 1, 1800);
+        r.stats.set_aura_bonus(
+            171,
+            crate::player::AuraStateBonus {
+                speed_pct: 60,
+                ..Default::default()
+            },
+        );
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+        let buffed_rs = r.stats.run_speed;
+        let line = r.stats.stat_line_with_curse(&sc.world.player_tables, -50);
+        let cursed_rs = line
+            .split_whitespace()
+            .find_map(|tok| tok.strip_prefix("rs="))
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(-1);
+        (base_rs, buffed_rs, cursed_rs)
+    };
+    let want_cursed_rs = (base_rs * (100 + 60 - 50) / 100).max(1);
+    let wrong_mult_rs = (buffed_rs * 50 / 100).max(1);
+    report.record(
+        "HIGH-21: fastwalkrun_p -50% cộng tuyến tính với buff +60% (không nhân chồng)",
+        format!("rs={want_cursed_rs} (khác kiểu nhân sai {wrong_mult_rs})"),
+        format!("base_rs={base_rs}, buffed_rs={buffed_rs}, cursed_rs={cursed_rs}"),
+        cursed_rs == want_cursed_rs && cursed_rs != wrong_mult_rs,
+        String::new(),
+    );
+
+    // 2. HIGH-24: Verify all 6 Kunlun curses are recognized as curses with AoE radius 3
+    //    and casting 174 in PvP curses both primary target and nearby enemy within 3 cells.
+    let mut bad_kunlun = Vec::new();
+    for sid in [90u16, 174, 175, 392, 393, 394] {
+        let ok = sc
+            .world
+            .player_tables
+            .skill_def(sid)
+            .is_some_and(|d| d.is_curse() && d.aoe_cells() == 3);
+        if !ok {
+            bad_kunlun.push(sid);
+        }
+    }
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 4,
+        faction: "昆仑派",
+        camp: 1,
+        fight_state: 1,
+        pk_mode: 1,
+        mana: 5_000,
+        x: 1200,
+        y: 1000,
+        skills: vec![(174, 20)],
+        ..PlayerCfg::new("kl_caster", "ConLonBua")
+    });
+    sc.spawn_player(PlayerCfg {
+        level: 80,
+        series: 0,
+        camp: 2,
+        fight_state: 1,
+        pk_mode: 1,
+        x: 1240,
+        y: 1000,
+        ..PlayerCfg::new("kl_tgt1", "MucTieu1")
+    });
+    sc.spawn_player(PlayerCfg {
+        level: 80,
+        series: 0,
+        camp: 2,
+        fight_state: 1,
+        pk_mode: 1,
+        x: 1280,
+        y: 1000,
+        ..PlayerCfg::new("kl_tgt2", "MucTieu2")
+    });
+    let t1_hash = crate::team::fnv1a("kl_tgt1");
+    let resp_174 = crate::listen::commands::attack_player_target(&sc.world, "kl_caster", t1_hash, 174, 500);
+    let (c1, c2) = {
+        let acc = sc.world.accounts.lock().unwrap();
+        let has = |k: &str| {
+            acc[k]
+                .role
+                .as_ref()
+                .unwrap()
+                .status
+                .curses
+                .iter()
+                .any(|c| c.skill_id == 174)
+        };
+        (has("kl_tgt1"), has("kl_tgt2"))
+    };
+    report.record(
+        "HIGH-24: 6 bùa Côn Lôn (90/174/175/392/393/394) đều có is_curse & aoe_cells=3, PvP trúng cả 2 mục tiêu",
+        "bad=[], c1=true, c2=true",
+        format!("bad={bad_kunlun:?}, c1={c1}, c2={c2}"),
+        bad_kunlun.is_empty() && c1 && c2,
+        resp_174,
+    );
+
+    // 3. MED-09: CastSpeedV curse (175) slows NPC cast cadence in PvE via real tick_npcs.
+    let mob = sc.spawn_dummy(DummyCfg {
+        def: 0,
+        ..DummyCfg::new(78009, 1600, 1000, 50_000)
+    });
+    sc.spawn_player(PlayerCfg {
+        level: 80,
+        series: 0,
+        camp: 1,
+        fight_state: 1,
+        x: 1750,
+        y: 1000,
+        ..PlayerCfg::new("p_bait", "MoiNhu")
+    });
+    let (unc_next, cur_next) = {
+        let mut acc = sc.world.accounts.lock().unwrap();
+        let mut npcs = sc.world.npcs.lock().unwrap();
+        let n_idx = npcs.iter().position(|n| n.id == mob).unwrap();
+        npcs[n_idx].cast_frame = 20;
+        npcs[n_idx].attack_frame = 18;
+        npcs[n_idx].ai_mode = 1; // Aggressive -> FollowAttack with ranged skill
+        npcs[n_idx].ai_params = [0, 0, 100, 0, 0, 0, 0, 0, 0];
+        npcs[n_idx].ai_max_time = 25;
+        npcs[n_idx].vision_radius = 400;
+        npcs[n_idx].active_radius = 700;
+        npcs[n_idx].current_active_radius = 700;
+        npcs[n_idx].hp = 50_000;
+        npcs[n_idx].hp_max = 50_000;
+        npcs[n_idx].skills = [(102, 1), (102, 1), (102, 1), (102, 1)];
+        npcs[n_idx].aggro = Some("p_bait".to_string());
+        npcs[n_idx].next_attack_tick = 100;
+        npcs[n_idx].next_ai_tick = 0;
+
+        let gold = crate::combat::NpcGoldTemplateTable::default();
+        let safe = std::collections::HashMap::new();
+        let leaders = std::collections::HashMap::new();
+        let mut ground = Vec::new();
+        let next_uid = std::sync::atomic::AtomicU32::new(1);
+        crate::combat::tick_npcs(
+            100,
+            &mut acc,
+            &mut npcs,
+            &gold,
+            &sc.world.player_tables,
+            &mut ground,
+            &next_uid,
+            &sc.world.obstacles,
+            &safe,
+            &leaders,
+        );
+        let unc = npcs[n_idx].next_attack_tick - 100;
+
+        // Now apply 175 Khi Hàn Ngạo Tuyết (-50 castspeed_v) and trigger ranged cast again at t=200.
+        npcs[n_idx].apply_curse(
+            200,
+            &crate::player::EvaluatedCurse {
+                skill_id: 175,
+                level: 20,
+                state_special_id: 12,
+                duration_frames: 300,
+                cast_speed_v: -50,
+                ..Default::default()
+            },
+        );
+        npcs[n_idx].state = crate::combat::NpcState::Stand;
+        npcs[n_idx].next_attack_tick = 200;
+        npcs[n_idx].next_ai_tick = 0;
+        crate::combat::tick_npcs(
+            200,
+            &mut acc,
+            &mut npcs,
+            &gold,
+            &sc.world.player_tables,
+            &mut ground,
+            &next_uid,
+            &sc.world.obstacles,
+            &safe,
+            &leaders,
+        );
+        let cur = npcs[n_idx].next_attack_tick - 200;
+        (unc, cur)
+    };
+    report.record(
+        "MED-09: Bùa castspeed_v -50% (175) kéo dài cast_frame của NPC gấp đôi (20 -> 40)",
+        "unc=20, cur=40",
+        format!("unc={unc_next}, cur={cur_next}"),
+        unc_next == 20 && cur_next == 40,
+        String::new(),
+    );
+
+    // 4. MED-10: Overwriting curse or replenish state with higher level KEEPS original expiration.
+    let mut st = crate::combat::CombatStatus::default();
+    let lv5 = crate::player::EvaluatedCurse {
+        skill_id: 72,
+        level: 5,
+        state_special_id: 11,
+        duration_frames: 100,
+        def_add: -20,
+        ..Default::default()
+    };
+    let lv15 = crate::player::EvaluatedCurse {
+        skill_id: 72,
+        level: 15,
+        state_special_id: 11,
+        duration_frames: 500,
+        def_add: -80,
+        ..Default::default()
+    };
+    st.apply_curse(100, &lv5); // until_tick = 200
+    st.apply_curse(120, &lv15); // higher level: def=-80, until_tick MUST stay 200!
+    let (def_after_up, until_after_up) = (
+        st.curse_def_add(120),
+        st.curses.iter().find(|c| c.skill_id == 72).map(|c| c.until_tick).unwrap_or(0),
+    );
+    st.apply_curse(150, &lv15); // same level: refreshes until_tick -> 150 + 500 = 650
+    let until_after_same = st.curses.iter().find(|c| c.skill_id == 72).map(|c| c.until_tick).unwrap_or(0);
+    report.record(
+        "MED-10: apply_curse cấp cao hơn giữ nguyên thời hạn cũ; cùng cấp mới làm mới thời hạn",
+        "def=-80, until_up=200, until_same=650",
+        format!("def={def_after_up}, until_up={until_after_up}, until_same={until_after_same}"),
+        def_after_up == -80 && until_after_up == 200 && until_after_same == 650,
+        String::new(),
+    );
+
+    // 5. MED-11: Thiên Ma Giải Thể (150) Lv.30 uses m_sStateAttribs[0].nValue[1] = 3240 (180s), not 3808.
+    let s150 = sc.world.player_tables.skill_def(150).expect("skill 150");
+    let ordered150 = {
+        let root = sc.world.root.lock().unwrap();
+        crate::lua_vm::eval_skill_script_attribs_ordered(&root, &s150.lvl_set_script, &s150.lvl_settings, 30)
+    };
+    let (_, dur_150_lv30) = crate::player::extract_timed_bonus_from_ordered_attrs(&ordered150);
+    report.record(
+        "MED-11: Thời lượng Thiên Ma Giải Thể (150) Lv.30 = 3240 frame (180s), không phải 3808",
+        "frames=3240",
+        format!("frames={dur_150_lv30}"),
+        dur_150_lv30 == 3240,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

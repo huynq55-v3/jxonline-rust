@@ -2206,6 +2206,17 @@ Client SHXT 2006 gốc (`re/dump/game_y_unpacked.exe`) không có Auto; thiết 
     - **Bảng dưới (`self.system`, dưới thanh tab, CÓ icon `!` đỏ):** EXP nhận/tổn thất (`Bạn nhận được <color=green>%d <color>điểm kinh nghiệm`), lượng bạc nhận, nhặt vật phẩm, lên cấp (`Đẳng cấp đạt %d cấp`), điểm tiềm năng/kỹ năng, giao dịch, tổ đội, túi đồ, PK, bang hội, thanh phím tắt, ngựa, cấm chat, tử vong.
   - Bỏ thông báo `"Rơi ... — bấm chuột vào vật phẩm để nhặt!"` trong `bins/gameserver/src/listen/combat_tick.rs`.
 
+## Phần 53 - Bùa chú, tốc độ chạy/xuất chiêu & thời hạn buff/trạng thái (`#780` PR 7)
+
+Đối chiếu `re/dump/jx_linux_y`:
+
+| Hàm C++ | Địa chỉ | Quy tắc | Rust |
+|---|---|---|---|
+| `KNpcAttribModify::FastWalkRunP` | `0x080b0ca0` | Cộng/trừ tuyến tính `%` tốc độ di chuyển (`m_CurrentMoveSpeedEnhance_Yin`) rồi mới nhân tốc độ gốc `m_WalkSpeed`/`m_RunSpeed`. | `crates/jx-player/src/lib.rs` (`stat_line_with_curse`) |
+| `KNpcAttribModify::CastSpeedV` | `0x080ae680` | Cộng `castspeed_v` (ví dụ `175` Khi Hàn Ngạo Tuyết) vào `m_CurrentCastSpeed_Yin` của cả NPC lẫn Player. | `bins/gameserver/src/combat.rs` (`next_attack_tick` qua `action_total_frames`) |
+| `KNpc::SetStateSkillEffect` | `0x080a11b0` | Ghi đè bằng cấp cao hơn (`nLevel > cur`) thì cập nhật thuộc tính và cấp, **không** đặt lại thời hạn cũ (`m_pPrev`); cùng cấp mới làm mới thời hạn. | `crates/jx-combat/src/lib.rs` (`CombatStatus::apply_curse`), `crates/jx-player/src/replenish.rs` (`LifeReplenish::set_state`) |
+| `KSkill::CastInitiativeSkill` | `0x08107a10` | Thời hạn buff lấy từ `m_sStateAttribs[0].nValue[1]` (thuộc tính đầu tiên có thời lượng > 0), không lấy `max` qua mọi thuộc tính (tránh `150` Thiên Ma Giải Thể Lv.30 ra `3808` thay vì `3240`). | `crates/jx-player/src/lib.rs` (`extract_timed_bonus_from_ordered_attrs`), `crates/jx-aura/src/lib.rs`, `bins/gameserver/src/listen/commands.rs` |
+
 
 
 
