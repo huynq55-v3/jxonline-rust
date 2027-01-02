@@ -383,3 +383,192 @@ fn scenario_wudu_poison_formula_and_elem_tokens_966() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_pr6_poison_resist_manashield_dohurt_780() {
+    use jx_item::MagicLine;
+
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "PR 6 (#780): Độc DoT/69 (HIGH-12), kháng chuẩn NPC->Player (HIGH-13), ManaShield từng kênh & DoHurt (MED-07), ngắt Attack (HIGH-14)",
+    );
+
+    sc.spawn_player(PlayerCfg {
+        level: 80,
+        series: 0,
+        camp: 1,
+        fight_state: 1,
+        life: 1_000,
+        mana: 1_000,
+        x: 1000,
+        y: 1000,
+        ..PlayerCfg::new("p_npc_dot", "TrungDocNpc")
+    });
+    // 1. HIGH-12: NPC poison DoT deals 100% (no 20% PK scale) and does NOT trigger fake PK kill on death.
+    sc.with_role_mut("p_npc_dot", |r| {
+        r.stats.life = 150;
+        r.stats.apply_skill_state(157, 1, 1800);
+        r.stats.aura_bonuses.push((
+            157,
+            crate::player::AuraStateBonus {
+                mana_shield_pct: 50,
+                ..Default::default()
+            },
+        ));
+        r.status.apply_poison_mix(0, "npc", 200, 1, 1, 0);
+    });
+    let mut fx = crate::listen::NpcFx::default();
+    crate::listen::game_tick(&sc.world, &mut fx);
+    let (hp_npc_dot, mp_npc_dot, pkv_npc_dot) = {
+        let acc = sc.world.accounts.lock().unwrap();
+        let r = acc["p_npc_dot"].role.as_ref().unwrap();
+        (r.stats.life, r.stats.mana, r.stats.pk_value)
+    };
+    // Kim (series 0, level 80) has base rpoison = +20%: 200 * (100 - 20)% = 160.
+    // With 50% ManaShield: 80 HP lost (150->70), 80 MP lost (1000->920).
+    // If PK scale (20%) were wrongly applied, total would be only 32 (16 HP / 16 MP).
+    report.record(
+        "HIGH-12: Độc DoT từ NPC không nhân pk.scale (20%) và qua Tọa Vọng Vô Ngã (50%)",
+        "hp=70 (mất 80), mp=920 (mất 80), pkv=0",
+        format!("hp={hp_npc_dot}, mp={mp_npc_dot}, pkv={pkv_npc_dot}"),
+        hp_npc_dot == 70 && mp_npc_dot == 920 && pkv_npc_dot == 0,
+        String::new(),
+    );
+
+    // 2. HIGH-13 + MED-07: NPC skill hit uses resistances_raw_and_max (caps at 75%, not 95%)
+    //    and rolls DoHurt even when 100% ManaShield absorbs all HP damage.
+    sc.spawn_player(PlayerCfg {
+        level: 80,
+        series: 0,
+        camp: 1,
+        fight_state: 1,
+        life: 1_000,
+        mana: 1_000,
+        x: 1000,
+        y: 1000,
+        ..PlayerCfg::new("p_shield", "Khiem157")
+    });
+    sc.with_role_mut("p_shield", |r| {
+        // Give +120% fire res (Kim starts at -20 -> +100% raw, must cap at 75%, NOT 95%).
+        r.stats.equipped[0] = Some(ItemInstance {
+            uid: 78013,
+            name: "Mũ kháng hỏa".into(),
+            detail: 7,
+            durability: 50,
+            max_durability: 50,
+            magic: vec![
+                MagicLine { attr_id: 102, val: 120, param3: 0 }, // rfire
+            ],
+            ..Default::default()
+        });
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+        r.stats.apply_skill_state(157, 1, 1800);
+        r.stats.aura_bonuses.push((
+            157,
+            crate::player::AuraStateBonus {
+                mana_shield_pct: 100,
+                ..Default::default()
+            },
+        ));
+    });
+    let (hp_after_shield, mp_after_shield, hurt_until) = {
+        let mut acc = sc.world.accounts.lock().unwrap();
+        let r = acc.get_mut("p_shield").unwrap().role.as_mut().unwrap();
+        let eval = crate::player::EvaluatedSkillDamage {
+            elem_dmg: 400,
+            elem: Some(crate::player::SkillElement::Fire),
+            elem_channels: [0, 0, 400, 0, 0],
+            do_hurt: 100,
+            series: 0,
+            ..Default::default()
+        };
+        let mut ground = Vec::new();
+        let next_uid = std::sync::atomic::AtomicU32::new(1);
+        let leaders = std::collections::HashMap::new();
+        let _ = crate::combat::apply_npc_skill_hit_to_player_with_team(
+            50,
+            999,
+            0,
+            10_000,
+            None,
+            "p_shield",
+            r,
+            &sc.world.player_tables,
+            &mut ground,
+            &next_uid,
+            &leaders,
+            &eval,
+            false,
+            false,
+            1,
+            0,
+        );
+        (r.stats.life, r.stats.mana, r.status.hurt_until)
+    };
+    // Kim (series 0, level 80) base rfire = -20 + 120 = +100% raw.
+    // With eff_max=75 (not hardcoded 95), soft-cap gives ((100-75)*(95-75))/400 + 75 = 76% -> 96 dmg
+    // (if hardcoded max_res=95 were used, res would be 95% -> 20 dmg).
+    // 100% ManaShield absorbs all 96 -> HP stays 1000, MP becomes 904, and DoHurt still triggers!
+    report.record(
+        "HIGH-13 + MED-07: NPC->Player kẹp kháng 75% (soft-cap 76%) và vẫn DoHurt khi khiên đỡ sạch",
+        "hp=1000, mp=904, hurt_until>50",
+        format!("hp={hp_after_shield}, mp={mp_after_shield}, hurt_until={hurt_until}"),
+        hp_after_shield == 1000 && mp_after_shield == 904 && hurt_until > 50,
+        String::new(),
+    );
+
+    // 3. HIGH-14: DoHurt interrupts NPC while in NpcState::Attack.
+    let mob = sc.spawn_dummy(DummyCfg {
+        def: 0,
+        ..DummyCfg::new(78014, 1040, 1000, 50_000)
+    });
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 3,
+        faction: "天忍教",
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        mana: 5_000,
+        weapon_particular: Some(3),
+        skills: vec![(361, 20)], // DoHurt=100
+        ..PlayerCfg::new("p_hurt", "NgatDon")
+    });
+    // 3. HIGH-14: DoHurt interrupts NPC while in NpcState::Attack (50% roll per KNpc::DoHurt).
+    let mut interrupted = false;
+    for _ in 0..16 {
+        {
+            let mut npcs = sc.world.npcs.lock().unwrap();
+            let n = npcs.iter_mut().find(|n| n.id == mob).unwrap();
+            n.state = crate::combat::NpcState::Attack { until: 9999 };
+            n.hit_recover = 0;
+            n.hurt_frame = 10;
+        }
+        sc.with_role_mut("p_hurt", |r| {
+            r.stats.mana = 5_000;
+            r.reset_action_timers();
+        });
+        let _ = sc.exec("p_hurt", &format!("attack {mob} 361"));
+        sc.tick(20);
+        let npcs = sc.world.npcs.lock().unwrap();
+        let n = npcs.iter().find(|n| n.id == mob).unwrap();
+        if !matches!(n.state, crate::combat::NpcState::Attack { .. }) {
+            interrupted = true;
+            break;
+        }
+    }
+    report.record(
+        "HIGH-14: DoHurt trong PvE ngắt được NPC đang ở trạng thái Attack",
+        "interrupted=true",
+        format!("interrupted={interrupted}"),
+        interrupted,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

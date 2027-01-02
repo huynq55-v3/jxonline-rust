@@ -327,13 +327,18 @@ pub fn strike_detailed(
     );
 
     let hp_before = target.stats.life.max(0);
-    let (dmg, new_mana) = if target.dev_flags.god {
-        (0, target.stats.mana)
+    let (dmg, phys_after_shield, new_mana) = if target.dev_flags.god {
+        (0, 0, target.stats.mana)
+    } else if tb.mana_shield_pct > 0 {
+        let scaled_ch = [phys, m_cold, m_fire, m_light, m_poison]
+            .map(|c| if c > 0 { tables.pk.scale(c) } else { 0 });
+        let (post_ch, total_after, next_mana) =
+            crate::combat::apply_mana_shield_channels(scaled_ch, target.stats.mana, tb.mana_shield_pct);
+        (total_after, post_ch[0], next_mana)
     } else {
-        apply_mana_shield(scaled_dmg, target.stats.mana, tb.mana_shield_pct)
+        let (phys_rem, _) = apply_mana_shield(tables.pk.scale(phys), target.stats.mana, 0);
+        (scaled_dmg, phys_rem, target.stats.mana)
     };
-    let (phys_after_shield, _) =
-        apply_mana_shield(tables.pk.scale(phys), target.stats.mana, tb.mana_shield_pct);
     let phys_hp_lost = phys_after_shield.clamp(0, hp_before);
     target.stats.mana = new_mana;
     let fatal_extra = if target.dev_flags.god {

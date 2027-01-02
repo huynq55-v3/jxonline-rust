@@ -2436,6 +2436,44 @@ pub struct PendingNpcSkillCast {
     pub seed: u64,
 }
 
+/// Applies `m_CurrentManaShield` (`manashield_p`) channel-by-channel (`KNpc::CalcDamage`
+/// `0x0809e790`, `KNpc_combat.c:1213-1224`): when mana is low, earlier channels still absorb
+/// until mana runs dry instead of failing all 5 channels at once.
+/// Returns `(absorbed_channels, total_dmg, new_mana)`.
+pub fn apply_mana_shield_channels(
+    channels: [i32; 5],
+    mana: i32,
+    shield_pct: i32,
+) -> ([i32; 5], i32, i32) {
+    let mut out = [0i32; 5];
+    let mut cur_mana = mana;
+    let mut total = 0i32;
+    for i in 0..5 {
+        if channels[i] > 0 {
+            let (rem, next_mana) = apply_mana_shield(channels[i], cur_mana, shield_pct);
+            out[i] = rem;
+            cur_mana = next_mana;
+            total = total.saturating_add(rem);
+        }
+    }
+    (out, total, cur_mana)
+}
+
+#[cfg(test)]
+mod mana_shield_channel_tests {
+    use super::apply_mana_shield_channels;
+
+    #[test]
+    fn mana_shield_absorbs_per_channel_when_mana_is_low() {
+        // 50% shield on [100, 100, 0, 0, 0] with mana = 60:
+        // ch[0] absorbs 50 (mana -> 10), ch[1] fails (50 > 10, mana -> 0).
+        let (out, total, mana) = apply_mana_shield_channels([100, 100, 0, 0, 0], 60, 50);
+        assert_eq!(out, [50, 100, 0, 0, 0]);
+        assert_eq!(total, 150);
+        assert_eq!(mana, 0);
+    }
+}
+
 #[cfg(test)]
 mod five_channel_tests {
     use super::*;

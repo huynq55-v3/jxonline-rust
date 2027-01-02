@@ -1323,19 +1323,27 @@ pub(crate) fn game_tick(world: &World, fx: &mut NpcFx) -> u64 {
                 tick_life_replenish(role, now);
                 role.status.prune_curses(now);
                 if role.status.poison_ticks > 0 && now >= role.status.next_poison_tick {
-                    let (_, _, _, _, base_rpois) =
-                        role.stats.resistances(&world.player_tables);
-                    let eff_rpois = (base_rpois
-                        + role.status.curse_res_delta(
-                            now,
-                            Some(crate::player::SkillElement::Poison),
-                        ))
-                    .clamp(-100, 90);
-                    // Only players poison players, so the PK rate always applies.
-                    let pdmg = world
-                        .player_tables
-                        .pk
-                        .scale(role.status.poison_dmg * (100 - eff_rpois) / 100);
+                    let (base_rpois, max_rpois) =
+                        role.stats.resistances_raw_and_max(&world.player_tables)[4];
+                    let rpois_delta = role
+                        .status
+                        .curse_res_delta(now, Some(crate::player::SkillElement::Poison));
+                    let mitigated = crate::combat::mitigate_channel(
+                        role.status.poison_dmg,
+                        base_rpois,
+                        rpois_delta,
+                        0,
+                        crate::combat::MIN_RESIST_FLOOR,
+                        max_rpois,
+                    );
+                    let caster = role.status.poison_caster.clone().unwrap_or_default();
+                    let from_npc = caster.is_empty() || caster == "npc" || caster == "npc_aura";
+                    // `KNpc::CalcDamage` (`KNpc_combat.c:1165`): PK rate applies ONLY between players.
+                    let raw_pdmg = if from_npc {
+                        mitigated
+                    } else {
+                        world.player_tables.pk.scale(mitigated)
+                    };
                     role.status.poison_ticks -= 1;
                     let iv = if role.status.poison_interval > 0 {
                         role.status.poison_interval
@@ -1343,7 +1351,6 @@ pub(crate) fn game_tick(world: &World, fx: &mut NpcFx) -> u64 {
                         18
                     };
                     role.status.next_poison_tick = now + iv;
-                    let caster = role.status.poison_caster.clone().unwrap_or_default();
                     let caster_hash = crate::team::fnv1a(&caster);
                     if role.status.poison_ticks == 0 {
                         role.status.poison_dmg = 0;
@@ -1358,11 +1365,22 @@ pub(crate) fn game_tick(world: &World, fx: &mut NpcFx) -> u64 {
                             .push(format!("phit {caster_hash} 0"));
                         continue;
                     }
+                    let eb = role.stats.compute_equip_bonuses();
+                    let (pdmg, new_mana) = crate::combat::apply_mana_shield(
+                        raw_pdmg,
+                        role.stats.mana,
+                        eb.mana_shield_pct,
+                    );
+                    role.stats.mana = new_mana;
+                    if eb.dmg_to_mana > 0 && pdmg > 0 {
+                        role.stats.mana = (role.stats.mana + eb.dmg_to_mana * pdmg / 100)
+                            .min(role.stats.mana_max);
+                    }
                     role.stats.life = (role.stats.life - pdmg).max(min_hp);
                     role.stat_dirty = true;
                     role.pending_events
                         .push(format!("phit {caster_hash} {pdmg} elem=poison"));
-                    if !caster.is_empty() && caster != *acct {
+                    if !from_npc && caster != *acct {
                         dot_caster_hits.push((
                             caster.clone(),
                             format!(
@@ -1373,7 +1391,7 @@ pub(crate) fn game_tick(world: &World, fx: &mut NpcFx) -> u64 {
                             ),
                         ));
                     }
-                    if role.stats.life <= 0 {
+                    if role.stats.life <= 0 && !from_npc && caster != *acct {
                         pk_kills.push((acct.clone(), caster));
                     }
                 }
