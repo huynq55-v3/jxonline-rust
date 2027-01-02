@@ -1,7 +1,7 @@
 //! Ký danh Nga My qua Lua thật, gồm rơi và lấy lại vật phẩm (#114).
 use super::*;
 
-const NPC: &str = r"\script\tay_nam_bac_khu\nga_my_phai\nga_my_phai\npc";
+const NPC: &str = r"\script\西南北区\峨嵋派\峨嵋派\npc";
 
 fn script(name: &str) -> String {
     format!(r"{NPC}\{name}\{name}.lua")
@@ -32,7 +32,7 @@ fn emei_disciple_questions_drop_and_reward_114() {
             // Chỉ cố định số ngẫu nhiên trong bản sao thử nghiệm.
             format!("{source}\nfunction test_roll(n)\n random = function() return n end\n OnDeath()\nend\n")
         };
-        let path = dir.join("script/tay_nam_bac_khu/nga_my_phai/nga_my_phai/npc").join(name).join(format!("{name}.lua"));
+        let path = dir.join("script/西南北区/峨嵋派/峨嵋派/npc").join(name).join(format!("{name}.lua"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }

@@ -7,12 +7,12 @@ pub const SCALE: f32 = 1.24;
 
 /// `[Main]`: the background art. It has the grid, the money bars and the stall slots drawn
 /// in, but no buttons and no tabs.
-pub const BAG_IMG: &str = r"\spr\ui3\dao_cu\daojumianban.spr";
+pub const BAG_IMG: &str = r"\spr\ui3\道具\daojumianban.spr";
 pub const MAIN_W: f32 = 214.0;
 pub const MAIN_H: f32 = 474.0;
 
 /// `[TitleIcon]`: "HÀNH TRANG" over the top ornament (checked on a VLOFFLINE screenshot).
-pub const TITLE_IMG: &str = r"\Spr\Ui3\dao_cu\name.spr";
+pub const TITLE_IMG: &str = r"\Spr\Ui3\道具\name.spr";
 pub const TITLE_LEFT: f32 = 6.0;
 pub const TITLE_TOP: f32 = 10.0;
 
@@ -27,7 +27,7 @@ pub const GRID_W: f32 = GRID_COLS as f32 * CELL;
 /// `[Money]` and `[Gold]` text rects; `[MoneyIcon]` and `[GoldIcon]` places (icons at their own size).
 pub const MONEY_RECT: (f32, f32, f32, f32) = (53.0, 353.0, 135.0, 14.0);
 pub const GOLD_RECT: (f32, f32, f32, f32) = (53.0, 373.0, 135.0, 14.0);
-pub const MONEY_ICON: (&str, f32, f32) = (r"\spr\ui3\dao_cu\yingliangtubiao.spr", 25.0, 350.0);
+pub const MONEY_ICON: (&str, f32, f32) = (r"\spr\ui3\道具\yingliangtubiao.spr", 25.0, 350.0);
 pub const GOLD_ICON: (&str, f32, f32) = (r"\spr\item\tongqian.spr", 26.0, 367.0);
 /// `Color=` of `[Money]` and `[Gold]`, `Font=14`.
 pub const MONEY_RGB: (u8, u8, u8) = (255, 217, 78);
@@ -95,17 +95,17 @@ impl BagBtn {
         [BagBtn::GetMoney, BagBtn::OpenStatus, BagBtn::Close, BagBtn::MakeAdv, BagBtn::MarkPrice, BagBtn::MakeStall];
 
     /// The ini section. The 3 Vietnamese buttons live in `vltk_vi`, because Chinese art with
-    /// the same names exists in `Spr/Ui3/dao_cu/`.
+    /// the same names exists in `Spr/Ui3/道具/`.
     pub fn spec(self) -> BtnSpec {
         let b = |path, left, top, w, h, over| BtnSpec { path, left, top, w, h, up: 0, down: 1, over, disable: None };
         match self {
             BagBtn::GetMoney => b(r"\Spr\Ui3\vltk_vi\bag_getmoney.spr", 7.0, 414.0, 64.0, 28.0, Some(2)),
             BagBtn::OpenStatus => b(r"\Spr\Ui3\vltk_vi\bag_equip.spr", 70.0, 414.0, 72.0, 28.0, Some(2)),
             BagBtn::Close => b(r"\Spr\Ui3\vltk_vi\bag_close.spr", 142.0, 414.0, 65.0, 28.0, Some(2)),
-            BagBtn::MakeAdv => b(r"\spr\Ui3\dao_cu\dao_cu-bai_than_quang_cao.spr", 6.0, 390.0, 64.0, 20.0, Some(2)),
-            BagBtn::MarkPrice => b(r"\spr\Ui3\dao_cu\dao_cu-bai_than_tieu_gia.spr", 75.0, 390.0, 64.0, 20.0, Some(2)),
+            BagBtn::MakeAdv => b(r"\spr\Ui3\道具\道具－摆摊广告.spr", 6.0, 390.0, 64.0, 20.0, Some(2)),
+            BagBtn::MarkPrice => b(r"\spr\Ui3\道具\道具－摆摊标价.spr", 75.0, 390.0, 64.0, 20.0, Some(2)),
             // `CheckBox=1` with Up and Down only.
-            BagBtn::MakeStall => b(r"\spr\Ui3\dao_cu\dao_cu-bai_than_khai_quan.spr", 144.0, 390.0, 64.0, 20.0, None),
+            BagBtn::MakeStall => b(r"\spr\Ui3\道具\道具－摆摊开关.spr", 144.0, 390.0, 64.0, 20.0, None),
         }
     }
 

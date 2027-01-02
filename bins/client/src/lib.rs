@@ -21,6 +21,7 @@ mod esc_menu;
 mod follow;
 mod menu_state_ui;
 mod team_ui;
+mod test_tool_catalog;
 mod test_tool_ui;
 mod tong_ui;
 mod view_equip_ui;
@@ -361,7 +362,7 @@ pub(crate) struct NpcMark {
     pub(crate) render_pos: Vec2,
     move_speed: f32,
     pub(crate) curse_state_ids: Vec<u16>,
-    name: String,
+    pub(crate) name: String,
 }
 
 #[cfg(test)]
@@ -1213,12 +1214,11 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         give_item_ui::update_give_item_ui,
                         inv_ui::update_inventory_ui,
                         (skill_ui::update_skill_ui, hud_ui::sync_button_states).chain(),
-                        hud_ui::update_ui_input,
+                        (ui_kit::sync_keyboard_focus, ui_kit::update_spr_buttons, hud_ui::update_ui_input).chain(),
                         minimap::update_minimap_input,
                         (
                             ui_kit::update_modal_prompt,
                             ui_kit::update_context_menu,
-                            ui_kit::update_spr_buttons,
                             ui_kit::update_tab_bars,
                             ui_kit::update_item_slots,
                         )
@@ -1241,6 +1241,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         give_item_ui::flush_give_item_net,
                         item_hover::release_held_item,
                         p0_ui::tick_auto_play,
+                        p0_ui::tick_auto_datau,
                         walk,
                         send_actions,
                         audio_hotkeys,
@@ -1253,7 +1254,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                             p0_ui::rebuild_p0_panels,
                             p0_ui::animate_elite_auras,
                         ),
-                        (ui_manager::sync_responsive_dock_layout, window_drag::place_windows),
+                        window_drag::place_windows,
                     )
                         .chain()
                         .in_set(ClientSet::Sync),
@@ -1482,6 +1483,9 @@ fn spawn_net_reader(
                         || l.starts_with("companion_")
                         || l == "quests_end"
                         || l.starts_with("act_")
+                        || l.starts_with("admin_flag ")
+                        || l.starts_with("admin_access ")
+                        || l.starts_with("tt_")
                         || l.starts_with("ladder")
                         || l.starts_with("hit ")
                         || l.starts_with("miss ")
@@ -1507,6 +1511,7 @@ fn spawn_net_reader(
                         || l.starts_with("itemdesc ")
                         || l == "datau_open"
                         || l.starts_with("datau ")
+                        || l.starts_with("datau_task ")
                         || l.starts_with("prise_open ")
                         || is_chat_event(l)
                         || l.starts_with("player ")
@@ -2531,6 +2536,7 @@ fn network(
                 m if m.starts_with("fail trade_busy ") => "Bạn đang có giao dịch khác!",
                 m if m.starts_with("fail target_busy ") => "Đối phương đang có giao dịch khác!",
                 "fail wrong_weapon" | "fail horse_limit" | "fail no_horse" | "fail aura_skill" => "",
+                "fail stunned" => "",
                 "fail not_attack_skill" => "Khinh công không dùng để tấn công — hãy nhấn Chuột phải hoặc Space để nhảy!",
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
                 "fail no_drop" => "Vật phẩm trên đất không còn tồn tại!",
@@ -3091,6 +3097,7 @@ struct NavParams<'w, 's> {
     cursor: ResMut<'w, cursor::GameCursor>,
     files: Res<'w, Files>,
     vres: Res<'w, virtual_res::VirtualRes>,
+    test_tool: Option<Res<'w, test_tool_ui::TestToolState>>,
     skill_tip_cache: Local<'s, skill_tooltip::SkillLevelCache>,
 }
 
@@ -3462,8 +3469,7 @@ fn walk(
         can_move_now && (world_left_click || world_right_click),
         can_move_now && minimap_move,
         can_move_now
-            && !nav.minimap_state.blocks_keyboard()
-            && !nav.p0.blocks_keyboard()
+            && !nav.kb_focus.is_blocked_except(ui_kit::KeyboardFocusOwner::Chat)
             && arrow_pressed,
     );
 
@@ -3472,8 +3478,7 @@ fn walk(
     p.hold_replan_cd = (p.hold_replan_cd - dt).max(0.0);
     p.jump_cd = (p.jump_cd - dt).max(0.0);
 
-    let allow_keys = !nav.chat.typing
-        && !nav.kb_focus.is_blocked()
+    let allow_keys = !nav.kb_focus.is_blocked()
         && ui_pointer.active_modal.is_none();
 
     // Manual world actions take control back from follow mode.
@@ -4286,32 +4291,51 @@ fn walk(
             }
             if !picked_entity {
                 if let Some(sc) = cursor_screen {
-                    f.hold_walking = true;
-                    p.pickup_target = None;
-                    p.attack_target = None;
-                    p.pvp_target = None;
-                    p.talk_target = None;
-                    p.obj_target = None;
-                    p.path_retries = 0;
-                    let goal = Vec2::new(sc.x, sc.y * 2.0);
-                    let goal_cell = pathfind::scene_to_cell(goal);
-                    let screen_delta = Vec2::new(sc.x - p.pos.x, sc.y - p.pos.y * 0.5);
-                    if screen_delta.length() < 6.0 {
+                    if nav.test_tool.as_ref().is_some_and(|t| t.is_admin && t.click_tp) {
+                        let goal = Vec2::new(sc.x, sc.y * 2.0);
+                        let _ = net.tx.send(format!(
+                            "test_tool tp_px {} {}",
+                            goal.x as i32, goal.y as i32
+                        ));
+                        p.pickup_target = None;
+                        p.attack_target = None;
+                        p.pvp_target = None;
+                        p.talk_target = None;
+                        p.obj_target = None;
                         p.target = None;
                         p.path.clear();
                         p.path_goal = None;
                         p.last_click_cell = None;
+                        f.hold_walking = false;
+                        f.mouse_armed = false;
                     } else {
-                        p.sitting = false;
-                        p.last_click_cell = Some(goal_cell);
-                        p.hold_replan_cd = 0.15;
-                        nav.path_grid.cancel_path_task();
-                        if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
+                        f.hold_walking = true;
+                        p.pickup_target = None;
+                        p.attack_target = None;
+                        p.pvp_target = None;
+                        p.talk_target = None;
+                        p.obj_target = None;
+                        p.path_retries = 0;
+                        let goal = Vec2::new(sc.x, sc.y * 2.0);
+                        let goal_cell = pathfind::scene_to_cell(goal);
+                        let screen_delta = Vec2::new(sc.x - p.pos.x, sc.y - p.pos.y * 0.5);
+                        if screen_delta.length() < 6.0 {
+                            p.target = None;
                             p.path.clear();
-                            p.path_goal = Some(goal);
-                            p.target = Some(goal);
+                            p.path_goal = None;
+                            p.last_click_cell = None;
                         } else {
-                            plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.chat, true);
+                            p.sitting = false;
+                            p.last_click_cell = Some(goal_cell);
+                            p.hold_replan_cd = 0.15;
+                            nav.path_grid.cancel_path_task();
+                            if nav.path_grid.map.scene_line_clear(p.pos, goal, Some(&view.obstacles)) {
+                                p.path.clear();
+                                p.path_goal = Some(goal);
+                                p.target = Some(goal);
+                            } else {
+                                plan_path_to(&mut p, goal, &nav.path_grid, &view, &mut nav.chat, true);
+                            }
                         }
                     }
                 }
@@ -4364,11 +4388,16 @@ fn walk(
         if keys.pressed(KeyCode::ArrowRight) { d.x += 1.0 }
     }
 
-    p.attack_cd = (p.attack_cd - dt).max(0.0);
-    p.skill_cds.retain(|_, cd| {
-        *cd -= dt;
-        *cd > 0.0
-    });
+    if nav.test_tool.as_ref().is_some_and(|t| t.is_admin && t.flags.no_cd) {
+        p.attack_cd = 0.0;
+        p.skill_cds.clear();
+    } else {
+        p.attack_cd = (p.attack_cd - dt).max(0.0);
+        p.skill_cds.retain(|_, cd| {
+            *cd -= dt;
+            *cd > 0.0
+        });
+    }
     if p.melee_combo_left > 0 {
         p.melee_combo_timer -= dt;
         if p.melee_combo_timer <= 0.0 {
@@ -6237,11 +6266,10 @@ struct OverheadToggleParams<'w> {
 
 fn apply_overhead_toggle_keys(
     keys: &ButtonInput<KeyCode>,
-    typing: bool,
     blocked: bool,
     options: &mut options::Options,
 ) -> (bool, bool) {
-    if typing || blocked {
+    if blocked {
         return (false, false);
     }
     let set = options.shortcut_set;
@@ -6265,7 +6293,7 @@ fn toggle_player_overhead_keys(mut p: OverheadToggleParams) {
         || p.dialog.dead
         || p.options_ui.open
         || p.esc.open;
-    let (tn, tl) = apply_overhead_toggle_keys(&p.keys, p.chat.typing, blocked, &mut p.options);
+    let (tn, tl) = apply_overhead_toggle_keys(&p.keys, blocked, &mut p.options);
     if tn || tl {
         p.options.save();
     }
@@ -6502,6 +6530,9 @@ fn return_to_login(world: &mut World) {
     world.insert_resource(char_ui::CharSelectState::default());
     if let Some(mut nh) = world.get_resource_mut::<hud_ui::NetHealth>() {
         nh.reset();
+    }
+    if let Some(mut tt) = world.get_resource_mut::<test_tool_ui::TestToolState>() {
+        tt.reset_session();
     }
 
     {
@@ -7345,17 +7376,14 @@ fn skill_allows_ground_cast(meta: Option<&hud_ui::SkillMeta>) -> bool {
 
 /// Whether a skill trigger with no hovered target may fall back to a locked or nearest target.
 /// - Right-click on empty ground never auto-snaps (#494).
-/// - Quick-cast (`F2..F8`) only auto-snaps when the skill cannot ground-cast (#358).
+/// - Quick-cast (`F2..F8`) on empty ground also never auto-snaps: `TargetOnly == 0` casts at
+///   cursor ground coordinates, while `TargetOnly == 1` requires hovering a target.
 fn should_auto_target_on_empty_ground(
     from_right_click: bool,
     is_quick_cast: bool,
-    can_ground_cast: bool,
+    _can_ground_cast: bool,
 ) -> bool {
-    if from_right_click {
-        false
-    } else {
-        !(is_quick_cast && can_ground_cast)
-    }
+    !(from_right_click || is_quick_cast)
 }
 
 #[cfg(test)]
@@ -7491,32 +7519,32 @@ mod tests {
 
         // Default mode uses F7/F8.
         keys.press(KeyCode::F7);
-        assert_eq!(apply_overhead_toggle_keys(&keys, true, false, &mut opts), (false, false));
+        assert_eq!(apply_overhead_toggle_keys(&keys, true, &mut opts), (false, false));
         assert!(opts.show_player_name);
-        assert_eq!(apply_overhead_toggle_keys(&keys, false, true, &mut opts), (false, false));
+        assert_eq!(apply_overhead_toggle_keys(&keys, true, &mut opts), (false, false));
         assert!(opts.show_player_name);
-        assert_eq!(apply_overhead_toggle_keys(&keys, false, false, &mut opts), (true, false));
+        assert_eq!(apply_overhead_toggle_keys(&keys, false, &mut opts), (true, false));
         assert!(!opts.show_player_name);
         keys.clear_just_pressed(KeyCode::F7);
 
         keys.press(KeyCode::F8);
-        assert_eq!(apply_overhead_toggle_keys(&keys, false, false, &mut opts), (false, true));
+        assert_eq!(apply_overhead_toggle_keys(&keys, false, &mut opts), (false, true));
         assert!(!opts.show_player_life);
         keys.clear_just_pressed(KeyCode::F8);
 
         keys.press(KeyCode::ControlLeft);
         keys.press(KeyCode::F7);
-        assert_eq!(apply_overhead_toggle_keys(&keys, false, false, &mut opts), (false, false));
+        assert_eq!(apply_overhead_toggle_keys(&keys, false, &mut opts), (false, false));
         assert!(!opts.show_player_name);
 
         // Mix mode uses L/B.
         let mut keys_mix = ButtonInput::<KeyCode>::default();
         opts.shortcut_set = options::ShortcutSet::Mix;
         keys_mix.press(KeyCode::KeyL);
-        assert_eq!(apply_overhead_toggle_keys(&keys_mix, false, false, &mut opts), (true, false));
+        assert_eq!(apply_overhead_toggle_keys(&keys_mix, false, &mut opts), (true, false));
         keys_mix.clear_just_pressed(KeyCode::KeyL);
         keys_mix.press(KeyCode::KeyB);
-        assert_eq!(apply_overhead_toggle_keys(&keys_mix, false, false, &mut opts), (false, true));
+        assert_eq!(apply_overhead_toggle_keys(&keys_mix, false, &mut opts), (false, true));
     }
 
     #[test]
@@ -7738,9 +7766,9 @@ mod tests {
         assert!(!should_auto_target_on_empty_ground(true, false, true));
         assert!(!should_auto_target_on_empty_ground(true, false, false));
 
-        // F2..F8 keeps #358 behavior: free skills ground-cast, TargetOnly skills keep auto-target fallback.
+        // F2..F8 on empty ground never auto-snaps: free skills ground-cast, TargetOnly skills do not cast.
         assert!(!should_auto_target_on_empty_ground(false, true, true));
-        assert!(should_auto_target_on_empty_ground(false, true, false));
+        assert!(!should_auto_target_on_empty_ground(false, true, false));
     }
 
     #[test]
@@ -7815,7 +7843,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn tianren_recruiter_hud_coord_resolves_walkable_path_in_ba_lang_huyen() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../data/client/maps/luong_ho_khu/ba_lang_huyen");
+            .join("../../data/client/maps/两湖区/巴陵县");
         if !dir.is_dir() {
             return;
         }

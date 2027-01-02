@@ -63,6 +63,11 @@ impl UiKeyboardFocus {
         self.owner.is_some() || self.legacy_blocked
     }
 
+    /// Returns whether another input currently owns the keyboard.
+    pub fn is_blocked_except(&self, owner: KeyboardFocusOwner) -> bool {
+        self.legacy_blocked || self.owner.is_some_and(|current| current != owner)
+    }
+
     /// Update the mirrored legacy-blocked flag from existing pre-`ui_kit` resources.
     pub fn set_legacy_blocked(&mut self, blocked: bool) {
         self.legacy_blocked = blocked;
@@ -77,8 +82,12 @@ pub fn sync_keyboard_focus(
     minimap: Option<Res<MinimapState>>,
     p0: Option<Res<P0State>>,
 ) {
-    let legacy = chat.as_deref().is_some_and(|c| c.typing)
-        || minimap.as_deref().is_some_and(|m| m.blocks_keyboard())
+    if chat.as_deref().is_some_and(|c| c.typing) {
+        if focus.owner().is_none() { focus.claim(KeyboardFocusOwner::Chat); }
+    } else {
+        focus.release(KeyboardFocusOwner::Chat);
+    }
+    let legacy = minimap.as_deref().is_some_and(|m| m.blocks_keyboard())
         || p0.as_deref().is_some_and(|p| p.blocks_keyboard());
     focus.set_legacy_blocked(legacy);
 }
@@ -105,8 +114,12 @@ mod tests {
         assert!(!focus.is_blocked());
         assert_eq!(focus.owner(), None);
 
-        // Legacy flag blocks even without an explicit owner.
+        assert!(!focus.is_blocked_except(KeyboardFocusOwner::Chat));
+        focus.claim(KeyboardFocusOwner::Chat);
+        assert!(!focus.is_blocked_except(KeyboardFocusOwner::Chat));
+        // Legacy flags also block the current owner.
         focus.set_legacy_blocked(true);
+        assert!(focus.is_blocked_except(KeyboardFocusOwner::Chat));
         assert!(focus.is_blocked());
         focus.clear();
         assert!(!focus.is_blocked());
@@ -125,7 +138,14 @@ mod tests {
 
         world.resource_mut::<ChatState>().typing = true;
         schedule.run(&mut world);
-        assert!(world.resource::<UiKeyboardFocus>().is_blocked());
+        assert!(world.resource::<UiKeyboardFocus>().is_owned_by(KeyboardFocusOwner::Chat));
+
+        world.resource_mut::<UiKeyboardFocus>().claim(KeyboardFocusOwner::ModalPrompt);
+        schedule.run(&mut world);
+        assert!(world.resource::<UiKeyboardFocus>().is_owned_by(KeyboardFocusOwner::ModalPrompt));
+        world.resource_mut::<UiKeyboardFocus>().release(KeyboardFocusOwner::ModalPrompt);
+        schedule.run(&mut world);
+        assert!(world.resource::<UiKeyboardFocus>().is_owned_by(KeyboardFocusOwner::Chat));
 
         world.resource_mut::<ChatState>().typing = false;
         schedule.run(&mut world);

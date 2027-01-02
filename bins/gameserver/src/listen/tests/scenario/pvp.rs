@@ -265,7 +265,7 @@ fn scenario_tong_kim_classic_map44_528() {
         let mgr = jx_legacy_loader::load_mission_manager(&mut root);
         mgr.mission_scripts.get(&1).cloned()
     };
-    let m1_expected = r"\script\missions\tong_kim_chien_truong_pk_chien\tong_kim_chien_truong_pk_dai_chien.lua";
+    let m1_expected = r"\script\missions\宋金战场pk战\宋金战场pk大战.lua";
     let (t4_script, t5_script) = {
         let mut root = sc.world.root.lock().unwrap();
         let mgr = jx_legacy_loader::load_mission_manager(&mut root);
@@ -274,8 +274,8 @@ fn scenario_tong_kim_classic_map44_528() {
             mgr.timer_scripts.get(&5).cloned(),
         )
     };
-    let t4_expected = r"\script\missions\tong_kim_chien_truong_pk_chien\tong_kim_chien_truong_tieu_tuc_xuc_phat_khi.lua";
-    let t5_expected = r"\script\missions\tong_kim_chien_truong_pk_chien\tai_trinh_tong_thi_gian_xuc_phat_khi.lua";
+    let t4_expected = r"\script\missions\宋金战场pk战\宋金战场消息触发器.lua";
+    let t5_expected = r"\script\missions\宋金战场pk战\赛程总时间触发器.lua";
     report.record(
         "Mission 1 và timertask 4/5 trỏ đúng script Tống Kim cổ điển",
         "M1 + timer4 + timer5 tồn tại",
@@ -395,8 +395,8 @@ fn scenario_tong_kim_classic_map44_528() {
         format!("{:?}", init_out.npc_ops),
     );
 
-    // 4. Sign up via real tong_kim_chien_truong_tong_phuong_chu_quan_npc.lua -> Yes().
-    let song_npc = r"\script\missions\tong_kim_chien_truong_pk_chien\tong_kim_chien_truong_tong_phuong_chu_quan_npc.lua";
+    // 4. Sign up via real 宋金战场宋方主管npc.lua -> Yes().
+    let song_npc = r"\script\missions\宋金战场pk战\宋金战场宋方主管npc.lua";
     let _yes_out = exec_tk(&mut sc, "song1", song_npc, "Yes");
     let (cash_after, punish_flag, forbid_pk, allow_team, m_count, death_script) = {
         let accounts = sc.world.accounts.lock().unwrap();
@@ -428,8 +428,8 @@ fn scenario_tong_kim_classic_map44_528() {
         death_script,
     );
 
-    // 4b. Sign up Jin player via real tong_kim_chien_truong_kim_phuong_chu_quan_npc.lua -> Yes().
-    let jin_npc = r"\script\missions\tong_kim_chien_truong_pk_chien\tong_kim_chien_truong_kim_phuong_chu_quan_npc.lua";
+    // 4b. Sign up Jin player via real 宋金战场金方主管npc.lua -> Yes().
+    let jin_npc = r"\script\missions\宋金战场pk战\宋金战场金方主管npc.lua";
     let _jin_yes_out = exec_tk(&mut sc, "jin1", jin_npc, "Yes");
     let (jin_cash, jin_punish, jin_count, jin_ds) = {
         let accounts = sc.world.accounts.lock().unwrap();
@@ -440,16 +440,16 @@ fn scenario_tong_kim_classic_map44_528() {
     };
     report.record(
         "Báo danh phe Kim (Yes)",
-        "cash=2000, punish=false, count=1, chu_giac_tu_vong_1.lua",
+        "cash=2000, punish=false, count=1, 主角死亡1.lua",
         format!("cash={jin_cash}, punish={jin_punish}, count={jin_count}, ds={jin_ds}"),
-        jin_cash == 2_000 && !jin_punish && jin_count == 1 && jin_ds.contains("chu_giac_tu_vong_1.lua"),
+        jin_cash == 2_000 && !jin_punish && jin_count == 1 && jin_ds.contains("主角死亡1.lua"),
         jin_ds,
     );
 
-    // 4c. Run real timer 4 (tong_kim_chien_truong_tieu_tuc_xuc_phat_khi.lua::OnTimer).
+    // 4c. Run real timer 4 (宋金战场消息触发器.lua::OnTimer).
     let _t4_out = exec_tk(&mut sc, "song1", t4_expected, "OnTimer");
     report.record(
-        "Timer 4 (tong_kim_chien_truong_tieu_tuc_xuc_phat_khi.lua::OnTimer)",
+        "Timer 4 (宋金战场消息触发器.lua::OnTimer)",
         "chạy không lỗi Lua",
         "OK".to_string(),
         true,
@@ -509,8 +509,8 @@ fn scenario_tong_kim_classic_map44_528() {
     );
 
     // 6b. Run OnDeath scripts for both Song and Jin, then verify `revive` restores each camp's SetTempRevPos.
-    let _song_death_out = exec_tk(&mut sc, "song1", r"\script\missions\tong_kim_chien_truong_pk_chien\chu_giac_tu_vong.lua", "OnDeath");
-    let _jin_death_out = exec_tk(&mut sc, "jin1", r"\script\missions\tong_kim_chien_truong_pk_chien\chu_giac_tu_vong_1.lua", "OnDeath");
+    let _song_death_out = exec_tk(&mut sc, "song1", r"\script\missions\宋金战场pk战\主角死亡.lua", "OnDeath");
+    let _jin_death_out = exec_tk(&mut sc, "jin1", r"\script\missions\宋金战场pk战\主角死亡1.lua", "OnDeath");
     let song_rev_out = sc.exec("song1", "revive");
     let (srw, srx, sry) = {
         let accounts = sc.world.accounts.lock().unwrap();
@@ -563,7 +563,7 @@ fn scenario_tong_kim_classic_map44_528() {
         String::new(),
     );
 
-    // 7. Re-open with MS_STATE=2 to verify timer 5 (tai_trinh_tong_thi_gian_xuc_phat_khi.lua::OnTimer) closes the mission cleanly.
+    // 7. Re-open with MS_STATE=2 to verify timer 5 (赛程总时间触发器.lua::OnTimer) closes the mission cleanly.
     {
         let mut mgr = sc.world.missions.lock().unwrap();
         mgr.open(44, 1);
@@ -587,7 +587,7 @@ fn scenario_tong_kim_classic_map44_528() {
         )
     });
     report.record(
-        "Timer 5 (tai_trinh_tong_thi_gian_xuc_phat_khi.lua::OnTimer) đặt MS_STATE=3 và CloseMission(1)",
+        "Timer 5 (赛程总时间触发器.lua::OnTimer) đặt MS_STATE=3 và CloseMission(1)",
         "SetV(MS_STATE=3) + Close(44, 1)",
         format!("state3={t5_state3}, close={t5_closed}"),
         t5_state3 && t5_closed,

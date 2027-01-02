@@ -318,6 +318,9 @@ pub struct AutoConfig {
     /// `AutoHorseCK`: mount when moving far, dismount when skill cannot be used on horse.
     pub auto_horse: bool,
     pub return_to_anchor: bool,
+    /// Dã Tẩu Auto (`VTautoQuest`, `#684`).
+    #[cfg(feature = "datau")]
+    pub datau: datau::DaTauAutoConfig,
 }
 
 impl AutoConfig {
@@ -415,6 +418,8 @@ impl Default for AutoConfig {
             party_list: Vec::new(),
             auto_horse: false,
             return_to_anchor: true,
+            #[cfg(feature = "datau")]
+            datau: datau::DaTauAutoConfig::default(),
         }
     }
 }

@@ -31,7 +31,7 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
         let id: i32 = id.parse().unwrap();
         let slots: Vec<_> = worlds.iter().filter(|w| w.id == id).collect();
         assert_eq!(slots.len(), 1, "WorldSet map {id} phải đăng ký đúng 1 lần");
-        assert_eq!(slots[0].folder.replace('\\', "/"), jx_data::ten_file::to_new(folder.as_str().unwrap()));
+        assert_eq!(slots[0].folder.replace('\\', "/"), folder.as_str().unwrap());
         assert!(
             matches!(slots[0].state, WorldState::Loaded { .. }),
             "map {id}: {:?}",
@@ -50,7 +50,7 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
             let text = root.read_text(path).unwrap();
             if let Some(target) = parse_newworld_target(&text) {
                 let vpath = format!("\\{}", path.replace('/', "\\"));
-                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath))), target);
+                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath)), target);
             }
         }
     }
@@ -80,8 +80,8 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
 
     // Đáy Động Đình hồ tầng 1 ↔ tầng 2 (66 ↔ 67) đặt bằng OBJ cầu thang chạy script trong /trap/.
     for (from, to, suffix) in [
-        (66, 67, "dong_dinh_ho_de_1_to_dong_dinh_ho_de_2.lua"),
-        (67, 66, "dong_dinh_ho_de_2_to_dong_dinh_ho_de_1.lua"),
+        (66, 67, "洞庭湖底1to洞庭湖底2.lua"),
+        (67, 66, "洞庭湖底2to洞庭湖底1.lua"),
     ] {
         let obj = maps[&from]
             .objs
@@ -101,18 +101,18 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
     // Tuyến thuyền hai chiều: Ba Lăng (53) ↔ Thiên Vương (59) ↔ Thanh Loa đảo (68).
     for (npc_script, target_maps) in [
         (
-            "script/luong_ho_khu/ba_lang_huyen/npc/ba_lang_huyen_dong_dinh_ho_ma_dau_thuyen_phu_1_doi_thoai.lua",
+            "script/两湖区/巴陵县/npc/巴陵县_洞庭湖码头船夫1对话.lua",
             &[59][..],
         ),
         (
-            "script/luong_ho_khu/ba_lang_huyen/npc/ba_lang_huyen_dong_dinh_ho_ma_dau_thuyen_phu_2_doi_thoai.lua",
+            "script/两湖区/巴陵县/npc/巴陵县_洞庭湖码头船夫2对话.lua",
             &[59][..],
         ),
         (
-            "script/luong_ho_khu/thien_vuong_bang/thien_vuong_bang/npc/thien_vuong_bang_ma_dau_bang_chung_doi_thoai.lua",
+            "script/两湖区/天王帮/天王帮/npc/天王帮_码头帮众对话.lua",
             &[53, 68][..],
         ),
-        ("script/luong_ho_khu/thien_vuong_bang/thanh_loa_dao/npc/twnpc11/twnpc11.lua", &[59][..]),
+        ("script/两湖区/天王帮/青螺岛/npc/twnpc11/twnpc11.lua", &[59][..]),
     ] {
         let text = root.read_text(npc_script).unwrap();
         for to in target_maps {
@@ -125,8 +125,8 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
 
     // Bảo toàn nhánh Sơ nhập Long Ngũ trên NPC dùng chung ở Ba Lăng huyện.
     for shared in [
-        "script/luong_ho_khu/ba_lang_huyen/npc/ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua",
-        "script/luong_ho_khu/ba_lang_huyen/npc/ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua",
+        "script/两湖区/巴陵县/npc/巴陵县_杂货店老板对话.lua",
+        "script/两湖区/巴陵县/npc/巴陵县_药店老板对话.lua",
     ] {
         let text = root.read_text(shared).unwrap();
         assert!(
@@ -137,11 +137,11 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
 
     // Kiểm tra các producer NPC / obj nhiệm vụ Thiên Vương nằm trong vùng đã nạp.
     for (id, suffix) in [
-        (53, "ba_lang_huyen_tuu_diem_lao_ban_doi_thoai.lua"),
-        (53, "ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua"),
-        (53, "ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua"),
-        (53, "ba_lang_huyen_dong_dinh_ho_ma_dau_thuyen_phu_1_doi_thoai.lua"),
-        (59, "thien_vuong_bang_ma_dau_bang_chung_doi_thoai.lua"),
+        (53, "巴陵县_酒店老板对话.lua"),
+        (53, "巴陵县_杂货店老板对话.lua"),
+        (53, "巴陵县_药店老板对话.lua"),
+        (53, "巴陵县_洞庭湖码头船夫1对话.lua"),
+        (59, "天王帮_码头帮众对话.lua"),
         (59, "twnpc01.lua"),
         (59, "twnpc03.lua"),
         (59, "twnpc04.lua"),
@@ -166,9 +166,9 @@ fn tianwang_manifest_maps_producers_traps_and_boat_routes() {
         (71, "twenemy02_3.lua"),
         (73, "twenemy04.lua"),
         (77, "twenemy03.lua"),
-        (131, "lo_nhan_khau_anh.lua"),
-        (155, "lo_nhan_ha_mo_tuyet.lua"),
-        (176, "lo_nhan_truong_tieu_tuyen.lua"),
+        (131, "路人_丘英.lua"),
+        (155, "路人_何暮雪.lua"),
+        (176, "路人_张小泉.lua"),
     ] {
         let map = &maps[&id];
         let matches: Vec<_> = map

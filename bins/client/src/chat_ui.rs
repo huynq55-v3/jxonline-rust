@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -41,7 +41,7 @@ const DRAFT_MAX: usize = 80;
 const MENU_ROW: Vec2 = Vec2::new(134.0, 22.0);
 const CHECK_BTN_SIZE: f32 = 16.0;
 const TAB_H: f32 = 14.0;
-/// Authentic SHXT 2006 `[ChatTab]` bar from `tieu_tuc_tap_hop_dien_ban_ta.ini`.
+/// Authentic SHXT 2006 `[ChatTab]` bar from `消息集合面板_左.ini`.
 const CHAT_TABS: [(&str, f32); 5] = [
     ("Tất cả", 46.0),
     ("Mật", 32.0),
@@ -86,7 +86,7 @@ pub struct Channel {
     label: &'static str,
     /// The label on the button, at most five characters.
     short: &'static str,
-    /// Section of `tieu_tuc_tap_hop_dien_ban_ta.ini` with the colours (`CH_*` in VN data).
+    /// Section of `消息集合面板_左.ini` with the colours (`CH_*` in VN data).
     ini: &'static str,
     /// Alternate section name in original SHXT 2006 client `.pak` INI (`世界`, `附近玩家`, ...).
     ini_alt: &'static str,
@@ -96,12 +96,12 @@ pub struct Channel {
 }
 
 pub const CHANNELS: [Channel; 6] = [
-    Channel { key: "world", label: "Thế giới", short: "Công", ini: "CH_WORLD", ini_alt: "世界", icon: "the_gioi", open: true },
-    Channel { key: "near", label: "Gần", short: "Gần", ini: "CH_NEARBY", ini_alt: "附近玩家", icon: "phu_can", open: true },
-    Channel { key: "team", label: "Tổ đội", short: "Đội", ini: "CH_TEAM", ini_alt: "队伍", icon: "doi_ngu", open: true },
-    Channel { key: "faction", label: "Phái", short: "Phái", ini: "CH_FACTION", ini_alt: "同门", icon: "mon_phai", open: true },
-    Channel { key: "whisper", label: "Mật", short: "Mật", ini: "CH_WHISPER", ini_alt: "CH_WHISPER", icon: "mat_nhan", open: true },
-    Channel { key: "tong", label: "Bang", short: "Bang", ini: "CH_TONG", ini_alt: "同帮", icon: "thanh_thi", open: true },
+    Channel { key: "world", label: "Thế giới", short: "Công", ini: "CH_WORLD", ini_alt: "世界", icon: "世界", open: true },
+    Channel { key: "near", label: "Gần", short: "Gần", ini: "CH_NEARBY", ini_alt: "附近玩家", icon: "附近", open: true },
+    Channel { key: "team", label: "Tổ đội", short: "Đội", ini: "CH_TEAM", ini_alt: "队伍", icon: "队伍", open: true },
+    Channel { key: "faction", label: "Phái", short: "Phái", ini: "CH_FACTION", ini_alt: "同门", icon: "门派", open: true },
+    Channel { key: "whisper", label: "Mật", short: "Mật", ini: "CH_WHISPER", ini_alt: "CH_WHISPER", icon: "密人", open: true },
+    Channel { key: "tong", label: "Bang", short: "Bang", ini: "CH_TONG", ini_alt: "同帮", icon: "城市", open: true },
 ];
 
 fn channel_colors_from_ini(pad: &Ini, c: &Channel) -> (Color, Color) {
@@ -436,7 +436,7 @@ impl ChatState {
 
 /// Authentic SHXT `[CH_SYSTEM]` red (`255,0,0`) and red `!` channel sprite.
 const SYSTEM_COLOR: Color = Color::srgb_u8(255, 0, 0);
-const SPR_SYS_ICON: &str = r"\Spr\Ui3\chu_gioi_dien\lieu_thien_tan_dao_do_thi-gm_tan_dao.spr";
+const SPR_SYS_ICON: &str = r"\spr\ui3\主界面\聊天频道图示－gm频道.spr";
 const SYS_ICON_PX: f32 = 14.0;
 const LIST_COLUMNS: usize = (280.0 / CHAR_W) as usize;
 const SYS_LIST_COLUMNS: usize = ((280.0 - SYS_ICON_PX - 2.0) / CHAR_W) as usize;
@@ -767,12 +767,27 @@ impl ChatState {
 
     #[cfg(test)]
     pub(crate) fn sys_text(&self) -> String {
-        self.system
+        let mut out: Vec<String> = self
+            .system
             .lines
             .iter()
             .map(|(_, line)| line.text())
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect();
+        for (_, row) in &self.chat.lines {
+            if row.is_sys {
+                out.push(
+                    row.line
+                        .segments
+                        .iter()
+                        .filter_map(|s| match s {
+                            ChatSegment::Text(t) => Some(t.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>(),
+                );
+            }
+        }
+        out.join("\n")
     }
 
     fn rows(&self) -> usize {
@@ -795,7 +810,7 @@ impl ChatState {
     }
 }
 
-/// `tieu_tuc_tap_hop_dien_ban_ta.ini`, `Ui/ui3/bieu_tinh_phu_hieu_tuyen_trach_song_khau.ini`, `Ui/autoexec.lua`, and the input row of
+/// `消息集合面板_左.ini`, `Ui/ui3/表情符号选择窗口.ini`, `Ui/autoexec.lua`, and the input row of
 /// `UiPlayerBar.ini`, for a window of 800×600.
 #[derive(Resource, Clone)]
 pub struct ChatLayout {
@@ -821,7 +836,7 @@ pub struct ChatLayout {
     input_color: Color,
     focus_color: Color,
     channel_colors: Vec<(Color, Color)>,
-    /// Authentic SHXT 2006 `[MSNRoom]` colors from `tieu_tuc_tap_hop_dien_ban_ta.ini` (`0x4363b0..0x436488`):
+    /// Authentic SHXT 2006 `[MSNRoom]` colors from `消息集合面板_左.ini` (`0x4363b0..0x436488`):
     /// self-sent (yellow), incoming friend (pink), incoming stranger (magenta-pink).
     msn_self_color: (Color, Color),
     msn_friend_color: (Color, Color),
@@ -847,7 +862,7 @@ impl ChatLayout {
     }
 
     fn load_geometry(files: &Files) -> Self {
-        let pad = Ini::load(files, "tieu_tuc_tap_hop_dien_ban_ta");
+        let pad = Ini::load(files, "消息集合面板_左");
         let bar = Ini::load(files, "UiPlayerBar");
         let mut main = pad.rect("Main");
         let mut system = pad.rect("SysRoom");
@@ -1213,7 +1228,7 @@ pub fn spawn_chat_ui(commands: &mut Commands, files: &Files, images: &mut Assets
             part,
         ));
     }
-    // Emote picker popup surface (`Ui/ui3/bieu_tinh_phu_hieu_tuyen_trach_song_khau.ini`).
+    // Emote picker popup surface (`Ui/ui3/表情符号选择窗口.ini`).
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -1276,21 +1291,21 @@ pub fn spawn_chat_ui(commands: &mut Commands, files: &Files, images: &mut Assets
         ));
     };
     for (part, name) in [
-        (ChatPart::Bar, "lieu_thien_dieu_trung_bo_cai"),
-        (ChatPart::Size, "lieu_thien_dieu_de_bo_cai"),
-        (ChatPart::Shade, "lieu_thien_dieu_am_anh_nut"),
-        (ChatPart::Move, "lieu_thien_dieu_dinh_bo_cai"),
-        (ChatPart::SystemUp, "de_thi_tin_tuc_song-thuong"),
-        (ChatPart::SystemDown, "de_thi_tin_tuc_song-ha"),
-        (ChatPart::SystemOpen, "de_thi_tin_tuc_song-khai_quan"),
+        (ChatPart::Bar, "聊天条中部改"),
+        (ChatPart::Size, "聊天条底部改"),
+        (ChatPart::Shade, "聊天条阴影按钮"),
+        (ChatPart::Move, "聊天条顶部改"),
+        (ChatPart::SystemUp, "提示信息窗－上"),
+        (ChatPart::SystemDown, "提示信息窗－下"),
+        (ChatPart::SystemOpen, "提示信息窗－开关"),
     ] {
-        art(part, format!(r"\Spr\Ui3\lieu_thien_dieu\{name}.spr"), if part == ChatPart::Bar { 1 } else { 2 });
+        art(part, format!(r"\Spr\Ui3\聊天条\{name}.spr"), if part == ChatPart::Bar { 1 } else { 2 });
     }
-    art(ChatPart::Thumb, r"\Spr\Ui3\hao_huu_qq\thong_dung_tha_dong_dieu.spr".into(), 3);
-    art(ChatPart::Face, r"\Spr\Ui3\bieu_tinh\01.spr".into(), 1);
-    art(ChatPart::Send, r"\Spr\Ui3\chu_gioi_dien\chu_gioi_dien_nut-lieu_thien_phat_tong.spr".into(), 1);
+    art(ChatPart::Thumb, r"\Spr\Ui3\好友qq\通用拖动条.spr".into(), 3);
+    art(ChatPart::Face, r"\Spr\Ui3\表情\01.spr".into(), 1);
+    art(ChatPart::Send, r"\Spr\Ui3\主界面\主界面按钮-聊天发送.spr".into(), 1);
     for (i, channel) in CHANNELS.iter().enumerate() {
-        let path = format!(r"\Spr\Ui3\chu_gioi_dien\chu_gioi_dien_nut-{}_tan_dao_tuyen_trach.spr", channel.icon);
+        let path = format!(r"\Spr\Ui3\主界面\主界面按钮-{}_频道选择.spr", channel.icon);
         art(ChatPart::MenuIcon(i), path, 32);
     }
     art(ChatPart::FaceMore, layout.picker.more_img.clone(), 32);
@@ -1302,11 +1317,11 @@ pub fn spawn_chat_ui(commands: &mut Commands, files: &Files, images: &mut Assets
         commands.spawn((node(), BackgroundColor(Color::NONE), z(31), ChatPart::MenuRow(i)));
         commands.spawn((node(), BitmapText::default(), z(32), ChatPart::MenuLabel(i)));
     }
-    let check_on = load_spr_frames(files, images, r"\Spr\Ui3\chu_gioi_dien\tan_dao_khai_du_quan_a.spr")
+    let check_on = load_spr_frames(files, images, r"\Spr\Ui3\主界面\频道开与关a.spr")
         .into_iter()
         .next()
         .unwrap_or_default();
-    let check_off = load_spr_frames(files, images, r"\Spr\Ui3\chu_gioi_dien\tan_dao_khai_du_quan_b.spr")
+    let check_off = load_spr_frames(files, images, r"\Spr\Ui3\主界面\频道开与关b.spr")
         .into_iter()
         .next()
         .unwrap_or_default();
@@ -1515,14 +1530,12 @@ pub fn update_chat_ui(
     mut wheel: MessageReader<MouseWheel>,
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Res<DialogState>,
-    minimap: Res<crate::minimap::MinimapState>,
-    p0: Res<crate::p0_ui::P0State>,
     net: Res<Net>,
     audio: Res<Audio>,
     res: ChatUiRes,
     mut chat: ResMut<ChatState>,
     mut ui_pointer: ResMut<UiPointerState>,
-    kb_focus: Option<Res<crate::ui_kit::UiKeyboardFocus>>,
+    mut kb_focus: Option<ResMut<crate::ui_kit::UiKeyboardFocus>>,
     mut inv: ResMut<crate::inv_ui::InventoryState>,
     mut team: ResMut<crate::team_ui::TeamState>,
 ) {
@@ -1533,7 +1546,7 @@ pub fn update_chat_ui(
         wheel.clear();
         0.0
     } else {
-        wheel.read().map(|w| if w.unit == MouseScrollUnit::Line { w.y } else { w.y / 20.0 }).sum()
+        crate::ui_kit::wheel_line_delta(&mut wheel)
     };
     if !f.in_game {
         kb.clear();
@@ -1687,9 +1700,7 @@ pub fn update_chat_ui(
 
     // Enter opens the input and Alt+0..9 send quick phrases; skip while another window takes the keyboard.
     if dialog.open
-        || minimap.blocks_keyboard()
-        || p0.blocks_keyboard()
-        || kb_focus.as_deref().is_some_and(|k| k.owner().is_some())
+        || kb_focus.as_deref().is_some_and(|k| k.is_blocked_except(crate::ui_kit::KeyboardFocusOwner::Chat))
         || ui_pointer.active_modal.is_some()
     {
         kb.clear();
@@ -1724,6 +1735,10 @@ pub fn update_chat_ui(
             }
             _ => {}
         }
+    }
+    if let Some(focus) = &mut kb_focus {
+        if chat.typing { focus.claim(crate::ui_kit::KeyboardFocusOwner::Chat); }
+        else { focus.release(crate::ui_kit::KeyboardFocusOwner::Chat); }
     }
 }
 
@@ -2481,7 +2496,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn whisper_msnroom_colors_distinguish_self_yellow_and_peer_pink_754() {
         let l = layout();
-        // Exact SHXT 2006 `[MSNRoom]` values in `tieu_tuc_tap_hop_dien_ban_ta.ini` (`0x4363b0..0x436488`).
+        // Exact SHXT 2006 `[MSNRoom]` values in `消息集合面板_左.ini` (`0x4363b0..0x436488`).
         assert_eq!(
             l.row_colors(4, WhisperTone::SelfSent),
             (Color::srgb_u8(255, 226, 168), Color::srgb_u8(204, 88, 0))

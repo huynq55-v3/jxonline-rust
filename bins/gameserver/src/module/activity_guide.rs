@@ -230,6 +230,25 @@ fn task_is_today(saved: i32, date: CivilDate) -> bool {
     saved > 0 && (saved == yymmdd(date) || saved == yyyymmdd(date))
 }
 
+/// Today's completed Dã Tẩu count (`task 2419` = date, `task 2420` = count, clamped to `0..=40`).
+pub(crate) fn datau_daily_done(tasks: &HashMap<i32, i32>) -> i32 {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let today = vn_civil_from_ms(now_ms);
+    let saved_date = tasks.get(&TASK_DATAU_DATE).copied().unwrap_or(0);
+    if task_is_today(saved_date, today) {
+        tasks
+            .get(&TASK_DATAU_COUNT)
+            .copied()
+            .unwrap_or(0)
+            .clamp(0, DATAU_DAILY_LIMIT)
+    } else {
+        0
+    }
+}
+
 fn vn_start_of_day_ms(unix_ms: i64) -> i64 {
     let shifted = unix_ms + VN_TZ_OFFSET_MS;
     let day_idx = shifted.div_euclid(DAY_MS);

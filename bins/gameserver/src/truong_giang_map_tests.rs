@@ -11,9 +11,7 @@ fn trap(root: &DataRoot, path: &str, target: i32) -> u32 {
     let vpath = format!(r"\script\{}", path.replace('/', "\\"));
     let text = root.read_text(&vpath).expect("đọc Lua trap");
     assert_eq!(parse_newworld_target(&text), Some(target), "{vpath}");
-    jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(
-        &vpath,
-    )))
+    jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath))
 }
 
 #[test]
@@ -59,18 +57,18 @@ fn truong_giang_maps_load_and_connect() {
         maps.insert(id, map);
     }
     let links = [
-        (9, 11, "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau/trap/truong_giang_nguyen_dau_to_thanh_do.lua"),
-        (11, 9, "tay_nam_bac_khu/thanh_do/thanh_do/lien_tiep_trap/thanh_do_to_truong_giang_nguyen_dau.lua"),
-        (9, 13, "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau/trap/truong_giang_nguyen_dau_to_nga_my_phai.lua"),
-        (13, 9, "tay_nam_bac_khu/nga_my_phai/nga_my_phai/trap/nga_my_phai_to_truong_giang_nguyen_dau.lua"),
-        (12, 11, "tay_nam_bac_khu/thanh_do/tin_tuong_tu_hau_vien_dia_dao/trap/tin_tuong_tu_hau_vien_dia_dao_to_thanh_do.lua"),
-        (11, 12, "tay_nam_bac_khu/thanh_do/thanh_do/lien_tiep_trap/thanh_do_to_tin_tuong_tu_hau_vien_dia_dao_me_cung.lua"),
-        (21, 23, "tay_nam_bac_khu/thanh_thanh_son/thanh_thanh_son/trap/thanh_thanh_son_to_than_tien_dong_tiep_khau_6.lua"),
-        (23, 21, "tay_nam_bac_khu/thanh_thanh_son/than_tien_dong_me_cung/trap/than_tien_dong_tiep_khau_6_to_thanh_thanh_son.lua"),
-        (21, 23, "tay_nam_bac_khu/thanh_thanh_son/thanh_thanh_son/trap/thanh_thanh_son_to_than_tien_dong_tiep_khau_8.lua"),
-        (23, 21, "tay_nam_bac_khu/thanh_thanh_son/than_tien_dong_me_cung/trap/than_tien_dong_tiep_khau_8_to_thanh_thanh_son.lua"),
-        (21, 23, "tay_nam_bac_khu/thanh_thanh_son/thanh_thanh_son/trap/thanh_thanh_son_to_than_tien_dong_tiep_khau_9.lua"),
-        (23, 21, "tay_nam_bac_khu/thanh_thanh_son/than_tien_dong_me_cung/trap/than_tien_dong_tiep_khau_9_to_thanh_thanh_son.lua"),
+        (9, 11, "西南北区/长江源头/长江源头/trap/长江源头to成都.lua"),
+        (11, 9, "西南北区/成都/成都/连接trap/成都to长江源头.lua"),
+        (9, 13, "西南北区/长江源头/长江源头/trap/长江源头to峨嵋派.lua"),
+        (13, 9, "西南北区/峨嵋派/峨嵋派/trap/峨嵋派to长江源头.lua"),
+        (12, 11, "西南北区/成都/信相寺后院地道/trap/信相寺后院地道to成都.lua"),
+        (11, 12, "西南北区/成都/成都/连接trap/成都to信相寺后院地道迷宫.lua"),
+        (21, 23, "西南北区/青城山/青城山/trap/青城山to神仙洞接口6.lua"),
+        (23, 21, "西南北区/青城山/神仙洞迷宫/trap/神仙洞接口6to青城山.lua"),
+        (21, 23, "西南北区/青城山/青城山/trap/青城山to神仙洞接口8.lua"),
+        (23, 21, "西南北区/青城山/神仙洞迷宫/trap/神仙洞接口8to青城山.lua"),
+        (21, 23, "西南北区/青城山/青城山/trap/青城山to神仙洞接口9.lua"),
+        (23, 21, "西南北区/青城山/神仙洞迷宫/trap/神仙洞接口9to青城山.lua"),
     ];
     for (from, to, path) in links {
         let id = trap(&server, path, to);
@@ -81,7 +79,7 @@ fn truong_giang_maps_load_and_connect() {
     }
     let closed = trap(
         &server,
-        "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau/trap/truong_giang_nguyen_dau_to_nhan_thach_dong.lua",
+        "西南北区/长江源头/长江源头/trap/长江源头to雁石洞.lua",
         10,
     );
     assert!(maps[&9].traps.values().any(|&t| t == closed));
@@ -100,7 +98,7 @@ fn truong_giang_maps_load_and_connect() {
         &server,
         &tables,
         &loaded,
-        r"\script\tay_nam_bac_khu\truong_giang_nguyen_dau\truong_giang_nguyen_dau\trap\truong_giang_nguyen_dau_to_nhan_thach_dong.lua",
+        r"\script\西南北区\长江源头\长江源头\trap\长江源头to雁石洞.lua",
         "main",
         &mut view,
     )

@@ -91,7 +91,7 @@ fn tong_kim_maps_load_server_and_client_regions() {
 
     // 381-383: blocker thiếu _Region_S.dat nên chưa đăng ký WorldSet (chỉ kiểm tra có 420 vùng client).
     let (milin_c, milin_ok) = count_region_files(
-        &client_root.dir("maps/dac_thu_dung_dia/mat_lam_chien_truong").unwrap_or_default(),
+        &client_root.dir("maps/特殊用地/密林战场").unwrap_or_default(),
         "_region_c.dat",
     );
     assert_eq!(milin_c, 420, "381-383: kỳ vọng 420 vùng client");

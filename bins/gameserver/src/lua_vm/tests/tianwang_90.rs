@@ -1,10 +1,10 @@
 //! #576: Nhiệm vụ cấp 90 Thiên Vương (`task 121` — Bi Luyến Mộ Tuyết) và hai nhánh thưởng `255`/`245`.
 use super::*;
 
-const ZHANG_XIAOQUAN: &str = r"\script\giang_nam_khu\lam_an\lam_an\npc\lo_nhan_truong_tieu_tuyen.lua";
-const HE_MUXUE: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\bach_hoa_dinh\npc\lo_nhan_ha_mo_tuyet.lua";
-const TWNPC03: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc03\twnpc03.lua";
-const QIU_YING: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_khau_anh.lua";
+const ZHANG_XIAOQUAN: &str = r"\script\江南区\临安\临安\npc\路人_张小泉.lua";
+const HE_MUXUE: &str = r"\script\西南南区\翠烟门\百花厅\npc\路人_何暮雪.lua";
+const TWNPC03: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc03\twnpc03.lua";
+const QIU_YING: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_丘英.lua";
 
 fn player(tables: &PlayerTables, level: i32, repute: i32, task3: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

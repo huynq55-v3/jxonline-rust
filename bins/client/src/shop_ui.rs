@@ -445,6 +445,8 @@ impl ShopCatalog {
                                 magic_times: pot.effects.iter().map(|&(_, _, t)| t).collect(),
                                 icon: pot.icon.clone(),
                                 name: name.clone(),
+                                forbit_sell: false,
+                                max_stack: 1,
                             };
                             entries.push(ShopEntryView {
                                 buy_key,
@@ -507,6 +509,8 @@ impl ShopCatalog {
                                     magic_times: Vec::new(),
                                     icon: tpl.icon.clone(),
                                     name: name.clone(),
+                                    forbit_sell: false,
+                                    max_stack: 1,
                                 };
                                 entries.push(ShopEntryView {
                                     buy_key,
@@ -572,6 +576,8 @@ impl ShopCatalog {
                                 magic_times: Vec::new(),
                                 icon: icon.clone(),
                                 name: name.clone(),
+                                forbit_sell: false,
+                                max_stack: 1,
                             };
                             entries.push(ShopEntryView {
                                 buy_key,
@@ -634,6 +640,8 @@ impl ShopCatalog {
                                 magic_times: Vec::new(),
                                 icon: icon.clone(),
                                 name: name.clone(),
+                                forbit_sell: false,
+                                max_stack: 1,
                             };
                             entries.push(ShopEntryView {
                                 buy_key,
@@ -758,7 +766,7 @@ impl ShopConfirmState {
             ShopConfirmAction::Sell(uid) => {
                 let quote = self.sale_quote.as_ref()?;
                 let current = inv.bag.iter().find(|i| i.uid == *uid)?;
-                if !current.is_sellable() || current.quality >= 2 || current.count.max(1) != self.max_qty
+                if !current.is_sellable() || current.count.max(1) != self.max_qty
                     || current.name != self.name || current.sell_price() != quote.sell_price()
                     || qty > current.count || (qty != self.max_qty && !sell_quantity_supported) { return None; }
                 Some(if qty == self.max_qty { format!("sell {uid}") } else { format!("sell {uid} {qty}") })
@@ -1081,7 +1089,7 @@ fn spawn_shop_confirm_ui(
     let sc = crate::bag_layout::SCALE;
     let bg = crate::ui::load_spr_frame(files, images, CONFIRM_IMG, 0);
     let hdr = crate::ui::load_spr_frame(files, images, CONFIRM_BUY_IMG, 0);
-    let original = crate::ui::Ini::load(files, "mai_mai_xac_nhan");
+    let original = crate::ui::Ini::load(files, "买卖确认");
     let mut heading = |section: &str| original.find(section).and_then(|s| s.str("Image"))
         .and_then(|p| crate::ui::load_spr_frame(files, images, p, 0));
     let sell = heading("SaleImg");
@@ -1579,7 +1587,7 @@ pub struct ShopConfirmQueries<'w, 's> {
     >,
 }
 
-/// Authentic SHXT 2006 `mai_mai_xac_nhan.ini` quantity & confirmation popup when buying an item.
+/// Authentic SHXT 2006 `买卖确认.ini` quantity & confirmation popup when buying an item.
 pub fn update_shop_confirm_ui(
     f: Res<Form>,
     keys: Res<ButtonInput<KeyCode>>,

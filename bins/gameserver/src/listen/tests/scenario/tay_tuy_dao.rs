@@ -11,17 +11,17 @@ use crate::listen::commands::{
 use std::path::Path;
 
 const CLEARHOLE_SCRIPT: &str = r"\script\missions\clearskill\clearhole.lua";
-const NPC_THICH_MINH: &str = r"\script\global\dac_thu_dung_dia\mong_canh\npc\lo_nhan_ban_tang.lua";
+const NPC_THICH_MINH: &str = r"\script\global\特殊用地\梦境\npc\路人_叛僧.lua";
 const SWITCH_TRAPS: [&str; 4] = [
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_1.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_2.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_3.lua",
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\chien_dau_thiet_hoan_diem_4.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点1.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点2.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点3.lua",
+    r"\script\global\特殊用地\梦境\trap\战斗切换点4.lua",
 ];
 const ENTER_CAVE_TRAP_1: &str =
-    r"\script\global\dac_thu_dung_dia\mong_canh\trap\mong_canh_to_mong_canh_son_dong_1.lua";
+    r"\script\global\特殊用地\梦境\trap\梦境to梦境山洞1.lua";
 const EXIT_CAVE_TRAP_1: &str =
-    r"\script\global\dac_thu_dung_dia\mong_canh_son_dong\trap\mong_canh_son_dong_to_mong_canh_1.lua";
+    r"\script\global\特殊用地\梦境山洞\trap\梦境山洞to梦境1.lua";
 
 fn refundable_skill_total(s: &CharacterStats, tables: &PlayerTables) -> i32 {
     let spent: i32 = s
@@ -252,6 +252,8 @@ fn tay_tuy_dao_full_lifecycle_and_mission10_cave_scenario_846() {
             icon: String::new(),
             magic: vec![crate::item::MagicLine { attr_id: 85, val: 200, param3: 0 }],
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         };
         r.stats.equipped[2] = Some(blade);
         r.stats.recalc_equip_bonuses(&world.player_tables);

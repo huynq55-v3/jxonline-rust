@@ -96,6 +96,8 @@ fn bound_stub(
         magic_times: Vec::new(),
         base_price: 0,
         magic: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     }
 }
 
@@ -580,7 +582,7 @@ mod tests {
                 format!("other{n}"),
                 crate::listen::Account {
                     password: "x".into(),
-                    role: Some(crate::listen::Role { is_simbot: false, world: 78, ..clone }),
+                    role: Some(crate::listen::Role { is_simbot: false, dev_flags: crate::listen::DevFlags::default(), world: 78, ..clone }),
                     active_session: Some(1),
                 },
             );

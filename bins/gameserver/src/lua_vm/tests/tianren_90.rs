@@ -2,9 +2,9 @@
 
 use super::*;
 
-const LIU: &str = r"\script\trung_nguyen_bac_khu\bien_kinh\bien_kinh\npc\bien_kinh_lo_nhan_15_luu_vien_ngoai_doi_thoai.lua";
-const TR05: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\trnpc05\trnpc05.lua";
-const BIRD: &str = r"\script\tay_bac_nam_khu\kiem_cac_tay_bac\kiem_cac_tay_bac\npc\chien_dau_uworld127_dai_dieu.lua";
+const LIU: &str = r"\script\中原北区\汴京\汴京\npc\汴京_路人15刘员外对话.lua";
+const TR05: &str = r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc05\trnpc05.lua";
+const BIRD: &str = r"\script\西北南区\剑阁西北\剑阁西北\npc\战斗_uworld127_大雕.lua";
 
 fn player90(tables: &PlayerTables, level: i32, camp: i32, faction: &str, task4: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);

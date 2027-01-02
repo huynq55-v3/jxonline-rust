@@ -9,11 +9,11 @@ use crate::lua_vm::{push_give_items, run_script, run_script_with_arg, LuaDialog,
 use crate::region::load_map;
 use crate::world::load_worlds;
 
-const BUXING: &str = r"\script\giang_nam_khu\tay_son_thon\npc\npc_buxingrenshi.lua";
-const XIAOER: &str = r"\script\giang_nam_khu\tay_son_thon\npc\npc_xishanxiaoer.lua";
-const BOATMAN: &str = r"\script\giang_nam_khu\kim_son_dao\npc\boatman.lua";
-const TRAP_R: &str = r"\script\giang_nam_khu\kim_son_dao\trap\changestate1.lua";
-const TRAP_L: &str = r"\script\giang_nam_khu\kim_son_dao\trap\changestate2.lua";
+const BUXING: &str = r"\script\江南区\西山村\npc\npc_buxingrenshi.lua";
+const XIAOER: &str = r"\script\江南区\西山村\npc\npc_xishanxiaoer.lua";
+const BOATMAN: &str = r"\script\江南区\金山岛\npc\boatman.lua";
+const TRAP_R: &str = r"\script\江南区\金山岛\trap\changestate1.lua";
+const TRAP_L: &str = r"\script\江南区\金山岛\trap\changestate2.lua";
 
 fn make_map_scroll(catalog: &ItemCatalog, uid: u32, count: u16) -> ItemInstance {
     let mut it = catalog

@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-NEW_PATH = Path("script/tay_nam_bac_khu/nga_my_phai/nga_my_phai/npc/emnpc04/emnpc04.lua")
+NEW_PATH = Path("script/西南北区/峨嵋派/峨嵋派/npc/emnpc04/emnpc04.lua")
 OLD_PATH = Path("script/西南北区/峨嵋派/峨嵋派/npc/emnpc04/emnpc04.lua")
 
 

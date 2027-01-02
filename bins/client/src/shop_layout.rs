@@ -116,8 +116,8 @@ impl ShopBtn {
             ShopBtn::Buy => b(r"\Spr\Ui3\vltk_vi\npcshop_buy.spr", (7.0, 370.0, 57.0, 28.0), None),
             ShopBtn::Sell => b(r"\Spr\Ui3\vltk_vi\npcshop_sell.spr", (63.0, 370.0, 36.0, 28.0), None),
             ShopBtn::Repair => b(r"\Spr\Ui3\vltk_vi\npcshop_repair.spr", (99.0, 370.0, 43.0, 28.0), None),
-            ShopBtn::PrevPage => b(r"\Spr\Ui3\mai_mai\mai_mai_dien_ban-ta.spr", (43.0, 353.0, 10.0, 16.0), None),
-            ShopBtn::NextPage => b(r"\Spr\Ui3\mai_mai\mai_mai_dien_ban-huu.spr", (165.0, 353.0, 10.0, 16.0), None),
+            ShopBtn::PrevPage => b(r"\Spr\Ui3\买卖\买卖面板－左.spr", (43.0, 353.0, 10.0, 16.0), None),
+            ShopBtn::NextPage => b(r"\Spr\Ui3\买卖\买卖面板－右.spr", (165.0, 353.0, 10.0, 16.0), None),
             ShopBtn::Close => b(r"\Spr\Ui3\vltk_vi\bag_close.spr", (142.0, 370.0, 65.0, 28.0), Some(2)),
         }
     }
@@ -250,9 +250,9 @@ mod tests {
             assert!(spr.width > 0 && spr.height > 0, "{} has empty dims", spec.path);
         }
 
-        let confirm_bg = files.spr(CONFIRM_IMG).expect("thau_nhap_van_tu_dieu.spr missing");
+        let confirm_bg = files.spr(CONFIRM_IMG).expect("输入文字条.spr missing");
         assert_eq!((confirm_bg.width as f32, confirm_bg.height as f32), (CONFIRM_W, CONFIRM_H));
-        let confirm_hdr = files.spr(CONFIRM_BUY_IMG).expect("thau_nhap_van_tu_dieu-mai_tien.spr missing");
+        let confirm_hdr = files.spr(CONFIRM_BUY_IMG).expect("输入文字条－买进.spr missing");
         assert!(confirm_hdr.width > 0 && confirm_hdr.height > 0);
         for btn in ConfirmBtn::ALL {
             let spec = btn.spec();

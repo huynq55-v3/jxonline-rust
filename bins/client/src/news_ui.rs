@@ -1,4 +1,4 @@
-//! Authentic SHXT 2006 scrolling news banner (`KUiNewsMessage` / `tan_van_tieu_tuc_lai_lieu.ini`).
+//! Authentic SHXT 2006 scrolling news banner (`KUiNewsMessage` / `新闻消息来了.ini`).
 //!
 //! Server packets handled:
 //! - `news 0 <msg>`: global/local plain news (`AddGlobalNews` / `AddLocalNews`), plays once.
@@ -15,8 +15,8 @@ use crate::rich_text;
 use crate::ui::parse_ini;
 use crate::ui_manager::UiLayer;
 
-/// Authentic SHXT 2006 INI path (`新闻消息来了.ini` -> `tan_van_tieu_tuc_lai_lieu.ini`).
-const NEWS_INI_PATH: &str = "ui/ui3/tan_van_tieu_tuc_lai_lieu.ini";
+/// Authentic SHXT 2006 INI path.
+const NEWS_INI_PATH: &str = "ui/ui3/新闻消息来了.ini";
 /// Fallback secondary cap to avoid unbounded repetition from malformed scripts.
 const MAX_NEWS_COUNT: u32 = 20;
 const MAX_NEWS_QUEUE: usize = 32;
@@ -58,7 +58,7 @@ impl NewsLayout {
     pub fn load(files: &Files) -> Self {
         let Some(txt) = files
             .text(NEWS_INI_PATH)
-            .or_else(|| files.text("ui/ui3/UiNewsMessage.ini"))
+            .or_else(|| files.text("ui/ui3/uinewsmessage.ini"))
         else {
             return Self::default();
         };

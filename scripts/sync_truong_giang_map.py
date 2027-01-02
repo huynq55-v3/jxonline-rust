@@ -24,9 +24,9 @@ MAPS = {
     23: "西南北区/青城山/神仙洞迷宫",
 }
 MAPS_NEW = {
-    9: "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau",
-    12: "tay_nam_bac_khu/thanh_do/thanh_do_tin_tuong_tu_hau_vien_dia_dao_me_cung",
-    23: "tay_nam_bac_khu/thanh_thanh_son/than_tien_dong_me_cung",
+    9: "西南北区/长江源头/长江源头",
+    12: "西南北区/成都/成都信相寺后院地道迷宫",
+    23: "西南北区/青城山/神仙洞迷宫",
 }
 TRAPS = (
     "西南北区/长江源头/长江源头/trap/长江源头to成都.lua",
@@ -46,15 +46,15 @@ TRAPS = (
     ),
 )
 TRAPS_NEW = {
-    "西南北区/长江源头/长江源头/trap/长江源头to成都.lua": "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau/trap/truong_giang_nguyen_dau_to_thanh_do.lua",
-    "西南北区/长江源头/长江源头/trap/长江源头to峨嵋派.lua": "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau/trap/truong_giang_nguyen_dau_to_nga_my_phai.lua",
-    "西南北区/长江源头/长江源头/trap/长江源头to雁石洞.lua": "tay_nam_bac_khu/truong_giang_nguyen_dau/truong_giang_nguyen_dau/trap/truong_giang_nguyen_dau_to_nhan_thach_dong.lua",
-    "西南北区/成都/成都/连接trap/成都to长江源头.lua": "tay_nam_bac_khu/thanh_do/thanh_do/lien_tiep_trap/thanh_do_to_truong_giang_nguyen_dau.lua",
-    "西南北区/峨嵋派/峨嵋派/trap/峨嵋派to长江源头.lua": "tay_nam_bac_khu/nga_my_phai/nga_my_phai/trap/nga_my_phai_to_truong_giang_nguyen_dau.lua",
-    "西南北区/成都/成都/连接trap/成都to信相寺后院地道迷宫.lua": "tay_nam_bac_khu/thanh_do/thanh_do/lien_tiep_trap/thanh_do_to_tin_tuong_tu_hau_vien_dia_dao_me_cung.lua",
-    "西南北区/成都/信相寺后院地道/trap/信相寺后院地道to成都.lua": "tay_nam_bac_khu/thanh_do/tin_tuong_tu_hau_vien_dia_dao/trap/tin_tuong_tu_hau_vien_dia_dao_to_thanh_do.lua",
+    "西南北区/长江源头/长江源头/trap/长江源头to成都.lua": "西南北区/长江源头/长江源头/trap/长江源头to成都.lua",
+    "西南北区/长江源头/长江源头/trap/长江源头to峨嵋派.lua": "西南北区/长江源头/长江源头/trap/长江源头to峨嵋派.lua",
+    "西南北区/长江源头/长江源头/trap/长江源头to雁石洞.lua": "西南北区/长江源头/长江源头/trap/长江源头to雁石洞.lua",
+    "西南北区/成都/成都/连接trap/成都to长江源头.lua": "西南北区/成都/成都/连接trap/成都to长江源头.lua",
+    "西南北区/峨嵋派/峨嵋派/trap/峨嵋派to长江源头.lua": "西南北区/峨嵋派/峨嵋派/trap/峨嵋派to长江源头.lua",
+    "西南北区/成都/成都/连接trap/成都to信相寺后院地道迷宫.lua": "西南北区/成都/成都/连接trap/成都to信相寺后院地道迷宫.lua",
+    "西南北区/成都/信相寺后院地道/trap/信相寺后院地道to成都.lua": "西南北区/成都/信相寺后院地道/trap/信相寺后院地道to成都.lua",
     **{
-        f"西南北区/青城山/{folder}/trap/{name}.lua": f"tay_nam_bac_khu/thanh_thanh_son/{folder_new}/trap/{name_new}.lua"
+        f"西南北区/青城山/{folder}/trap/{name}.lua": f"西南北区/青城山/{folder_new}/trap/{name_new}.lua"
         for n in (6, 8, 9)
         for folder, name, folder_new, name_new in (
             ("青城山", f"青城山to神仙洞接口{n}", "thanh_thanh_son", f"thanh_thanh_son_to_than_tien_dong_tiep_khau_{n}"),

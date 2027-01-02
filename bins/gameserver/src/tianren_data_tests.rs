@@ -24,7 +24,7 @@ fn tianren_manifest_maps_producers_traps_and_shared_branches() {
         let id: i32 = id.parse().unwrap();
         let slots: Vec<_> = worlds.iter().filter(|w| w.id == id).collect();
         assert_eq!(slots.len(), 1, "WorldSet map {id} phải đăng ký đúng 1 lần");
-        assert_eq!(slots[0].folder.replace('\\', "/"), jx_data::ten_file::to_new(folder.as_str().unwrap()));
+        assert_eq!(slots[0].folder.replace('\\', "/"), folder.as_str().unwrap());
         assert!(
             matches!(slots[0].state, WorldState::Loaded { .. }),
             "map {id}: {:?}",
@@ -43,7 +43,7 @@ fn tianren_manifest_maps_producers_traps_and_shared_branches() {
             let text = root.read_text(path).unwrap();
             if let Some(target) = parse_newworld_target(&text) {
                 let vpath = format!("\\{}", path.replace('/', "\\"));
-                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath))), target);
+                targets.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath)), target);
             }
         }
     }
@@ -73,10 +73,10 @@ fn tianren_manifest_maps_producers_traps_and_shared_branches() {
 
     // Thiết Tháp tầng 1 ↔ 2 ↔ 3 (38 ↔ 39 ↔ 40) đặt bằng OBJ cầu thang chạy script /trap/.
     for (from, to, suffix) in [
-        (38, 39, "thiet_thap_me_cung_1_to_thiet_thap_me_cung_2.lua"),
-        (39, 38, "thiet_thap_me_cung_2_to_thiet_thap_me_cung_1.lua"),
-        (39, 40, "thiet_thap_me_cung_2_to_thiet_thap_me_cung_3.lua"),
-        (40, 39, "thiet_thap_me_cung_3_to_thiet_thap_me_cung_2.lua"),
+        (38, 39, "铁塔迷宫1to铁塔迷宫2.lua"),
+        (39, 38, "铁塔迷宫2to铁塔迷宫1.lua"),
+        (39, 40, "铁塔迷宫2to铁塔迷宫3.lua"),
+        (40, 39, "铁塔迷宫3to铁塔迷宫2.lua"),
     ] {
         let obj = maps[&from]
             .objs
@@ -99,23 +99,23 @@ fn tianren_manifest_maps_producers_traps_and_shared_branches() {
         "map 43 thiếu trap tới map 6"
     );
     let trnpc03 = root
-        .read_text("script/trung_nguyen_bac_khu/thien_nhan_giao/thien_nhan_giao_that_ngoai/npc/trnpc03/trnpc03.lua")
+        .read_text("script/中原北区/天忍教/天忍教室外/npc/trnpc03/trnpc03.lua")
         .unwrap();
     assert!(trnpc03.contains("NewWorld(43"), "trnpc03 thiếu NewWorld(43)");
 
     // Bảo toàn các nhánh nhiệm vụ dùng chung.
     let trnpc08 = root
-        .read_text("script/trung_nguyen_bac_khu/thien_nhan_giao/thien_nhan_giao_that_noi_3/npc/trnpc08/trnpc08.lua")
+        .read_text("script/中原北区/天忍教/天忍教室内3/npc/trnpc08/trnpc08.lua")
         .unwrap();
     for marker in ["123", "1003", "51"] {
         assert!(trnpc08.contains(marker), "trnpc08 mất nhánh task {marker}");
     }
     let beggar = root
-        .read_text("script/trung_nguyen_bac_khu/bien_kinh/bien_kinh/npc/bien_kinh_lo_nhan_16_khat_cai_doi_thoai.lua")
+        .read_text("script/中原北区/汴京/汴京/npc/汴京_路人16乞丐对话.lua")
         .unwrap();
     assert!(beggar.contains("GetTask(38)"), "汴京_路人16乞丐对话 mất nhánh task 38");
     let liu = root
-        .read_text("script/trung_nguyen_bac_khu/bien_kinh/bien_kinh/npc/bien_kinh_lo_nhan_15_luu_vien_ngoai_doi_thoai.lua")
+        .read_text("script/中原北区/汴京/汴京/npc/汴京_路人15刘员外对话.lua")
         .unwrap();
     assert!(liu.contains("GetTask(30)"), "汴京_路人15刘员外对话 mất nhánh task 30");
 
@@ -123,21 +123,21 @@ fn tianren_manifest_maps_producers_traps_and_shared_branches() {
     for (id, suffix) in [
         (2, "trenemy01_1.lua"),
         (2, "trenemy01_2.lua"),
-        (3, "chien_dau_uworld127_dai_dieu.lua"),
+        (3, "战斗_uworld127_大雕.lua"),
         (6, "trenemy04_1.lua"),
         (6, "trenemy04_2.lua"),
         (7, "trnpc06.lua"),
         (8, "trenemy03_1.lua"),
         (8, "trenemy03_2.lua"),
         (8, "trenemy03_3.lua"),
-        (37, "bien_kinh_thiet_tuong_1_doi_thoai.lua"),
-        (37, "bien_kinh_lo_nhan_13_truong_qua_phu_doi_thoai.lua"),
-        (37, "bien_kinh_lo_nhan_12_ton_tu_tai_doi_thoai.lua"),
-        (37, "bien_kinh_do_do_1_doi_thoai.lua"),
-        (37, "bien_kinh_lo_nhan_14_dong_mai_doi_thoai.lua"),
-        (37, "bien_kinh_lo_nhan_3_tieu_hai_doi_thoai.lua"),
-        (37, "bien_kinh_lo_nhan_16_khat_cai_doi_thoai.lua"),
-        (37, "bien_kinh_lo_nhan_15_luu_vien_ngoai_doi_thoai.lua"),
+        (37, "汴京_铁匠1对话.lua"),
+        (37, "汴京_路人13张寡妇对话.lua"),
+        (37, "汴京_路人12孙秀才对话.lua"),
+        (37, "汴京_赌徒1对话.lua"),
+        (37, "汴京_路人14冬梅对话.lua"),
+        (37, "汴京_路人3小海对话.lua"),
+        (37, "汴京_路人16乞丐对话.lua"),
+        (37, "汴京_路人15刘员外对话.lua"),
         (38, "trenemy05_1.lua"),
         (38, "trobj01.lua"),
         (39, "trenemy05_2.lua"),

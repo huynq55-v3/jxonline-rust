@@ -2,10 +2,10 @@
 
 use super::*;
 
-const YUHENG: &str = r"\script\tay_bac_bac_khu\con_lon_phai\thien_vi_dien\npc\lo_nhan_ngoc_hanh_tu.lua";
-const XUANJI: &str = r"\script\tay_bac_bac_khu\con_lon_phai\chinh_dien\npc\lo_nhan_tuyen_co_tu.lua";
-const ICE: &str = r"\script\tay_bac_bac_khu\con_lon_phai\bang_huyet_son_dong";
-const RIVER: &str = r"\script\tay_bac_bac_khu\hoang_ha_nguyen_dau";
+const YUHENG: &str = r"\script\西北北区\昆仑派\天微殿\npc\路人_玉衡子.lua";
+const XUANJI: &str = r"\script\西北北区\昆仑派\正殿\npc\路人_璇玑子.lua";
+const ICE: &str = r"\script\西北北区\昆仑派\冰穴山洞";
+const RIVER: &str = r"\script\西北北区\黄河源头";
 
 fn player(tables: &PlayerTables, level: i32, task: i32) -> ScriptPlayerView {
     let mut stats = CharacterStats::new_wood(tables);
@@ -41,11 +41,11 @@ fn kunlun_level50_departure_and_return_lua_flow() {
     run_script(&root, &tables, &worlds, YUHENG, "L50_get_yes", &mut p).unwrap();
     assert_eq!(p.stats.tasks[&9], 50 * 256 + 64);
     p.world = 132;
-    let boss = format!(r"{ICE}\npc\chien_dau_kll50_bang_huyet_quai_nhan.lua");
+    let boss = format!(r"{ICE}\npc\战斗_kll50_冰穴怪人.lua");
     run_script(&root, &tables, &worlds, &boss, "OnDeath", &mut p).unwrap();
     assert_eq!(p.stats.quest_item_count(10), 0);
     for n in 1..=5 {
-        let path = format!(r"{ICE}\npc\chien_dau_kll50_dai_tuyet_quai_{n:02}.lua");
+        let path = format!(r"{ICE}\npc\战斗_kll50_大雪怪{n:02}.lua");
         run_script(&root, &tables, &worlds, &path, "OnDeath", &mut p).unwrap();
         let task = p.stats.tasks[&9];
         run_script(&root, &tables, &worlds, &path, "OnDeath", &mut p).unwrap();
@@ -72,23 +72,23 @@ fn kunlun_level50_departure_and_return_lua_flow() {
     assert!(matches!(out.dialog, Some(LuaDialog::Select { .. })));
     run_script(&root, &tables, &worlds, XUANJI, "L60_get_yes", &mut p).unwrap();
     assert_eq!(p.stats.tasks[&9], 60 * 256 + 10);
-    let elder = r"\script\tay_bac_bac_khu\hoang_ha_nguyen_dau\hoang_ha_nguyen_dau\npc\lo_nhan_kll60_lao_gia.lua";
+    let elder = r"\script\西北北区\黄河源头\黄河源头\npc\路人_kll60_老者.lua";
     p.world = 122;
     run_script(&root, &tables, &worlds, elder, "main", &mut p).unwrap();
     assert_eq!(p.stats.tasks[&9], 60 * 256 + 20);
     let bosses = [
-        ("1", "trung_nguyen_son_tac_thu_linh"),
-        ("2", "tay_nam_son_tac_thu_linh"),
-        ("3", "giang_nam_son_tac_thu_linh"),
-        ("4", "tay_bac_son_tac_thu_linh"),
-        ("5", "son_tac_thu_linh"),
+        ("一", "中原山贼首领"),
+        ("二", "西南山贼首领"),
+        ("三", "江南山贼首领"),
+        ("四", "西北山贼首领"),
+        ("五", "山贼首领"),
     ];
-    let chest = format!(r"{RIVER}\luu_tien_dong_tang_6\obj\kiem_thap_kll60_bao_tuong.lua");
+    let chest = format!(r"{RIVER}\留仙洞六层\obj\捡拾_kll60_宝箱.lua");
     let out = run_script(&root, &tables, &worlds, &chest, "main", &mut p).unwrap();
     assert!(matches!(out.dialog, Some(LuaDialog::Talk { .. })));
     for (i, (floor, name)) in bosses.iter().enumerate() {
         p.world = 125 + i as i32;
-        let path = format!(r"{RIVER}\luu_tien_dong_tang_{floor}\npc\chien_dau_kll60_{name}.lua");
+        let path = format!(r"{RIVER}\留仙洞{floor}层\npc\战斗_kll60_{name}.lua");
         let key = (11 + i).to_string();
         for _ in 0..200 {
             run_script(&root, &tables, &worlds, &path, "OnDeath", &mut p).unwrap();
@@ -176,21 +176,20 @@ fn kunlun_departure_puzzles_require_keys_and_correct_answers() {
     let tables = jx_legacy_loader::load_player_tables(&root);
     let worlds: HashMap<_, _> = (126..=130).map(|id| (id, (0, 0))).collect();
     let puzzles = [
-        ("tang_1_4_to_luu_tien_dong_tang_2_1", 1, 11, 126),
-        ("tang_1_5_to_luu_tien_dong_tang_2_2", 1, 11, 126),
-        ("tang_1_6_to_luu_tien_dong_tang_2_3", 1, 11, 126),
-        ("tang_2_4_to_luu_tien_dong_tang_3_1", 2, 12, 127),
-        ("tang_2_5_to_luu_tien_dong_tang_3_2", 2, 12, 127),
-        ("tang_3_3_to_luu_tien_dong_tang_4_1", 3, 13, 128),
-        ("tang_3_4_to_luu_tien_dong_tang_4_2", 3, 13, 128),
-        ("tang_3_5_to_luu_tien_dong_tang_4_3", 3, 13, 128),
-        ("tang_4_4_to_luu_tien_dong_tang_5_1", 4, 14, 129),
-        ("tang_4_5_to_luu_tien_dong_tang_5_2", 4, 14, 129),
-        ("tang_5_3_to_luu_tien_dong_tang_6", 5, 15, 130),
+        ("一", "一层4to留仙洞二层1", 1, 11, 126),
+        ("一", "一层5to留仙洞二层2", 1, 11, 126),
+        ("一", "一层6to留仙洞二层3", 1, 11, 126),
+        ("二", "二层4to留仙洞三层1", 2, 12, 127),
+        ("二", "二层5to留仙洞三层2", 2, 12, 127),
+        ("三", "三层3to留仙洞四层1", 3, 13, 128),
+        ("三", "三层4to留仙洞四层2", 3, 13, 128),
+        ("三", "三层5to留仙洞四层3", 3, 13, 128),
+        ("四", "四层4to留仙洞五层1", 4, 14, 129),
+        ("四", "四层5to留仙洞五层2", 4, 14, 129),
+        ("五", "五层3to留仙洞六层", 5, 15, 130),
     ];
-    for (suffix, question, key, destination) in puzzles {
-        let floor = question;
-        let path = format!(r"{RIVER}\luu_tien_dong_tang_{floor}\trap\luu_tien_dong_{suffix}.lua");
+    for (floor, suffix, question, key, destination) in puzzles {
+        let path = format!(r"{RIVER}\留仙洞{floor}层\trap\留仙洞{suffix}.lua");
         let mut p = player(&tables, 60, 60 * 256 + 20);
         p.world = 124 + question as i32;
         let initial_world = p.world;
