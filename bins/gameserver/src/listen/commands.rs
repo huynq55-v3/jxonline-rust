@@ -4431,8 +4431,8 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
     if struck.is_some() && !is_pure_curse && crate::player::roll_skill_exp_gain(seed) {
         let leveled = sdef.and_then(|d| {
             let root = world.root.lock().expect("root");
-            let gain = d.skill_exp_gain_at_level(&root, skill_lv);
-            attacker.stats.add_skill_exp_with_root(skill_id, gain, &world.player_tables, &root)
+            let (exp_skill_id, gain) = d.skill_exp_award_at_level(&root, skill_lv);
+            attacker.stats.add_skill_exp_with_root(exp_skill_id, gain, &world.player_tables, &root)
         });
         if let Some((new_lv, true)) = leveled {
             attacker
@@ -7314,9 +7314,9 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             if let Some(dsdef) = sdef {
                                 let leveled = {
                                     let root = world.root.lock().expect("root");
-                                    let gain = dsdef.skill_exp_gain_at_level(&root, skill_lv);
+                                    let (exp_skill_id, gain) = dsdef.skill_exp_award_at_level(&root, skill_lv);
                                     role.stats.add_skill_exp_with_root(
-                                        skill_id,
+                                        exp_skill_id,
                                         gain,
                                         &world.player_tables,
                                         &root,

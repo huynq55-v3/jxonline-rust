@@ -1012,9 +1012,9 @@ fn apply_missile_npc_hit(
         if let Some(msdef) = world.player_tables.skill_def(m.skill_id) {
             let leveled = {
                 let root = world.root.lock().expect("root");
-                let gain = msdef.skill_exp_gain_at_level(&root, m.skill_lv);
+                let (exp_skill_id, gain) = msdef.skill_exp_award_at_level(&root, m.skill_lv);
                 role.stats.add_skill_exp_with_root(
-                    m.skill_id,
+                    exp_skill_id,
                     gain,
                     &world.player_tables,
                     &root,
@@ -2817,9 +2817,9 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
                 if crate::player::roll_skill_exp_gain(tseed) {
                     if let Some(msdef) = world.player_tables.skill_def(skill_id) {
                         let root = world.root.lock().expect("root");
-                        let gain = msdef.skill_exp_gain_at_level(&root, skill_lv);
+                        let (exp_skill_id, gain) = msdef.skill_exp_award_at_level(&root, skill_lv);
                         if let Some((new_lv, true)) = attacker.stats.add_skill_exp_with_root(
-                            skill_id,
+                            exp_skill_id,
                             gain,
                             &world.player_tables,
                             &root,

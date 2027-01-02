@@ -1053,8 +1053,9 @@ Decompile trực tiếp từ `re/dump/jx_linux_y` (6.0 Bạch Kim) bằng Ghidra
 
 - **`TargetObj`:** Không được kiểm tra trong `CanCastSkill` (`0x08101010`), `DoSkill` (`0x0809c320`) hay `DoOrdinSkill` (`0x0809c160`), và `data/client/settings/skills.txt` có **0** dòng `TargetObj=1` → không thêm chốt giả cho đồ vật.
 - **Lệnh `aura`:** Tắt (`aura 0`) luôn được phép dù sai vũ khí/ngựa; bật phải qua `check_horse` và `check_weapon`.
-- **Cast tự do ra đất (`F2`–`F8`) & xác suất `SkillExp` (`#358`):**
-  - `KSkillList::AddSkillExp` (`0x080fdd60`), gọi từ `KNpc::ReceiveDamage` (`0x080a2308`): chỉ cộng điểm luyện kỹ năng khi đòn **trúng mục tiêu** kèm xác suất **60%** (`g_Random(100) < 0x3c`). Đánh ra không khí không bao giờ cộng `SkillExp`.
+- **Cast tự do ra đất (`F2`–`F8`) & xác suất `SkillExp` (`#358`, `#780` `CRIT-01`):**
+  - `KSkill::AddMagicAttribute` (`0x081023e0`, case `0x49` — `addskillexp1`): ghi `m_DamageAttribs[0xf]` với `nValue[0] = (v1 == 0) ? m_dwId : v1`, `nValue[1] = v2`, `nValue[2] = v3`. Các kỹ năng con cận chiến 9x SHXT (`317`→`318` Đạt Ma Độ Giang, `326`→`322` Phá Thiên Trảm, `327`→`323` Truy Tinh Trục Nguyệt, `408`→`325` Truy Phong Quyết) khai báo `v1` là ID kỹ năng cha trong `shaolin.lua` / `tianwang.lua`.
+  - `KSkillList::AddSkillExp` (`0x080fdd60`), gọi từ `KNpc::ReceiveDamage` (`0x080a2308`): đọc `ulSkillID = pAttrib->nValue[0]` và cộng `pAttrib->nValue[1]` điểm luyện kỹ năng khi đòn **trúng mục tiêu** kèm xác suất **60%** (`g_Random(100) < 0x3c`). Đánh ra không khí không bao giờ cộng `SkillExp`. Cài đặt Rust: `SkillDef::skill_exp_award_at_level` (`crates/jx-player/src/lib.rs`), gọi tại `combat_tick.rs` (PvE/PvP missile hit) và `commands.rs` (direct PvE/PvP hit).
   - Lệnh `cast <skill_id> <x> <y>` đi qua `check_target(SkillTarget::Coord)`, `checks_cast_range(false)`, `fight_state != 0`, trừ mana 1 lần rồi sinh đạn qua `spawn_skill_missiles`. Client gửi `cast <skill_id> <x> <y>` khi bấm `F2`–`F8` không có mục tiêu đối với skill `TargetOnly == 0` (`bins/client/src/main.rs`, `hud_ui.rs`).
 
 ---

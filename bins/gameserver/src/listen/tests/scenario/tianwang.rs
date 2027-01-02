@@ -922,3 +922,150 @@ fn scenario_tianwang_shxt_skills_322() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_tianwang_9x_skill_exp_crit01() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "Thiên Vương: 322/323/325 tăng SkillExp qua chiêu con 326/327/408 (CRIT-01, #780)",
+    );
+
+    sc.spawn_player(PlayerCfg {
+        faction: "天王帮",
+        series: 0,
+        camp: 1,
+        pk_mode: 2,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 10_000,
+        mana: 10_000,
+        skills: vec![(322, 1), (323, 1), (325, 1)],
+        ..PlayerCfg::new("tw_exp", "ThienVuongExp")
+    });
+    sc.spawn_player(PlayerCfg {
+        camp: 2,
+        pk_mode: 2,
+        fight_state: 1,
+        x: 1048,
+        y: 1000,
+        life: 50_000,
+        mana: 1_000,
+        ..PlayerCfg::new("tw_tgt", "TwPvpTarget")
+    });
+    sc.with_role_mut("tw_exp", |r| {
+        r.stats.dexterity = 500;
+        r.stats.strength = 200;
+    });
+    sc.with_role_mut("tw_tgt", |r| {
+        r.stats.life_max = 50_000;
+        r.stats.life = 50_000;
+        r.stats.dexterity = 10;
+    });
+    let dummy_id = sc.spawn_dummy(DummyCfg {
+        def: 0,
+        ..DummyCfg::new(9402, 1048, 1000, 100_000)
+    });
+
+    let exp_of = |sc: &ScenarioWorld, sid: u16| -> i64 {
+        let acc = sc.world.accounts.lock().unwrap();
+        acc["tw_exp"]
+            .role
+            .as_ref()
+            .unwrap()
+            .stats
+            .skills
+            .iter()
+            .find(|s| s.id == sid)
+            .map(|s| s.exp)
+            .unwrap_or(-1)
+    };
+
+    for (parent_id, child_id, weapon_part, label) in [
+        (322u16, 326u16, 1u16, "Phá Thiên Trảm (đao)"),
+        (323u16, 327u16, 3u16, "Truy Tinh Trục Nguyệt (thương)"),
+        (325u16, 408u16, 4u16, "Truy Phong Quyết (chùy)"),
+    ] {
+        // 1. Metadata check: child addskillexp1 points to parent.
+        let award = {
+            let root = sc.world.root.lock().unwrap();
+            sc.world
+                .player_tables
+                .skill_def(child_id)
+                .unwrap()
+                .skill_exp_award_at_level(&root, 1)
+        };
+        report.record(
+            format!("Chiêu con {child_id} ánh xạ addskillexp1 về {parent_id}"),
+            format!("({parent_id}, 1)"),
+            format!("{award:?}"),
+            award == (parent_id, 1),
+            String::new(),
+        );
+
+        // 2. PvE hits award SkillExp to parent skill.
+        let hp_before = sc.dummy_hp(dummy_id);
+        let mut last_out = String::new();
+        for _ in 0..20 {
+            sc.with_role_mut("tw_exp", |r| {
+                r.stats.equipped[2] = Some(crate::item::ItemInstance {
+                    uid: 600 + weapon_part as u32,
+                    detail: 0,
+                    particular: weapon_part,
+                    min_dmg: 60,
+                    max_dmg: 90,
+                    ..Default::default()
+                });
+                r.stats.mana = 10_000;
+                r.reset_action_timers();
+            });
+            last_out = sc.exec("tw_exp", &format!("attack {dummy_id} {parent_id}"));
+            sc.tick(25);
+        }
+        let exp_after = exp_of(&sc, parent_id);
+        let hp_after = sc.dummy_hp(dummy_id);
+        report.record(
+            format!("PvE {parent_id} {label} cộng SkillExp qua {child_id}"),
+            "dummy mất HP, exp > 0",
+            format!("dummy_hp={hp_before}->{hp_after}, exp_{parent_id}={exp_after}"),
+            hp_after < hp_before && exp_after > 0,
+            last_out,
+        );
+    }
+
+    // 3. PvP check with 322 (blade -> child 326).
+    let tgt_hash = crate::team::fnv1a("tw_tgt");
+    let exp_before_pvp = exp_of(&sc, 322);
+    let mut last_pvp_out = String::new();
+    for _ in 0..20 {
+        sc.with_role_mut("tw_exp", |r| {
+            r.stats.equipped[2] = Some(crate::item::ItemInstance {
+                uid: 601,
+                detail: 0,
+                particular: 1,
+                min_dmg: 60,
+                max_dmg: 90,
+                ..Default::default()
+            });
+            r.stats.mana = 10_000;
+            r.reset_action_timers();
+        });
+        last_pvp_out = sc.exec("tw_exp", &format!("attack {tgt_hash} 322"));
+        sc.tick(25);
+    }
+    let exp_after_pvp = exp_of(&sc, 322);
+    let pvp_hp = sc.role_snapshot("tw_tgt").0;
+    report.record(
+        "PvP 322 Phá Thiên Trảm cộng SkillExp qua 326",
+        "tw_tgt mất HP, exp_322 tăng thêm",
+        format!("pvp_hp={pvp_hp}, exp_322={exp_before_pvp}->{exp_after_pvp}"),
+        pvp_hp < 50_000 && exp_after_pvp > exp_before_pvp,
+        last_pvp_out,
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

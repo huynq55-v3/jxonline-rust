@@ -1091,8 +1091,11 @@ impl SkillDef {
         self.skill_cost_at_level(root, level).1
     }
 
-    /// Practice EXP gain per hit from Lua `addskillexp1` (`v2`), defaulting to `1` per Bạch Kim 6.0.
-    pub fn skill_exp_gain_at_level<S: ScriptSource + ?Sized>(&self, root: &S, level: i32) -> i64 {
+    /// Target skill ID and practice EXP gain per hit from Lua `addskillexp1` (`v1`, `v2`),
+    /// matching `KSkill::AddMagicAttribute` (`0x081023e0`, case `0x49`):
+    /// `nValue[0] = (v1 == 0) ? m_dwId : v1`, `nValue[1] = v2`.
+    /// Defaults to `(self.id, 1)` when `addskillexp1` is absent or `v2 <= 0`.
+    pub fn skill_exp_award_at_level<S: ScriptSource + ?Sized>(&self, root: &S, level: i32) -> (u16, i64) {
         let lv = level.max(1);
         if self
             .lvl_settings
@@ -1100,13 +1103,22 @@ impl SkillDef {
             .any(|(name, _)| name.trim().eq_ignore_ascii_case("addskillexp1"))
         {
             let attrs = eval_skill_script_attribs(root, &self.lvl_set_script, &self.lvl_settings, lv);
-            if let Some(&(_v1, v2, _v3)) = attrs.get("addskillexp1") {
-                if v2 > 0 {
-                    return v2 as i64;
-                }
+            if let Some(&(v1, v2, _v3)) = attrs.get("addskillexp1") {
+                let target_id = if v1 > 0 && v1 <= u16::MAX as i32 {
+                    v1 as u16
+                } else {
+                    self.id
+                };
+                let gain = if v2 > 0 { v2 as i64 } else { 1 };
+                return (target_id, gain);
             }
         }
-        1
+        (self.id, 1)
+    }
+
+    /// Practice EXP gain per hit from Lua `addskillexp1` (`v2`), defaulting to `1` per Bạch Kim 6.0.
+    pub fn skill_exp_gain_at_level<S: ScriptSource + ?Sized>(&self, root: &S, level: i32) -> i64 {
+        self.skill_exp_award_at_level(root, level).1
     }
 
     /// Required practice EXP for `level -> level + 1` from Lua `skill_skillexp_v`,
@@ -5333,6 +5345,47 @@ end
         }];
         stats.equipped[6] = Some(ring);
         assert_eq!(stats.eval_energy(), 65);
+    }
+
+    #[test]
+    fn skill_exp_award_uses_v1_target_or_self_id() {
+        let mut scripts = HashMap::new();
+        scripts.insert(
+            "skills/exp.lua".to_string(),
+            r#"
+function GetSkillLevelData(setting, data, level)
+    if setting == "addskillexp1" then
+        if data == "child" then
+            return "318,2,0"
+        elseif data == "self" then
+            return "0,3,0"
+        elseif data == "zero_gain" then
+            return "322,0,0"
+        end
+    end
+    return "0,0,0"
+end
+"#
+            .to_string(),
+        );
+        let mut child = sample_skill(317);
+        child.lvl_set_script = r"\skills\exp.lua".into();
+        child.lvl_settings = vec![("addskillexp1".into(), "child".into())];
+        assert_eq!(child.skill_exp_award_at_level(&scripts, 1), (318, 2));
+        assert_eq!(child.skill_exp_gain_at_level(&scripts, 1), 2);
+
+        let mut self_skill = sample_skill(357);
+        self_skill.lvl_set_script = r"\skills\exp.lua".into();
+        self_skill.lvl_settings = vec![("addskillexp1".into(), "self".into())];
+        assert_eq!(self_skill.skill_exp_award_at_level(&scripts, 1), (357, 3));
+
+        let mut zero_gain = sample_skill(326);
+        zero_gain.lvl_set_script = r"\skills\exp.lua".into();
+        zero_gain.lvl_settings = vec![("addskillexp1".into(), "zero_gain".into())];
+        assert_eq!(zero_gain.skill_exp_award_at_level(&scripts, 1), (322, 1));
+
+        let plain = sample_skill(359);
+        assert_eq!(plain.skill_exp_award_at_level(&scripts, 1), (359, 1));
     }
 
     #[test]
