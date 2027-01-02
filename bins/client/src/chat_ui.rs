@@ -1353,7 +1353,13 @@ pub fn update_chat_ui(
 ) {
     let pending_link = inv.pending_chat_link.take();
     let ChatUiRes { layout, metrics, windows, keys } = res;
-    let notches = crate::ui_kit::wheel_line_delta(&mut wheel);
+    let ctrl_held = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let notches: f32 = if ctrl_held {
+        wheel.clear();
+        0.0
+    } else {
+        crate::ui_kit::wheel_line_delta(&mut wheel)
+    };
     if !f.in_game {
         kb.clear();
         chat.drag = None;

@@ -239,16 +239,34 @@ impl Default for UiLayoutMetrics {
 pub const IN_GAME_REF_W: f32 = 960.0;
 pub const IN_GAME_REF_H: f32 = 720.0;
 
-pub fn in_game_ui_scale(win_w: f32, win_h: f32) -> f32 {
+/// Base HUD scale factor for each of the 3 supported resolutions:
+/// - `800×600`: fits full 960×720 reference cleanly (0.8333×).
+/// - `1024×768`: crisp 1:1 native pixels (1.0×), matching VLOFFLINE.
+/// - `1920×1080`: compact, spacious layout (1.0× instead of oversized 1.5×).
+pub fn base_hud_scale(win_w: f32, win_h: f32) -> f32 {
     let w = win_w.max(1.0);
     let h = win_h.max(1.0);
+    if w >= 1600.0 && h >= 900.0 {
+        return 1.0;
+    }
     let raw = (w / IN_GAME_REF_W).min(h / IN_GAME_REF_H);
-    // Avoid uneven sub-12.5% upscales (e.g. 1024×768 and 1366×768 -> 1.067) so
-    // bitmap text and .spr borders stay razor-sharp at native 1.0×.
+    // Avoid uneven sub-12.5% upscales (e.g. 1024×768) so bitmap text and .spr borders stay razor-sharp.
     if (1.0..1.125).contains(&raw) {
         return 1.0;
     }
     raw.clamp(0.5, 3.0)
+}
+
+/// Computes the active in-game `UiScale` from window dimensions and the user's per-resolution
+/// `hud_scale_pct` (`100..=150`).
+pub fn in_game_ui_scale_pct(win_w: f32, win_h: f32, hud_scale_pct: u16) -> f32 {
+    let base = base_hud_scale(win_w, win_h);
+    let mult = (hud_scale_pct.clamp(crate::options::HUD_SCALE_MIN, crate::options::HUD_SCALE_MAX) as f32) / 100.0;
+    (base * mult).clamp(0.45, 2.5)
+}
+
+pub fn in_game_ui_scale(win_w: f32, win_h: f32) -> f32 {
+    base_hud_scale(win_w, win_h)
 }
 
 /// Pure responsive layout calculator ensuring HUD, Left Dock, Right Dock, and Minimap never overlap.
@@ -1342,11 +1360,7 @@ mod tests {
         let expected = [
             ((800, 600), 5.0 / 6.0),
             ((1024, 768), 1.0),
-            ((1280, 720), 1.0),
-            ((1366, 768), 1.0),
-            ((1600, 900), 1.25),
-            ((1920, 1080), 1.5),
-            ((2560, 1440), 2.0),
+            ((1920, 1080), 1.0),
         ];
         assert_eq!(expected.len(), crate::options::SIZES.len());
         for (&(w, h), &(_, want)) in crate::options::SIZES.iter().zip(&expected) {
@@ -1355,6 +1369,11 @@ mod tests {
                 (scale - want).abs() < 1e-4,
                 "{w}x{h}: expected scale {want}, got {scale}"
             );
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 100) - want).abs() < 1e-4);
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 125) - want * 1.25).abs() < 1e-4);
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 150) - want * 1.5).abs() < 1e-4);
+            // Clamps values outside 100..=150%.
+            assert!((in_game_ui_scale_pct(w as f32, h as f32, 50) - want).abs() < 1e-4);
 
             let logical_w = w as f32 / scale;
             let logical_h = h as f32 / scale;
@@ -1469,10 +1488,10 @@ mod tests {
         // Common fullscreen / HiDPI / ultrawide / 4K sizes.
         for &(w, h, want) in &[
             (1536.0, 864.0, 1.2),
-            (1920.0, 1200.0, 1.6666666),
-            (2560.0, 1080.0, 1.5),
-            (3440.0, 1440.0, 2.0),
-            (3840.0, 2160.0, 3.0),
+            (1920.0, 1200.0, 1.0),
+            (2560.0, 1080.0, 1.0),
+            (3440.0, 1440.0, 1.0),
+            (3840.0, 2160.0, 1.0),
         ] {
             let scale = in_game_ui_scale(w, h);
             assert!((scale - want).abs() < 1e-4, "{w}x{h}: expected {want}, got {scale}");

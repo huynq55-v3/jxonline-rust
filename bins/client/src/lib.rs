@@ -1121,6 +1121,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
         .add_plugins(test_tool_ui::plugin)
         .insert_resource(ui_manager::UiPointerState::default())
         .insert_resource(ui_manager::UiLayoutMetrics::default())
+        .init_resource::<virtual_res::CameraZoomState>()
         .init_resource::<ui_kit::UiKeyboardFocus>()
         .init_resource::<ui_kit::ModalPromptState>()
         .init_resource::<ui_kit::ContextMenuState>()
@@ -1198,7 +1199,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                 (
                     (ui_manager::resolve_ui_pointer, window_drag::drag_windows).chain().in_set(ClientSet::Pointer),
                     (
-                        (ui_kit::sync_keyboard_focus, handle_warp).chain(),
+                        (ui_kit::sync_keyboard_focus, handle_warp, virtual_res::update_camera_zoom).chain(),
                         minimap::sync_minimap_asset,
                         pathfind::sync_path_grid,
                         dialog_ui::update_dialog_ui.run_if(resource_exists::<dialog_ui::DialogLayout>),
@@ -3044,10 +3045,11 @@ fn audio_hotkeys(
         return;
     }
     let allow_keys = !kb_focus.is_blocked();
-    if allow_keys && (keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract)) {
+    // Numpad +/- are reserved exclusively for camera zoom (removed from audio volume hotkeys).
+    if allow_keys && keys.just_pressed(KeyCode::Minus) {
         audio.adjust_volume(-0.1);
     }
-    if allow_keys && (keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd)) {
+    if allow_keys && keys.just_pressed(KeyCode::Equal) {
         audio.adjust_volume(0.1);
     }
 }

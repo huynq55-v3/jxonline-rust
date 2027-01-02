@@ -542,52 +542,105 @@ impl Default for BitmapText {
 #[derive(Component, Default)]
 pub struct BitmapTextChild(Option<(Entity, Option<Handle<Image>>)>, Option<BitmapText>);
 
-fn bitmap_sampler(ui_scale: f32) -> ImageSampler {
-    if ui_scale < 0.999 {
-        ImageSampler::linear()
-    } else {
-        ImageSampler::nearest()
+fn bitmap_sampler(ui_scale: f32, win_scale: f32, pixel_mult: usize) -> ImageSampler {
+    if pixel_mult >= 2 {
+        return ImageSampler::nearest();
     }
+    let eff = ui_scale * win_scale;
+    // Keep bitmap fonts sharp with nearest-neighbor at exact/near-integer physical scales
+    // and avoid blurry bilinear filtering in windowed mode when the ratio is close to 1x/2x.
+    let dist = (eff - eff.round()).abs();
+    if eff >= 0.99 || dist < 0.2 {
+        ImageSampler::nearest()
+    } else {
+        ImageSampler::linear()
+    }
+}
+
+/// Resolves `(target_font_size, pixel_mult)` for a given base size and user `font_scale_pct` (`100..=120`).
+/// Picks the closest crisp `.fnt` size (`12, 14, 16, 17, 18`) when scaled by `100..=120%` and
+/// applies smooth proportional scaling in `sync_bitmap_texts` for intermediate steps.
+pub fn resolve_scaled_font(base_size: u32, font_scale_pct: u16) -> (u32, usize) {
+    let pct = font_scale_pct.clamp(100, 120) as f32 / 100.0;
+    let want = (base_size as f32 * pct).round() as u32;
+    let target = SIZES
+        .into_iter()
+        .min_by_key(|&s| s.abs_diff(want))
+        .unwrap_or(base_size);
+    (target, 1)
+}
+
+fn upscale_nearest_2x(src: &Image) -> Image {
+    let w = src.width() as usize;
+    let h = src.height() as usize;
+    let Some(data) = src.data.as_deref() else {
+        return src.clone();
+    };
+    let mut dst = vec![0u8; w * 2 * h * 2 * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let si = (y * w + x) * 4;
+            if si + 4 > data.len() {
+                continue;
+            }
+            let px = &data[si..si + 4];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let di = ((y * 2 + dy) * (w * 2) + (x * 2 + dx)) * 4;
+                    dst[di..di + 4].copy_from_slice(px);
+                }
+            }
+        }
+    }
+    let mut out = rgba_image((w * 2) as u32, (h * 2) as u32, dst);
+    out.sampler = ImageSampler::nearest();
+    out
 }
 
 pub fn sync_bitmap_texts(
     mut commands: Commands,
     fonts: Res<FontSet>,
     noto: Res<CjkFont>,
+    opts: Option<Res<crate::options::Options>>,
+    win: Query<&Window, With<bevy::window::PrimaryWindow>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
-    mut last_linear: Local<bool>,
+    mut last_key: Local<(u16, bool)>,
     mut images: ResMut<Assets<Image>>,
     mut q: Query<(Entity, Ref<BitmapText>, &mut BitmapTextChild, &mut Node)>,
 ) {
     let scale = ui_scale.map_or(1.0, |s| s.0);
-    let want_linear = scale < 0.999;
-    let sampler_changed = *last_linear != want_linear;
-    *last_linear = want_linear;
-    let sampler = bitmap_sampler(scale);
+    let win_scale = win.iter().next().map_or(1.0, |w| w.scale_factor());
+    let font_pct = opts.as_deref().map_or(100, |o| o.active_profile().font_scale_pct);
+    let want_nearest = bitmap_sampler(scale, win_scale, if font_pct == 200 { 2 } else { 1 }) == ImageSampler::nearest();
+    let settings_changed = *last_key != (font_pct, want_nearest);
+    let font_pct_changed = last_key.0 != font_pct;
+    *last_key = (font_pct, want_nearest);
 
     for (entity, t, mut child, mut node) in &mut q {
-        if !t.is_changed() {
-            if sampler_changed {
+        if !t.is_changed() && !font_pct_changed {
+            if settings_changed {
                 if let Some((_, Some(handle))) = &child.0 {
                     if let Some(mut img) = images.get_mut(handle) {
-                        img.sampler = sampler.clone();
+                        img.sampler = if want_nearest { ImageSampler::nearest() } else { ImageSampler::linear() };
                     }
                 }
             }
             continue;
         }
         // Many panels write their labels every frame.
-        if child.1.as_ref() == Some(&*t) {
-            if sampler_changed {
+        if !font_pct_changed && child.1.as_ref() == Some(&*t) {
+            if settings_changed {
                 if let Some((_, Some(handle))) = &child.0 {
                     if let Some(mut img) = images.get_mut(handle) {
-                        img.sampler = sampler.clone();
+                        img.sampler = if want_nearest { ImageSampler::nearest() } else { ImageSampler::linear() };
                     }
                 }
             }
             continue;
         }
         child.1 = Some((*t).clone());
+        let (target_size, pixel_mult) = resolve_scaled_font(t.size, font_pct);
+        let sampler = bitmap_sampler(scale, win_scale, pixel_mult);
         let justify = match t.align {
             Align::Left => JustifyContent::FlexStart,
             Align::Center => JustifyContent::Center,
@@ -596,16 +649,21 @@ pub fn sync_bitmap_texts(
         if node.justify_content != justify {
             node.justify_content = justify;
         }
-        let wrapped = t.columns.map(|c| wrap_words(&t.text, c).join("\n"));
+        let wrap_cols = t.columns.map(|c| {
+            let eff_scale = if pixel_mult >= 2 { 2.0 } else { (target_size as f32 / t.size.max(1) as f32).max(1.0) };
+            ((c as f32 / eff_scale).floor() as usize).max(4)
+        });
+        let wrapped = wrap_cols.map(|c| wrap_words(&t.text, c).join("\n"));
         let text = wrapped.as_ref().unwrap_or(&t.text);
-        let Some((lines, font)) = t.glyphs(text).zip(fonts.get(t.size)) else {
+        let Some((lines, font)) = t.glyphs(text).zip(fonts.get(target_size)) else {
             // Mixing two fonts in one line reads badly, so the whole line switches.
             if let Some((old, _)) = child.0.take() {
                 commands.entity(old).despawn();
             }
             let chars: Vec<char> = text.chars().collect();
             let style = |color: Color| {
-                let font = TextFont { font: noto.0.clone().into(), font_size: FontSize::Px(t.size as f32), ..default() };
+                let eff_px = (t.size as f32 * (font_pct as f32 / 100.0)).round();
+                let font = TextFont { font: noto.0.clone().into(), font_size: FontSize::Px(eff_px), ..default() };
                 (font, TextColor(color))
             };
             let part = |from: usize, to: usize| -> String {
@@ -629,16 +687,23 @@ pub fn sync_bitmap_texts(
             child.0 = Some((label, None));
             continue;
         };
-        let mut image = font.render(&lines, t.align);
-        image.sampler = sampler.clone();
+        let rendered = font.render(&lines, t.align);
+        let mut image = if pixel_mult >= 2 { upscale_nearest_2x(&rendered) } else { rendered };
+        let pct_f = font_pct.clamp(100, 120) as f32 / 100.0;
+        let display_scale = ((t.size as f32 * pct_f) / (font.height.max(1) as f32)).clamp(0.85, 1.35);
+        // Use nearest-neighbor when display size matches font bitmap pixels closely; linear only for gentle fractional scaling.
+        let is_unit_display = (display_scale - 1.0).abs() < 0.04;
+        image.sampler = if is_unit_display { sampler.clone() } else { ImageSampler::linear() };
+        let w_px = (image.width() as f32 * display_scale).round();
+        let h_px = (image.height() as f32 * display_scale).round();
         let line = Node {
-            width: Val::Px(image.width() as f32),
-            height: Val::Px(image.height() as f32),
+            width: Val::Px(w_px),
+            height: Val::Px(h_px),
             // The spare cell on the right must not shift centred or right-aligned text.
             margin: UiRect {
-                right: Val::Px(-(font.width as f32)),
+                right: Val::Px(-((font.width * pixel_mult) as f32 * display_scale)),
                 // Marks above the line must not push it down.
-                top: Val::Px(-(font.rise_of(lines[0].iter().map(|g| g.0)) as f32)),
+                top: Val::Px(-((font.rise_of(lines[0].iter().map(|g| g.0)) * pixel_mult) as f32 * display_scale)),
                 ..default()
             },
             flex_shrink: 0.0,
@@ -968,14 +1033,15 @@ mod tests {
 
     #[test]
     fn bitmap_sampler_uses_linear_only_when_downscaled() {
-        assert!(matches!(bitmap_sampler(5.0 / 6.0), ImageSampler::Descriptor(_)));
-        assert!(matches!(bitmap_sampler(0.9), ImageSampler::Descriptor(_)));
-        assert!(matches!(bitmap_sampler(1.0), ImageSampler::Descriptor(_)));
-        assert_eq!(bitmap_sampler(0.8333), ImageSampler::linear());
-        assert_eq!(bitmap_sampler(1.0), ImageSampler::nearest());
-        assert_eq!(bitmap_sampler(1.25), ImageSampler::nearest());
-        assert_eq!(bitmap_sampler(1.5), ImageSampler::nearest());
-        assert_eq!(bitmap_sampler(2.0), ImageSampler::nearest());
+        assert!(matches!(bitmap_sampler(5.0 / 6.0, 1.0, 1), ImageSampler::Descriptor(_)));
+        assert!(matches!(bitmap_sampler(0.9, 1.0, 1), ImageSampler::Descriptor(_)));
+        assert!(matches!(bitmap_sampler(1.0, 1.0, 1), ImageSampler::Descriptor(_)));
+        assert_eq!(bitmap_sampler(0.8333, 1.0, 1), ImageSampler::nearest());
+        assert_eq!(bitmap_sampler(0.6, 1.0, 1), ImageSampler::linear());
+        assert_eq!(bitmap_sampler(1.0, 1.0, 1), ImageSampler::nearest());
+        assert_eq!(bitmap_sampler(1.25, 1.0, 1), ImageSampler::nearest());
+        assert_eq!(bitmap_sampler(1.5, 1.0, 1), ImageSampler::nearest());
+        assert_eq!(bitmap_sampler(2.0, 1.0, 1), ImageSampler::nearest());
     }
 
     #[test]
@@ -989,6 +1055,25 @@ mod tests {
         assert_eq!(UiFont::MD_F32, UiFont::MD as f32);
         assert_eq!(UiFont::LG_F32, UiFont::LG as f32);
         assert_eq!(UiFont::XL_F32, UiFont::XL as f32);
+    }
+
+    #[test]
+    fn resolve_scaled_font_and_nearest_2x_stay_crisp() {
+        assert_eq!(resolve_scaled_font(12, 100), (12, 1));
+        assert_eq!(resolve_scaled_font(12, 110), (12, 1)); // 13.2 -> 13, tie picks smaller crisp 12
+        assert_eq!(resolve_scaled_font(12, 115), (14, 1)); // 13.8 -> 14
+        assert_eq!(resolve_scaled_font(12, 120), (14, 1));
+        assert_eq!(resolve_scaled_font(14, 120), (17, 1));
+        assert_eq!(resolve_scaled_font(16, 120), (18, 1));
+        assert_eq!(resolve_scaled_font(12, 200), (14, 1)); // clamped to 120%
+        assert_eq!(bitmap_sampler(0.8333, 1.0, 1), ImageSampler::nearest());
+        assert_eq!(bitmap_sampler(0.8333, 1.0, 2), ImageSampler::nearest());
+        assert_eq!(bitmap_sampler(1.0, 1.0, 1), ImageSampler::nearest());
+
+        let src = rgba_image(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255]);
+        let dst = upscale_nearest_2x(&src);
+        assert_eq!((dst.width(), dst.height()), (4, 2));
+        assert_eq!(dst.sampler, ImageSampler::nearest());
     }
 
     #[test]

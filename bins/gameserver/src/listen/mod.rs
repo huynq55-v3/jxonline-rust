@@ -564,9 +564,9 @@ fn item_from_data(d: &ItemData, catalog: &ItemCatalog) -> ItemInstance {
             && d.detail == 1
             && d.particular == 1266
             && (d.icon.is_empty()
-                || d.icon.eq_ignore_ascii_case(r"\spr\item\special\Obj_TownPortal_l.spr"))
+                || d.icon.eq_ignore_ascii_case(r"\spr\item\special\obj_townportal.spr"))
         {
-            r"\spr\item\special\obj_townportal.spr".to_string()
+            jx_item::SHENXINGFU_ICON.to_string()
         } else {
             d.icon.clone()
         },

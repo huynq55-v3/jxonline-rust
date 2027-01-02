@@ -355,7 +355,13 @@ pub fn update_dialog_ui(
     metrics: Res<UiLayoutMetrics>,
     revive_q: Query<(&ComputedNode, &UiGlobalTransform), With<DeathReviveBtn>>,
 ) {
-    let notches: f32 = wheel_line_delta(&mut wheel);
+    let ctrl_held = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let notches: f32 = if ctrl_held {
+        wheel.clear();
+        0.0
+    } else {
+        wheel_line_delta(&mut wheel)
+    };
     if !f.in_game {
         dialog.hovered = None;
         dialog.revive_hovered = false;

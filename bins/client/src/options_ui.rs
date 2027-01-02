@@ -25,8 +25,13 @@ const ROW_W: f32 = 195.0;
 const ROW_H: f32 = 21.0;
 const BRIGHTNESS_ROW: f32 = 43.0;
 const SIZE_ROW: f32 = 189.0;
+const HUD_SCALE_ROW: f32 = 218.0;
+const FONT_SCALE_ROW: f32 = 247.0;
+const PANEL_EXTRA_H: f32 = 58.0;
+const CLOSE_Y_EXPANDED: f32 = 276.0;
 const ROW_COLOR: Color = Color::srgb_u8(38, 37, 32);
 const DIM: Color = Color::srgba(0.12, 0.12, 0.1, 0.7);
+const BORDER_GOLD: Color = Color::srgb_u8(146, 122, 74);
 
 const SIZE_PREV: Rect4 = Rect4 { x: 80.0, y: 191.0, w: 18.0, h: 17.0 };
 const SIZE_NEXT: Rect4 = Rect4 { x: 178.0, y: 191.0, w: 18.0, h: 17.0 };
@@ -38,10 +43,19 @@ pub enum Volume {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScaleKind {
+    Hud,
+    Font,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Control {
     Slider(Volume),
     Less(Volume),
     More(Volume),
+    ScaleSlider(ScaleKind),
+    ScaleLess(ScaleKind),
+    ScaleMore(ScaleKind),
     ShortcutSet,
     FullScreen,
     Windowed,
@@ -129,6 +143,33 @@ impl Places {
         }
     }
 
+    fn scale_bar(kind: ScaleKind) -> Slider {
+        let y = match kind {
+            ScaleKind::Hud => HUD_SCALE_ROW + 4.0,
+            ScaleKind::Font => FONT_SCALE_ROW + 4.0,
+        };
+        Slider { bar: Rect4 { x: 91.0, y, w: 91.0, h: 13.0 }, from: 14.0, to: 77.0 }
+    }
+
+    fn scale_range(kind: ScaleKind) -> (u16, u16, u16) {
+        match kind {
+            ScaleKind::Hud => (options::HUD_SCALE_MIN, options::HUD_SCALE_MAX, options::HUD_SCALE_STEP),
+            ScaleKind::Font => (options::FONT_SCALE_MIN, options::FONT_SCALE_MAX, options::FONT_SCALE_STEP),
+        }
+    }
+
+    fn scale_to_pct(kind: ScaleKind, raw_0_100: u8) -> u16 {
+        let (min, max, _) = Self::scale_range(kind);
+        let frac = (raw_0_100 as f32) / 100.0;
+        (min as f32 + (max - min) as f32 * frac).round() as u16
+    }
+
+    fn pct_to_slider(kind: ScaleKind, pct: u16) -> u8 {
+        let (min, max, _) = Self::scale_range(kind);
+        let span = (max - min).max(1) as f32;
+        (((pct.clamp(min, max) - min) as f32 / span) * 100.0).round() as u8
+    }
+
     fn control_at(&self, p: Vec2) -> Option<Control> {
         for v in [Volume::Music, Volume::Sound] {
             let bar = self.slider(v).bar;
@@ -142,6 +183,17 @@ impl Places {
                 return Some(Control::More(v));
             }
         }
+        for k in [ScaleKind::Hud, ScaleKind::Font] {
+            let bar = Self::scale_bar(k).bar;
+            let side = |x: f32| Rect4 { x, w: 14.0, ..bar };
+            if bar.contains(p) {
+                return Some(Control::ScaleSlider(k));
+            } else if side(bar.x - 15.0).contains(p) {
+                return Some(Control::ScaleLess(k));
+            } else if side(bar.x + bar.w + 1.0).contains(p) {
+                return Some(Control::ScaleMore(k));
+            }
+        }
         if self.shortcut.contains(p) {
             return Some(Control::ShortcutSet);
         }
@@ -150,7 +202,8 @@ impl Places {
                 return Some(c);
             }
         }
-        [(SIZE_PREV, Control::SizePrev), (SIZE_NEXT, Control::SizeNext), (self.close, Control::Close)]
+        let close_expanded = Rect4 { y: CLOSE_Y_EXPANDED, ..self.close };
+        [(SIZE_PREV, Control::SizePrev), (SIZE_NEXT, Control::SizeNext), (close_expanded, Control::Close)]
             .into_iter()
             .find_map(|(r, c)| r.contains(p).then_some(c))
     }
@@ -173,9 +226,12 @@ pub struct OptionsPanel;
 #[derive(Component)]
 pub enum Part {
     Knob(Volume),
+    ScaleKnob(ScaleKind),
+    ScaleValue(ScaleKind),
     ShortcutSet,
     /// 0 is full screen, 1 is a window.
     Box(usize, Vec<Handle<Image>>),
+    FullscreenDim,
     Size,
     Close,
 }
@@ -202,7 +258,8 @@ pub fn update_options(
 
     let cursor = window.physical_cursor_position().zip(panel.iter().next()).map(|(pt, (node, tf))| {
         let size = node.size.max(Vec2::ONE);
-        (pt - tf.translation + size / 2.0) / size * ui.places.panel
+        let logical_panel = Vec2::new(ui.places.panel.x, ui.places.panel.y + PANEL_EXTRA_H);
+        (pt - tf.translation + size / 2.0) / size * logical_panel
     });
     ui.hovered = cursor.and_then(|p| ui.places.control_at(p));
 
@@ -217,15 +274,26 @@ pub fn update_options(
         let value = ui.places.slider(v).value_at(p.x);
         *volume_mut(&mut opts, v) = value;
     }
+    if let (Some(Control::ScaleSlider(k)), Some(p)) = (ui.pressed, cursor) {
+        let raw = Places::scale_bar(k).value_at(p.x);
+        let pct = Places::scale_to_pct(k, raw);
+        let prof = opts.active_profile_mut();
+        match k {
+            ScaleKind::Hud => prof.hud_scale_pct = pct,
+            ScaleKind::Font => prof.font_scale_pct = pct,
+        }
+    }
 
     let mut close = keys.just_pressed(KeyCode::Escape);
     match clicked {
         Some(Control::Less(v)) => step_volume(&mut opts, v, -VOLUME_STEP),
         Some(Control::More(v)) => step_volume(&mut opts, v, VOLUME_STEP),
+        Some(Control::ScaleLess(k)) => step_scale(&mut opts, k, false),
+        Some(Control::ScaleMore(k)) => step_scale(&mut opts, k, true),
         Some(Control::ShortcutSet) => {
             opts.shortcut_set = opts.shortcut_set.step(true);
         }
-        Some(Control::FullScreen) if !fullscreen => {
+        Some(Control::FullScreen) if !fullscreen && options::allows_fullscreen(opts.virtual_size) => {
             pending.cancel();
             opts.fullscreen = true;
             window.mode = options::window_mode(true);
@@ -239,6 +307,14 @@ pub fn update_options(
             let max = options::monitor_size(on_monitor, &monitors);
             if let Some(size) = options::step_size(opts.virtual_size, c == Control::SizeNext, max) {
                 opts.virtual_size = size;
+                opts.size = size;
+                if !options::allows_fullscreen(size) {
+                    opts.fullscreen = false;
+                    window.mode = options::window_mode(false);
+                    pending.ask(size);
+                } else if !fullscreen {
+                    pending.ask(size);
+                }
             }
         }
         Some(Control::Close) => close = true,
@@ -258,9 +334,20 @@ pub fn update_options(
         ui.open = false;
         (ui.hovered, ui.pressed) = (None, None);
     }
-    // The file is written when the window closes, a display choice is made, or the shortcut set changes.
-    let setting_changed = (opts.fullscreen, opts.size, opts.virtual_size, opts.shortcut_set)
-        != (before.fullscreen, before.size, before.virtual_size, before.shortcut_set);
+    // The file is written when the window closes, a display choice is made, or a profile/shortcut changes.
+    let setting_changed = (
+        opts.fullscreen,
+        opts.size,
+        opts.virtual_size,
+        opts.hud_profiles,
+        opts.shortcut_set,
+    ) != (
+        before.fullscreen,
+        before.size,
+        before.virtual_size,
+        before.hud_profiles,
+        before.shortcut_set,
+    );
     if close || setting_changed {
         opts.save();
     }
@@ -280,6 +367,15 @@ fn volume_mut(opts: &mut Options, v: Volume) -> &mut u8 {
 fn step_volume(opts: &mut Options, v: Volume, step: i32) {
     let value = volume_mut(opts, v);
     *value = (*value as i32 + step).clamp(0, 100) as u8;
+}
+
+fn step_scale(opts: &mut Options, kind: ScaleKind, forward: bool) {
+    let (min, max, step) = Places::scale_range(kind);
+    let prof = opts.active_profile_mut();
+    match kind {
+        ScaleKind::Hud => prof.hud_scale_pct = options::step_range(prof.hud_scale_pct, min, max, step, forward),
+        ScaleKind::Font => prof.font_scale_pct = options::step_range(prof.font_scale_pct, min, max, step, forward),
+    }
 }
 
 /// Build the window when it opens and remove it when it closes.
@@ -341,11 +437,35 @@ pub fn sync_options_window(
         ))
         .with_children(|root| {
             root.spawn((
-                Node { width: Val::Px(at.panel.x), height: Val::Px(at.panel.y), flex_shrink: 0.0, ..default() },
-                ImageNode::new(back),
+                Node {
+                    width: Val::Px(at.panel.x),
+                    height: Val::Px(at.panel.y + PANEL_EXTRA_H),
+                    flex_shrink: 0.0,
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(ROW_COLOR),
+                BorderColor::all(BORDER_GOLD),
                 OptionsPanel,
             ))
             .with_children(|p| {
+                // Authentic UiOptions background placed at top of expanded shell.
+                p.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
+                        width: Val::Px(at.panel.x),
+                        height: Val::Px(at.panel.y),
+                        ..default()
+                    },
+                    ImageNode::new(back),
+                ));
+                // Clean backing behind the expanded HUD/Font scale rows and Close button.
+                p.spawn((
+                    at_rect(Rect4 { x: 0.0, y: HUD_SCALE_ROW - 4.0, w: at.panel.x, h: PANEL_EXTRA_H + 38.0 }),
+                    BackgroundColor(ROW_COLOR),
+                ));
                 for v in [Volume::Music, Volume::Sound] {
                     if let Some(h) = knob.first() {
                         let bar = at.slider(v).bar;
@@ -360,6 +480,17 @@ pub fn sync_options_window(
                         p.spawn((at_rect(r), ImageNode::new(h.clone()), Part::Box(i, checks.clone())));
                     }
                 }
+                // Dim overlay for Fullscreen checkbox when resolution != 1920x1080.
+                p.spawn((
+                    at_rect(Rect4 {
+                        x: at.boxes[0].x - 2.0,
+                        y: at.boxes[0].y - 3.0,
+                        w: (at.labels[0].x + at.labels[0].w) - at.boxes[0].x + 2.0,
+                        h: 19.0,
+                    }),
+                    BackgroundColor(Color::NONE),
+                    Part::FullscreenDim,
+                ));
                 // Cover the two check boxes that are part of the panel picture.
                 p.spawn((at_rect(row(SIZE_ROW)), BackgroundColor(ROW_COLOR)));
                 let text_y = SIZE_PREV.y + 2.0;
@@ -370,6 +501,41 @@ pub fn sync_options_window(
                 }
                 let value = Rect4 { x: SIZE_PREV.x + SIZE_PREV.w, y: text_y, w: 80.0, h: 13.0 };
                 p.spawn((at_rect(value), label("", Align::Center), Part::Size));
+
+                // Two new slider rows matching Audio/Music style: Cỡ HUD (100–150%), Cỡ chữ (100–120%).
+                for (kind, row_y, caption) in [
+                    (ScaleKind::Hud, HUD_SCALE_ROW, "Cỡ HUD"),
+                    (ScaleKind::Font, FONT_SCALE_ROW, "Cỡ chữ"),
+                ] {
+                    let bar = Places::scale_bar(kind).bar;
+                    p.spawn((at_rect(row(row_y)), BackgroundColor(ROW_COLOR)));
+                    p.spawn((
+                        at_rect(Rect4 { x: at.labels[0].x, y: bar.y, w: 46.0, h: 13.0 }),
+                        label(caption, Align::Left),
+                    ));
+                    // Current percentage label right next to caption.
+                    p.spawn((
+                        at_rect(Rect4 { x: at.labels[0].x + 36.0, y: bar.y, w: 38.0, h: 13.0 }),
+                        label("100%", Align::Right),
+                        Part::ScaleValue(kind),
+                    ));
+                    // Track line + "-" / "+" buttons.
+                    p.spawn((
+                        at_rect(Rect4 { x: bar.x + 10.0, y: bar.y + 5.0, w: bar.w - 20.0, h: 3.0 }),
+                        BackgroundColor(Color::srgb_u8(92, 82, 58)),
+                    ));
+                    p.spawn((
+                        at_rect(Rect4 { x: bar.x - 15.0, y: bar.y - 1.0, w: 14.0, h: 14.0 }),
+                        label("-", Align::Center),
+                    ));
+                    p.spawn((
+                        at_rect(Rect4 { x: bar.x + bar.w + 1.0, y: bar.y - 1.0, w: 14.0, h: 14.0 }),
+                        label("+", Align::Center),
+                    ));
+                    if let Some(h) = knob.first() {
+                        p.spawn((at_rect(Rect4 { w: 27.0, ..bar }), ImageNode::new(h.clone()), Part::ScaleKnob(kind)));
+                    }
+                }
 
                 p.spawn((at_rect(row(BRIGHTNESS_ROW)), BackgroundColor(DIM)));
                 p.spawn((
@@ -384,7 +550,8 @@ pub fn sync_options_window(
                     Part::ShortcutSet,
                 ));
                 if close_frames.is_some() {
-                    SprButtonFrames::spawn_on(p, at_rect(at.close), close_frames, Part::Close);
+                    let close_rect = Rect4 { y: CLOSE_Y_EXPANDED, ..at.close };
+                    SprButtonFrames::spawn_on(p, at_rect(close_rect), close_frames, Part::Close);
                 }
             });
         });
@@ -394,20 +561,57 @@ pub fn sync_options_parts(
     ui: Res<OptionsUi>,
     opts: Res<Options>,
     windows: WindowQuery,
-    mut parts: Query<(&Part, Option<&SprButtonFrames>, &mut Node, Option<&mut ImageNode>, Option<&mut BitmapText>)>,
+    mut parts: Query<(
+        &Part,
+        Option<&SprButtonFrames>,
+        &mut Node,
+        Option<&mut ImageNode>,
+        Option<&mut BitmapText>,
+        Option<&mut BackgroundColor>,
+    )>,
 ) {
     if !ui.open {
         return;
     }
     let Ok((window, _)) = windows.single() else { return };
     let fullscreen = window.mode != WindowMode::Windowed;
-    for (part, close_frames, mut node, image, text) in &mut parts {
+    let can_fs = options::allows_fullscreen(opts.virtual_size);
+    let prof = opts.active_profile();
+    for (part, close_frames, mut node, image, text, bg) in &mut parts {
         match part {
             Part::Knob(v) => {
                 let value = if *v == Volume::Music { opts.music } else { opts.sound };
                 let left = Val::Px((ui.places.slider(*v).knob_center(value) - 13.5).round());
                 if node.left != left {
                     node.left = left;
+                }
+            }
+            Part::ScaleKnob(k) => {
+                let pct = match k {
+                    ScaleKind::Hud => prof.hud_scale_pct,
+                    ScaleKind::Font => prof.font_scale_pct,
+                };
+                let slider_val = Places::pct_to_slider(*k, pct);
+                let left = Val::Px((Places::scale_bar(*k).knob_center(slider_val) - 13.5).round());
+                if node.left != left {
+                    node.left = left;
+                }
+            }
+            Part::ScaleValue(k) => {
+                let pct = match k {
+                    ScaleKind::Hud => prof.hud_scale_pct,
+                    ScaleKind::Font => prof.font_scale_pct,
+                };
+                let shown = format!("{pct}%");
+                if let Some(mut t) = text {
+                    if t.text != shown {
+                        t.text = shown;
+                    }
+                }
+            }
+            Part::FullscreenDim => {
+                if let Some(mut b) = bg {
+                    b.0 = if can_fs { Color::NONE } else { DIM };
                 }
             }
             Part::ShortcutSet => {
@@ -472,7 +676,10 @@ mod tests {
         assert_eq!(hit(189.0, 111.0), Some(Control::More(Volume::Sound)));
         assert_eq!(hit(94.0, 170.0), Some(Control::FullScreen));
         assert_eq!(hit(120.0, 170.0), Some(Control::Windowed));
-        assert_eq!(hit(100.0, 232.0), Some(Control::Close));
+        assert_eq!(hit(100.0, 290.0), Some(Control::Close));
+        assert_eq!(hit(130.0, 228.0), Some(Control::ScaleSlider(ScaleKind::Hud)));
+        assert_eq!(hit(83.0, 228.0), Some(Control::ScaleLess(ScaleKind::Hud)));
+        assert_eq!(hit(189.0, 257.0), Some(Control::ScaleMore(ScaleKind::Font)));
         // Brightness stays locked; ShortcutSet is active and cycles presets.
         assert_eq!(hit(130.0, 53.0), None);
         assert_eq!(hit(130.0, 140.0), Some(Control::ShortcutSet));

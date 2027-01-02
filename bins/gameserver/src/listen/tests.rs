@@ -2116,6 +2116,19 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
     assert_eq!((item.detail, item.particular), (1, 1266));
     assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal_l.spr");
 
+    // Verify relog migration (`item_from_data`) converts empty / legacy obj_townportal.spr
+    // to Obj_TownPortal_l.spr instead of reverting it.
+    let mut legacy = super::item_to_data(&item);
+    legacy.icon = r"\spr\item\special\obj_townportal.spr".to_string();
+    let migrated = super::item_from_data(&legacy, &world.item_catalog);
+    assert_eq!(migrated.icon, jx_item::SHENXINGFU_ICON);
+    let mut empty = super::item_to_data(&item);
+    empty.icon.clear();
+    let migrated_empty = super::item_from_data(&empty, &world.item_catalog);
+    assert_eq!(migrated_empty.icon, jx_item::SHENXINGFU_ICON);
+    let kept = super::item_from_data(&super::item_to_data(&migrated), &world.item_catalog);
+    assert_eq!(kept.icon, jx_item::SHENXINGFU_ICON);
+
     // Verify shenxingfu.lua loads and opens main dialog in Lua VM for a level 10 player.
     let mut pv = crate::lua_vm::ScriptPlayerView {
         name: String::new(),
@@ -2147,7 +2160,7 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
 fn virtual_map_scrolls_never_enter_bag_and_mat_do_stacks_to_99() {
     let Some(world) = world_with_role("acc") else { return };
 
-    // 1. Mật đồ thần bí (6, 1, 196) stacks up to POTION_MAX_STACK (99).
+    // 1. Mật đồ thần bí (6, 1, 196) stacks up to 100 (`004/magicscript_stack.txt`, cmp_level=0).
     let mut accounts = world.accounts.lock().unwrap();
     let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
     let m1 = world
@@ -2156,14 +2169,21 @@ fn virtual_map_scrolls_never_enter_bag_and_mat_do_stacks_to_99() {
         .expect("Mật đồ thần bí (6,1,196)");
     let m2 = world
         .item_catalog
-        .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 1, 0, 9002)
+        .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 5, 0, 9002)
         .expect("Mật đồ thần bí (6,1,196)");
-    assert!(m1.can_stack_with(&m2), "Mật đồ thần bí must be stackable");
+    assert_eq!(m1.max_stack(), 100, "Mật đồ thần bí max_stack comes from 004/magicscript_stack.txt");
+    assert!(m1.can_stack_with(&m2), "Mật đồ thần bí must stack across levels (cmp_level=0)");
+    // Legacy saved stacks with differing levels must still merge.
+    let mut legacy_m3 = m2.clone();
+    legacy_m3.uid = 9003;
+    legacy_m3.level = 7;
+    assert!(m1.can_stack_with(&legacy_m3), "Mật đồ thần bí must ignore legacy level mismatch");
     role.stats.bag.clear();
     assert!(role.stats.add_to_bag(m1).is_ok());
     assert!(role.stats.add_to_bag(m2).is_ok());
-    assert_eq!(role.stats.bag.len(), 1, "two Mật đồ thần bí must merge into 1 stack");
-    assert_eq!(role.stats.bag[0].count, 2);
+    assert!(role.stats.add_to_bag(legacy_m3).is_ok());
+    assert_eq!(role.stats.bag.len(), 1, "three Mật đồ thần bí must merge into 1 stack");
+    assert_eq!(role.stats.bag[0].count, 3);
 
     // 2. Thần bí đồ chí (6, 1, 206) and Thần Bí Lộ Chí / Mật chí (6, 1, 213) never enter bag.
     assert!(jx_item::is_virtual_map_scroll(ITEM_GENRE_MAGIC, 1, 206));

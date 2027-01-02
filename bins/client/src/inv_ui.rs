@@ -1178,7 +1178,7 @@ pub fn update_inventory_ui(
                             }
                             inv.click_consumed = true;
                             ui_pointer.consume_left();
-                        } else if shift && (genre == 1 || genre == 5) && count > 1 {
+                        } else if shift && matches!(genre, 1 | 5 | 6) && count > 1 {
                             let max_qty = count - 1;
                             p0.split = Some(crate::p0_ui::SplitPrompt {
                                 origin: HeldOrigin::Bag,

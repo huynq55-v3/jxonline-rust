@@ -1116,6 +1116,7 @@ pub fn sync_screen(
     mut ctx: (ResMut<CharSelectState>, Res<CharUiAssets>, Res<Audio>, Res<Files>),
     mut images: ResMut<Assets<Image>>,
     mut scale: ResMut<UiScale>,
+    opts: Res<crate::options::Options>,
     win: Query<&Window>,
     roots: Query<Entity, With<Root>>,
 ) {
@@ -1129,7 +1130,10 @@ pub fn sync_screen(
     let want_scale = match (screen, f.phase, win.iter().next()) {
         (Some(_), _, Some(w)) => stage_in(w.width(), w.height()).0,
         (None, LoginPhase::NativePlace | LoginPhase::CharCreate, Some(w)) => stage_in(w.width(), w.height()).0,
-        (None, LoginPhase::InGame, Some(w)) => crate::ui_manager::in_game_ui_scale(w.width(), w.height()),
+        (None, LoginPhase::InGame, Some(w)) => {
+            let pct = opts.active_profile().hud_scale_pct;
+            crate::ui_manager::in_game_ui_scale_pct(w.width(), w.height(), pct)
+        }
         _ => 1.0,
     };
     if scale.0 != want_scale {
