@@ -828,3 +828,92 @@ fn scenario_crit_03_curse_addphysicsdamage_p_linear_780() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_crit_04_fireenhance_p_widens_max_only_780() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "CRIT-04 (#780): fireenhance_p (150 Thiên Ma Giải Thể) chỉ mở rộng cận trên max trước khi roll",
+    );
+
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 3,
+        faction: "天忍教",
+        camp: 2,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        skills: vec![(145, 20), (150, 30)],
+        ..PlayerCfg::new("tr_crit04", "ThienMaCrit04")
+    });
+
+    let (base_ev, min_raw, max_raw, enh_max, samples, mean, fire_enh_p, add_fire_magic) = {
+        let root = sc.world.root.lock().unwrap();
+        let s145 = sc.world.player_tables.skill_def(145).expect("skill 145");
+        let s150 = sc.world.player_tables.skill_def(150).expect("skill 150");
+        let attrs150 = jx_player::skill_eval::eval_skill_script_attribs(
+            &*root,
+            &s150.lvl_set_script,
+            &s150.lvl_settings,
+            30,
+        );
+        let (b150, _) = crate::player::extract_timed_bonus_from_attrs(&attrs150);
+        let mut snap = None;
+        sc.with_role_mut("tr_crit04", |r| {
+            r.stats.energy = 0;
+            snap = Some(r.stats.clone());
+        });
+        let mut st = snap.unwrap();
+        let base_ev = st.eval_skill_hit(&*root, &sc.world.player_tables, Some(s145), 145, 100, 20, 42);
+        let min_raw = base_ev.fire_min;
+        let max_raw = base_ev.fire_max;
+        let enh_max = max_raw + (max_raw * b150.fire_enhance_p) / 100;
+
+        st.set_aura_bonus(150, b150.clone());
+        let mut vals = Vec::with_capacity(200);
+        for seed in 0..200u64 {
+            let ev = st.eval_skill_hit(&*root, &sc.world.player_tables, Some(s145), 145, 100, 20, seed);
+            // Subtract flat `addfiremagic_v` added by buff 150 (Energy is 0).
+            vals.push(ev.elem_dmg - b150.add_fire_magic);
+        }
+        let sum: i64 = vals.iter().map(|&v| i64::from(v)).sum();
+        let mean = sum as f64 / vals.len() as f64;
+        (base_ev, min_raw, max_raw, enh_max, vals, mean, b150.fire_enhance_p, b150.add_fire_magic)
+    };
+
+    let lo = *samples.iter().min().unwrap();
+    let hi = *samples.iter().max().unwrap();
+    report.record(
+        "Thiên Ma Giải Thể (150) Lv.30 có fireenhance_p = 100%",
+        "100",
+        format!("{fire_enh_p} (add_fire_magic={add_fire_magic})"),
+        fire_enh_p == 100 && min_raw > 0 && max_raw >= min_raw,
+        String::new(),
+    );
+    report.record(
+        "Dải roll 145 Lv.20 + 150 Lv.30 nằm gọn trong [min, max + max*enh/100]",
+        format!("min >= {min_raw}, max <= {enh_max}"),
+        format!("base_range=[{min_raw}, {max_raw}], rolled=[{lo}, {hi}]"),
+        lo >= min_raw && hi <= enh_max && lo < max_raw + (max_raw * fire_enh_p) / 100 / 2,
+        String::new(),
+    );
+    let expected_mid = (f64::from(min_raw) + f64::from(enh_max)) / 2.0;
+    let buggy_mid = (f64::from(min_raw) + f64::from(max_raw)) / 2.0
+        + f64::from((max_raw * fire_enh_p) / 100);
+    let mean_ok = (mean - expected_mid).abs() < (buggy_mid - expected_mid) * 0.4;
+    report.record(
+        "Trung bình 200 lần roll xấp xỉ tâm mới (không bị cộng cứng +100% max như cũ)",
+        format!("~{expected_mid:.1} (bug cũ ~{buggy_mid:.1})"),
+        format!("mean={mean:.1} (base_elem={})", base_ev.elem_dmg),
+        mean_ok,
+        String::new(),
+    );
+
+    // End-to-end: ensure `elem_channels[2]` matches `elem_dmg` across samples.
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

@@ -221,25 +221,48 @@ fn rpek_fire_sources_and_enhancement_are_separate() {
         ..Default::default()
     });
     let learned = [910, 912].map(|id| PlayerSkill { id, level: 1, exp: 0 });
-    let evaluate = |id, level| {
+    let evaluate = |id, level, seed| {
         let mut hit = SkillDef::evaluate_skill_damage_with_passives_and_energy(
-            &root, Some(&tables), &learned, tables.skill_def(id), id, 100, level, 15, 42,
+            &root, Some(&tables), &learned, tables.skill_def(id), id, 100, level, 15, seed,
         );
         stats.snapshot_equip_elem_damage(&mut hit);
         hit
     };
     for level in [1, 10, 20] {
-        // `CalcFireAttribDamage` (`0x08092c10`): `fire_enh` (10+20+20=50%) boosts only the
-        // skill's own `firedamage_v` `max` (after `synergy_pct` 50% for 145), NOT `addfiremagic_v` (20),
-        // Energy (15), aura `add_fire_magic` (5), `addfiredamage_v` (30), or aura `add_fire_dmg` (10).
-        let inner = evaluate(145, level);
+        // `CalcFireAttribDamage` (`0x08092c10`): `fire_enh` (10+20+20=50%) widens ONLY the
+        // skill's own `firedamage_v` `max` (after `synergy_pct` 50% for 145) before rolling
+        // `[min, boosted_max]` (`CRIT-04`, #780), NOT `addfiremagic_v` (20), Energy (15),
+        // aura `add_fire_magic` (5), `addfiredamage_v` (30), or aura `add_fire_dmg` (10).
         let inner_skill = 15 * level;
-        assert_eq!((inner.elem_dmg, inner.eq_fire), (inner_skill + inner_skill * 50 / 100 + 40, 0));
-        let outer = evaluate(135, level);
+        let inner_hi = inner_skill + inner_skill * 50 / 100;
         let outer_skill = 10 * level;
-        assert_eq!((outer.elem_dmg, outer.eq_fire), (outer_skill + outer_skill * 50 / 100, 40));
+        let outer_hi = outer_skill + outer_skill * 50 / 100;
+        let (mut inner_min_seen, mut inner_max_seen) = (i32::MAX, i32::MIN);
+        let (mut outer_min_seen, mut outer_max_seen) = (i32::MAX, i32::MIN);
+        for seed in 0..64u64 {
+            let inner = evaluate(145, level, seed);
+            let outer = evaluate(135, level, seed);
+            assert_eq!(inner.eq_fire, 0);
+            assert_eq!(outer.eq_fire, 40);
+            let inner_core = inner.elem_dmg - 40;
+            assert!(
+                (inner_skill..=inner_hi).contains(&inner_core),
+                "inner lv={level} seed={seed}: {inner_core} not in [{inner_skill}, {inner_hi}]"
+            );
+            assert!(
+                (outer_skill..=outer_hi).contains(&outer.elem_dmg),
+                "outer lv={level} seed={seed}: {} not in [{outer_skill}, {outer_hi}]",
+                outer.elem_dmg
+            );
+            inner_min_seen = inner_min_seen.min(inner_core);
+            inner_max_seen = inner_max_seen.max(inner_core);
+            outer_min_seen = outer_min_seen.min(outer.elem_dmg);
+            outer_max_seen = outer_max_seen.max(outer.elem_dmg);
+        }
+        assert!(inner_min_seen < inner_max_seen, "inner lv={level} must roll across [min, boosted_max]");
+        assert!(outer_min_seen < outer_max_seen, "outer lv={level} must roll across [min, boosted_max]");
     }
-    let unrelated = evaluate(911, 1);
+    let unrelated = evaluate(911, 1, 42);
     assert_eq!((unrelated.elem_dmg, unrelated.eq_fire), (5, 0));
 }
 
