@@ -1905,8 +1905,13 @@ pub fn resolve_five_channel_hit(input: FiveChannelHitInput<'_>) -> FiveChannelHi
     };
     let mut ch = damage_channels(input.eval);
     let has_raw_dmg = ch.iter().any(|&v| v > 0);
-    if input.attacker_phys_dmg_p != 0 && ch[0] > 0 {
-        ch[0] = (i64::from(ch[0]) * (100 + i64::from(input.attacker_phys_dmg_p)).max(0) / 100) as i32;
+    if input.attacker_phys_dmg_p != 0 && ch[0] > 0 && input.eval.phys_base_in > 0 {
+        ch[0] = jx_player::apply_weapon_enhance_curse(
+            ch[0],
+            input.eval.phys_base_in,
+            input.eval.weapon_enh_pct,
+            input.attacker_phys_dmg_p,
+        );
     }
     // `KNpc::ReceiveDamage` (`0x080a1dd0`, `KNpc_combat.c:1798-1812`): roll deadly strike
     // BEFORE `CalcDamage(damage_physics)` (before dynamic shield, resist, and armor).
@@ -2439,6 +2444,7 @@ mod five_channel_tests {
     fn resolve_five_channel_hit_handles_order_shield_curse_and_crit() {
         let eval = jx_player::EvaluatedSkillDamage {
             phys_dmg: 100,
+            phys_base_in: 100,
             elem_channels: [0, 100, 100, 100, 100],
             series_damage_p: 0,
             ..Default::default()
@@ -2488,6 +2494,36 @@ mod five_channel_tests {
         });
         assert_eq!(shielded.channels, [80, 80, 80, 80, 100]);
         assert_eq!(shielded.total, 420);
+
+        // CRIT-03: negative `addphysicsdamage_p` curse (143 / 391) adds linearly into
+        // `GetWeaponEnhance()` instead of multiplying final physical damage down to 0.
+        // Example: base = 100, skill +300% -> 400, synergy +100% -> 800, weapon_enh +150% -> +150 = 950.
+        // With curse -215%: weapon_enh becomes -65% -> -65, so total = 800 - 65 = 735 (NOT 0).
+        let outer_eval = jx_player::EvaluatedSkillDamage {
+            phys_dmg: 950,
+            phys_base_in: 100,
+            weapon_enh_pct: 150,
+            is_outer: true,
+            ..Default::default()
+        };
+        let cursed = resolve_five_channel_hit(FiveChannelHitInput {
+            eval: &outer_eval,
+            attacker_phys_dmg_p: -215,
+            attacker_series: 0,
+            defender_series: 0,
+            defender_hp: 1000,
+            res_pairs: [(0, 75); 5],
+            res_deltas: [0; 5],
+            armors: [0; 5],
+            min_res_floor: MIN_RESIST_FLOOR,
+            dynamic_magic_shield: 0,
+            deadly_pct: 0,
+            fatally_strike_pct: 0,
+            fatally_strike_res: 0,
+            crit_seed: 1,
+            fatal_seed: 2,
+        });
+        assert_eq!(cursed.channels[0], 735);
 
         // MED-08: deadly strike doubles raw physical damage BEFORE armor/dynamic shield.
         // With raw phys = 100 and physics_armor_v = 30: (100 * 2) - 30 = 170 (NOT (100 - 30) * 2 = 140).

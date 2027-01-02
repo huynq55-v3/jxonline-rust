@@ -419,6 +419,33 @@ pub struct EvaluatedCurse {
     pub mana_replenish_v: i32,
 }
 
+/// Adjusts an already-evaluated player physical damage value for a hit-time `addphysicsdamage_p`
+/// curse delta (e.g. 143 Lệ Ma Đoạt Hồn, 391 Nhiếp Hồn Loạn Tâm).
+///
+/// Mirrors `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`, `0x0809274b..0x0809277d`): negative
+/// `addphysicsdamage_p` adds into `KPlayer::GetWeaponEnhance()` (`0x080c3bb0`) and reduces
+/// `base * enh / 100` linearly AFTER `physicsenhance_p` and `synergy_pct`, instead of multiplying
+/// final physical damage down to `0`. Matches `KNpc::CalcDamage` (`0x0809e790`) clamping `< 1` to `1`.
+#[inline]
+pub fn apply_weapon_enhance_curse(
+    phys: i32,
+    phys_base_in: i32,
+    weapon_enh_pct: i32,
+    curse_phys_dmg_p: i32,
+) -> i32 {
+    if curse_phys_dmg_p == 0 || phys_base_in <= 0 || phys <= 0 {
+        return phys;
+    }
+    let old_enh = (i64::from(phys_base_in) * i64::from(weapon_enh_pct)) / 100;
+    let new_enh = (i64::from(phys_base_in)
+        * (i64::from(weapon_enh_pct) + i64::from(curse_phys_dmg_p)))
+        / 100;
+    let base_without_enh = i64::from(phys) - old_enh;
+    (base_without_enh + new_enh)
+        .max(1)
+        .min(i64::from(i32::MAX)) as i32
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvaluatedSkillDamage {
     pub phys_dmg: i32,
@@ -441,8 +468,13 @@ pub struct EvaluatedSkillDamage {
     /// Equipment elemental damage (attrs 122..125) snapshotted at cast time (`KNpc::AppendSkillEffect`, physical skills only).
     pub eq_fire: i32,
     pub fire_enh: i32,
-    /// Skill's own `firedamage_v` max (after `synergy_pct`), used by `CalcFireAttribDamage` (`0x08092c10`).
+    /// Skill's own `firedamage_v` min/max (after `synergy_pct`), rolled value, and RNG seed,
+    /// used by `KNpc::CalcFireAttribDamage` (`0x08092c10`) so `fireenhance_p` widens ONLY `max`
+    /// before rolling `[min, max)` instead of adding 100% of `fire_max * enh / 100` to every hit.
+    pub fire_min: i32,
     pub fire_max: i32,
+    pub fire_rolled: i32,
+    pub fire_seed: u64,
     pub eq_cold: i32,
     pub eq_light: i32,
     pub eq_poison: i32,
@@ -472,6 +504,13 @@ pub struct EvaluatedSkillDamage {
     pub fatally_strike_pct: i32,
     /// Stagger gate chance `nDoHurt` (`0..=100`): `Skills.txt` `DoHurt` or Lua `skill_dohurt`.
     pub do_hurt: i32,
+    /// Base physical damage (`m_PhysicsDamage + m_CurrentAddPhysicsDamage`) before `physicsenhance_p`,
+    /// `synergy_pct`, and `GetWeaponEnhance()`, used to apply negative `addphysicsdamage_p` curses
+    /// (143, 391) linearly per `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`). `0` for inner skills.
+    pub phys_base_in: i32,
+    /// `KPlayer::GetWeaponEnhance()` (`addphysicsdamage_p` from passives, equipment attr 126, and
+    /// active buffs/auras) already folded into `phys_dmg` before hit-time curses.
+    pub weapon_enh_pct: i32,
     /// Per-element split of `elem_dmg`: `[phys, cold, fire, light, poison]`.
     /// When all zeros, callers fall back to `(elem_dmg, elem)`.
     pub elem_channels: [i32; 5],
@@ -1316,6 +1355,7 @@ impl SkillDef {
                     elem_dmg: 0,
                     elem: None,
                     is_outer: true,
+                    phys_base_in: base_dmg.max(1),
                     ..Default::default()
                 };
             };
@@ -1395,6 +1435,8 @@ impl SkillDef {
         let elem = Self::detect_element_from_attrs(&attrs, skill_id);
 
         let mut phys_dmg = 0i32;
+        let mut phys_base_in = 0i32;
+        let mut weapon_enh_pct = 0i32;
         let mut weapon_enh_phys = 0i32;
         let mut elem_dmg = 0i32;
         let mut passive_elem_dmg = 0i32;
@@ -1403,7 +1445,10 @@ impl SkillDef {
         let mut weapon_fire = 0i32;
         let mut weapon_light = 0i32;
         let mut light_gap = 0i32;
+        let mut fire_min = 0i32;
         let mut fire_max = 0i32;
+        let mut fire_rolled = 0i32;
+        let mut fire_seed = 0u64;
 
         if is_outer {
             let enh_pct = physical.percent;
@@ -1411,14 +1456,15 @@ impl SkillDef {
                 .get("addphysicsdamage_v")
                 .map(|&t| Self::roll_triple(t, seed ^ 0x1102))
                 .unwrap_or(0);
-            let phys_base_in = base_dmg.max(1) + add_phys_v;
+            phys_base_in = base_dmg.max(1) + add_phys_v;
+            weapon_enh_pct = physical.weapon_percent;
             let mut outer_phys = (phys_base_in * (100 + enh_pct).max(0)) / 100;
             if let Some(t) = physical.flat {
                 outer_phys += Self::roll_triple(t, seed ^ 0x1101);
             }
             // Mirrors `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`): `GetWeaponEnhance()`
             // (`addphysicsdamage_p`, e.g. Bổng pháp) is added AFTER `synergy_pct`.
-            weapon_enh_phys = (phys_base_in * physical.weapon_percent) / 100;
+            weapon_enh_phys = (phys_base_in * weapon_enh_pct) / 100;
             phys_dmg = outer_phys.max(1);
         } else {
             if let Some(t) = physical.flat {
@@ -1454,7 +1500,10 @@ impl SkillDef {
                     light_gap = (t.2 - rolled).max(0);
                 }
                 if key == "firedamage_v" && t.0 > 0 {
+                    fire_min = t.0;
                     fire_max = t.2.max(t.0);
+                    fire_rolled = rolled;
+                    fire_seed = seed ^ salt;
                 }
             }
         }
@@ -1589,7 +1638,15 @@ impl SkillDef {
                 }
             }
             light_gap = light_gap * mult / 100;
-            fire_max = fire_max * mult / 100;
+            if fire_min > 0 {
+                fire_min = (fire_min * mult / 100).max(1);
+            }
+            if fire_max > 0 {
+                fire_max = (fire_max * mult / 100).max(1);
+            }
+            if fire_rolled > 0 {
+                fire_rolled = (fire_rolled * mult / 100).max(1);
+            }
             // `KNpc::CalcPoisonAttribDamage` (`0x08092bba`): synergy scales ONLY base `poisondamage_v` before mixing.
             if poison_base.0 > 0 {
                 poison_base.0 = (poison_base.0 * mult / 100).max(1);
@@ -1624,7 +1681,10 @@ impl SkillDef {
             eq_fire: weapon_fire,
             eq_light: weapon_light,
             fire_enh: attrs.get("fireenhance_p").map_or(0, |&(value, _, _)| value),
+            fire_min,
             fire_max,
+            fire_rolled,
+            fire_seed,
             ignore_def: attrs.get("ignoredefense_p").map(|(v1, _, _)| (*v1).clamp(0, 100)).unwrap_or(0),
             // Mirrors `jx_linux_y`: deadly strike only applies to physical/outer attacks.
             deadly_pct: if is_outer {
@@ -1647,6 +1707,8 @@ impl SkillDef {
             poison_base,
             poison_passive_add,
             poison_energy,
+            phys_base_in,
+            weapon_enh_pct,
             ..Default::default()
         };
         if has_poison {
@@ -3173,20 +3235,38 @@ impl CharacterStats {
         eval.stun_pct += eb.stun_pct.max(0);
         eval.knockback_pct += eb.knockback_pct.max(0);
         eval.fatally_strike_pct += eb.fatally_strike.max(0);
-        // `KNpc::CalcFireAttribDamage` (`0x08092c10`): `m_CurrentFireEnhance` boosts ONLY the
-        // skill's own `firedamage_v` `max` (`nValue[2]`), NOT `min`, `addfiremagic_v`, Energy,
-        // `addfiredamage_v`, or equipment fire damage.
+        // `KNpc::CalcFireAttribDamage` (`0x08092c10`): `m_CurrentFireEnhance` widens ONLY the
+        // skill's own `firedamage_v` `max` (`nValue[2]`) before rolling `[min, max)` in
+        // `KNpc::CalcDamage` (`0x0809e790`), NOT adding flat `fire_max * enh / 100` to every hit.
+        // Does NOT boost `addfiremagic_v`, Energy, `addfiredamage_v`, or equipment fire damage.
         let fire_enh = i64::from(eval.fire_enh)
             + i64::from(eb.fire_enhance)
             + self.aura_bonuses.iter().map(|(_, ab)| i64::from(ab.fire_enhance_p)).sum::<i64>();
         if fire_enh > 0 && eval.fire_max > 0 {
-            let bonus = i64::from(eval.fire_max).saturating_mul(fire_enh) / 100;
-            eval.elem_dmg = (i64::from(eval.elem_dmg).saturating_add(bonus))
+            let boosted_max = i64::from(eval.fire_max)
+                .saturating_add(i64::from(eval.fire_max).saturating_mul(fire_enh) / 100)
                 .min(i64::from(i32::MAX)) as i32;
+            let min = if eval.fire_min > 0 {
+                eval.fire_min.min(boosted_max)
+            } else {
+                eval.fire_rolled.min(boosted_max)
+            };
+            let new_roll = if boosted_max > min {
+                damage_roll(min, boosted_max, eval.fire_seed)
+            } else {
+                min
+            };
+            let delta = i64::from(new_roll) - i64::from(eval.fire_rolled);
+            eval.elem_dmg = i64::from(eval.elem_dmg)
+                .saturating_add(delta)
+                .clamp(0, i64::from(i32::MAX)) as i32;
             if eval.elem_channels.iter().any(|&v| v > 0) {
-                eval.elem_channels[2] = (i64::from(eval.elem_channels[2]).saturating_add(bonus))
-                    .min(i64::from(i32::MAX)) as i32;
+                eval.elem_channels[2] = i64::from(eval.elem_channels[2])
+                    .saturating_add(delta)
+                    .clamp(0, i64::from(i32::MAX)) as i32;
             }
+            eval.fire_rolled = new_roll;
+            eval.fire_max = boosted_max;
         }
         let eq_cold_enh: i32 = eb.cold_enhance.max(0);
         let total_cold_enh: i32 = (eq_cold_enh + eval.cold_enh).max(0);
