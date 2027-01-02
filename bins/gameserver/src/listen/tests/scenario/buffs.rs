@@ -366,7 +366,7 @@ fn scenario_ally_targeting_and_sect_buff_rules_306_320_335_338() {
         let dmg_of = |sc: &ScenarioWorld, acct: &str| {
             let accounts = sc.world.accounts.lock().unwrap();
             let st = &accounts[acct].role.as_ref().unwrap().stats;
-            (st.damage_min(), st.damage_max())
+            (st.display_damage_min(), st.display_damage_max())
         };
         let blade_before = dmg_of(&sc, "ally");
         let out_en = sc.exec("caster", &format!("cast 178 @{enemy_id}"));
@@ -421,16 +421,16 @@ fn scenario_ally_targeting_and_sect_buff_rules_306_320_335_338() {
             }
             r.stats.recalc_equip_bonuses(&sc.world.player_tables);
         });
-        let staff_before = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.damage_min();
+        let staff_before = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.display_damage_min();
         let out_124 = sc.exec("caster", "cast 124");
-        let staff_during = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.damage_min();
+        let staff_during = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.display_damage_min();
         sc.with_role_mut("caster", |r| {
             if let Some(w) = r.stats.equipped[2].as_mut() {
                 w.particular = 0; // Kiếm
             }
             r.stats.recalc_equip_bonuses(&sc.world.player_tables);
         });
-        let sword_124 = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.damage_min();
+        let sword_124 = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.display_damage_min();
         let saved_weapon = sc.world.accounts.lock().unwrap().get_mut("caster").unwrap().role.as_mut().unwrap().stats.equipped[2].take();
         sc.with_role_mut("caster", |r| r.stats.recalc_equip_bonuses(&sc.world.player_tables));
         let unarmed_124_pct = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.compute_equip_bonuses().dmg_pct;
@@ -478,9 +478,9 @@ fn scenario_ally_targeting_and_sect_buff_rules_306_320_335_338() {
         let s15 = sc.world.player_tables.skill_def(15).unwrap();
         let (b15_1, f15_1) = crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(&sc.world, s15, 1));
         let (b15_20, f15_20) = crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(&sc.world, s15, 20));
-        let dmg_before = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.damage_min();
+        let dmg_before = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.display_damage_min();
         let out_273 = sc.exec("caster", "cast 273");
-        let dmg_during = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.damage_min();
+        let dmg_during = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.display_damage_min();
         sc.with_role_mut("caster", |r| {
             for s in &mut r.stats.skill_states {
                 s.remaining_frames = 1;
@@ -488,7 +488,7 @@ fn scenario_ally_targeting_and_sect_buff_rules_306_320_335_338() {
             r.stats.tick_skill_states();
             r.stats.recalc_equip_bonuses(&sc.world.player_tables);
         });
-        let dmg_after = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.damage_min();
+        let dmg_after = sc.world.accounts.lock().unwrap()["caster"].role.as_ref().unwrap().stats.display_damage_min();
         let ok_sl = b15_1.ar_pct == 28
             && b15_1.add_def == 25
             && f15_1 == 18 * 120
@@ -625,6 +625,314 @@ fn scenario_special_skills_phi_toc_phao_hoa_rose() {
         "251.mk=0, 688.mk=4",
         format!("251.mk={}, 688.mk={}", s251.missle_move_kind, s688.missle_move_kind),
         s251.missle_move_kind == 0 && s688.missle_move_kind == 4,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_addphysicsdamage_p_linear_get_weapon_enhance_crit02() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "CRIT-02: addphysicsdamage_p (attr 126 & buff 16/124/178/273) cộng tuyến tính GetWeaponEnhance (#780)",
+    );
+
+    // 1. Cái Bang 124 (Đả Cẩu Trận, param3=2 bổng) + 359 (Thiên Hạ Vô Cẩu) + weapon attr 126 (+100%):
+    //    must add linearly to `base * GetWeaponEnhance() / 100`, NEVER compounding into `damage_min()`.
+    sc.spawn_player(PlayerCfg {
+        faction: "丐帮",
+        series: 3,
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 10_000,
+        mana: 10_000,
+        skills: vec![(124, 20), (359, 20), (125, 20), (119, 20)],
+        ..PlayerCfg::new("gb", "CaiBangCrit02")
+    });
+    sc.with_role_mut("gb", |r| {
+        r.stats.strength = 100; // Str/5 = 20
+        r.stats.equipped[2] = Some(crate::item::ItemInstance {
+            uid: 7001,
+            detail: 0,
+            particular: 2, // staff
+            min_dmg: 80,
+            max_dmg: 80,
+            durability: 100,
+            max_durability: 100,
+            gold_id: 1,
+            gold_set_id: 1,
+            gold_set_total: 1,
+            magic: vec![jx_item::MagicLine { attr_id: 126, val: 100, param3: 6 }],
+            ..Default::default()
+        });
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+    });
+    let (gb_base_no_buff, gb_phys_126_only) = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["gb"].role.as_ref().unwrap().stats;
+        let s359 = sc.world.player_tables.skill_def(359);
+        let base = st.damage_min();
+        let ev = st.eval_skill_hit(&root, &sc.world.player_tables, s359, 359, base, 20, 0);
+        (base, ev.phys_dmg)
+    };
+    let out_124 = sc.exec("gb", "cast 124");
+    let b124_val = {
+        let s124 = sc.world.player_tables.skill_def(124).unwrap();
+        crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(&sc.world, s124, 20))
+            .0
+            .add_physics_dmg_p
+    };
+    let (gb_base_with_124, gb_pct_124, gb_phys_with_124) = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["gb"].role.as_ref().unwrap().stats;
+        let s359 = sc.world.player_tables.skill_def(359);
+        let base = st.damage_min();
+        let ev = st.eval_skill_hit(&root, &sc.world.player_tables, s359, 359, base, 20, 0);
+        (base, st.compute_equip_bonuses().dmg_pct, ev.phys_dmg)
+    };
+    let want_gb_delta = (gb_base_no_buff * b124_val) / 100;
+    let actual_gb_delta = gb_phys_with_124 - gb_phys_126_only;
+    let ok_gb = !out_124.contains("fail ")
+        && gb_base_no_buff == 100
+        && gb_base_with_124 == 100
+        && gb_pct_124 == 100 + b124_val
+        && actual_gb_delta == want_gb_delta;
+    report.record(
+        "Cái Bang 124 + vũ khí attr 126 (+100%) trên 359: cộng tuyến tính sau synergy",
+        format!("base=100, dmg_pct={}, delta_phys={want_gb_delta}", 100 + b124_val),
+        format!(
+            "base={gb_base_no_buff}->{gb_base_with_124}, dmg_pct={gb_pct_124}, phys={gb_phys_126_only}->{gb_phys_with_124} (delta={actual_gb_delta})"
+        ),
+        ok_gb,
+        out_124,
+    );
+
+    // 2. Côn Lôn 178 (Nhất Khí Tam Thanh, param3=1 đao) + 372 (Ngạo Tuyết Tiêu Phong):
+    //    linear boost on blade, zero on sword.
+    sc.spawn_player(PlayerCfg {
+        faction: "昆仑派",
+        series: 4,
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 10_000,
+        mana: 10_000,
+        skills: vec![(178, 20), (372, 20), (169, 20), (176, 20)],
+        ..PlayerCfg::new("kl", "ConLonCrit02")
+    });
+    sc.with_role_mut("kl", |r| {
+        r.stats.strength = 100; // Str/5 = 20
+        r.stats.equipped[2] = Some(crate::item::ItemInstance {
+            uid: 7002,
+            detail: 0,
+            particular: 1, // blade
+            min_dmg: 80,
+            max_dmg: 80,
+            durability: 100,
+            max_durability: 100,
+            ..Default::default()
+        });
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+    });
+    let kl_before = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["kl"].role.as_ref().unwrap().stats;
+        let s372 = sc.world.player_tables.skill_def(372);
+        st.eval_skill_hit(&root, &sc.world.player_tables, s372, 372, st.damage_min(), 20, 0).phys_dmg
+    };
+    let out_178 = sc.exec("kl", "cast 178");
+    let b178_val = {
+        let s178 = sc.world.player_tables.skill_def(178).unwrap();
+        crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(&sc.world, s178, 20))
+            .0
+            .add_physics_dmg_p
+    };
+    let (kl_base, kl_blade_after) = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["kl"].role.as_ref().unwrap().stats;
+        let s372 = sc.world.player_tables.skill_def(372);
+        let base = st.damage_min();
+        let ev = st.eval_skill_hit(&root, &sc.world.player_tables, s372, 372, base, 20, 0);
+        (base, ev.phys_dmg)
+    };
+    sc.with_role_mut("kl", |r| {
+        r.stats.equipped[2].as_mut().unwrap().particular = 0; // switch to sword
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+    });
+    let kl_sword_after = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["kl"].role.as_ref().unwrap().stats;
+        let s372 = sc.world.player_tables.skill_def(372);
+        st.eval_skill_hit(&root, &sc.world.player_tables, s372, 372, st.damage_min(), 20, 0).phys_dmg
+    };
+    let want_kl_delta = (kl_base * b178_val) / 100;
+    let ok_kl = !out_178.contains("fail ")
+        && kl_base == 100
+        && (kl_blade_after - kl_before) == want_kl_delta
+        && kl_sword_after == kl_before;
+    report.record(
+        "Côn Lôn 178 trên 372: cầm đao cộng tuyến tính, đổi kiếm không nhận thưởng",
+        format!("base=100, delta_blade={want_kl_delta}, sword=={kl_before}"),
+        format!("base={kl_base}, blade={kl_before}->{kl_blade_after}, sword={kl_sword_after}"),
+        ok_kl,
+        out_178,
+    );
+
+    // 3. Thiếu Lâm 273 (Như Lai Thiên Diệp) & 16 (La Hán Trận, param3=6) khi TAY KHÔNG (318 Đạt Ma Độ Giang)
+    //    và khi cầm Côn (319 Hoành Tảo Lục Hợp): tay không phải nhận đủ Str/5 * pct / 100 (không còn +0),
+    //    còn cầm côn cộng tuyến tính (không nhân chồng 3-4x).
+    sc.spawn_player(PlayerCfg {
+        faction: "少林派",
+        series: 0,
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 10_000,
+        mana: 10_000,
+        skills: vec![(16, 20), (273, 30), (318, 20), (319, 20), (14, 20), (11, 20)],
+        ..PlayerCfg::new("sl", "ThieuLamCrit02")
+    });
+    sc.with_role_mut("sl", |r| {
+        r.stats.strength = 200; // Str/5 = 40
+        r.stats.dexterity = 500;
+        r.stats.equipped[2] = None; // unarmed
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+    });
+    let sl_unarmed_before = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["sl"].role.as_ref().unwrap().stats;
+        let s318 = sc.world.player_tables.skill_def(318);
+        st.eval_skill_hit(&root, &sc.world.player_tables, s318, 318, st.damage_min(), 20, 0).phys_dmg
+    };
+    let out_273 = sc.exec("sl", "cast 273");
+    let b273_val = {
+        let s273 = sc.world.player_tables.skill_def(273).unwrap();
+        crate::aura::extract_timed_bonus_from_attrs(&skill_attribs(&sc.world, s273, 30))
+            .0
+            .add_physics_dmg_p
+    };
+    let (sl_unarmed_base, sl_unarmed_after_273) = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["sl"].role.as_ref().unwrap().stats;
+        let s318 = sc.world.player_tables.skill_def(318);
+        let base = st.damage_min();
+        let ev = st.eval_skill_hit(&root, &sc.world.player_tables, s318, 318, base, 20, 0);
+        (base, ev.phys_dmg)
+    };
+    let want_sl_unarmed_delta = (sl_unarmed_base * b273_val) / 100;
+    let ok_sl_unarmed = !out_273.contains("fail ")
+        && sl_unarmed_base == 40
+        && want_sl_unarmed_delta > 0
+        && (sl_unarmed_after_273 - sl_unarmed_before) == want_sl_unarmed_delta;
+    report.record(
+        "Thiếu Lâm 273 khi tay không (318 Đạt Ma Độ Giang): nhận đủ Str/5 * addphysicsdamage_p / 100",
+        format!("base=40, delta_phys={want_sl_unarmed_delta} (>0)"),
+        format!(
+            "base={sl_unarmed_base}, phys={sl_unarmed_before}->{sl_unarmed_after_273} (delta={})",
+            sl_unarmed_after_273 - sl_unarmed_before
+        ),
+        ok_sl_unarmed,
+        out_273,
+    );
+
+    // 4. Thiếu Lâm 273 khi cầm Côn (319 Hoành Tảo Lục Hợp): cộng tuyến tính, không nhân chồng.
+    sc.with_role_mut("sl", |r| {
+        r.stats.skill_states.clear();
+        r.stats.aura_bonuses.clear();
+        r.stats.equipped[2] = Some(crate::item::ItemInstance {
+            uid: 7003,
+            detail: 0,
+            particular: 2, // staff
+            min_dmg: 60,
+            max_dmg: 60,
+            durability: 100,
+            max_durability: 100,
+            ..Default::default()
+        });
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+        r.reset_action_timers();
+    });
+    let sl_staff_before = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["sl"].role.as_ref().unwrap().stats;
+        let s319 = sc.world.player_tables.skill_def(319);
+        st.eval_skill_hit(&root, &sc.world.player_tables, s319, 319, st.damage_min(), 20, 0).phys_dmg
+    };
+    let out_273_staff = sc.exec("sl", "cast 273");
+    let (sl_staff_base, sl_staff_after) = {
+        let root = sc.world.root.lock().unwrap();
+        let acc = sc.world.accounts.lock().unwrap();
+        let st = &acc["sl"].role.as_ref().unwrap().stats;
+        let s319 = sc.world.player_tables.skill_def(319);
+        let base = st.damage_min();
+        let ev = st.eval_skill_hit(&root, &sc.world.player_tables, s319, 319, base, 20, 0);
+        (base, ev.phys_dmg)
+    };
+    let want_sl_staff_delta = (sl_staff_base * b273_val) / 100;
+    let ok_sl_staff = !out_273_staff.contains("fail ")
+        && sl_staff_base == 100
+        && (sl_staff_after - sl_staff_before) == want_sl_staff_delta;
+    report.record(
+        "Thiếu Lâm 273 khi cầm côn (319 Hoành Tảo Lục Hợp): cộng tuyến tính, không nhân chồng",
+        format!("base=100, delta_phys={want_sl_staff_delta}"),
+        format!(
+            "base={sl_staff_base}, phys={sl_staff_before}->{sl_staff_after} (delta={})",
+            sl_staff_after - sl_staff_before
+        ),
+        ok_sl_staff,
+        out_273_staff,
+    );
+
+    // 5. Live PvE dummy check: unarmed Thiếu Lâm 14 (Hàng Long Bất Vũ) deals higher actual damage with 273 active.
+    let dummy_a = sc.spawn_dummy(DummyCfg { def: 0, ..DummyCfg::new(9511, 1032, 1000, 50_000) });
+    let dummy_b = sc.spawn_dummy(DummyCfg { def: 0, ..DummyCfg::new(9512, 2032, 1000, 50_000) });
+    sc.with_role_mut("sl", |r| {
+        r.stats.skill_states.clear();
+        r.stats.aura_bonuses.clear();
+        r.stats.equipped[2] = None;
+        r.x = 1000;
+        r.y = 1000;
+        r.stats.mana = 10_000;
+        r.stats.recalc_equip_bonuses(&sc.world.player_tables);
+        r.reset_action_timers();
+    });
+    let _ = sc.exec("sl", "cast 14 1032 1000");
+    sc.tick(35);
+    let lost_no_buff = 50_000 - sc.dummy_hp(dummy_a);
+
+    sc.with_role_mut("sl", |r| {
+        r.x = 2000;
+        r.y = 1000;
+        r.stats.mana = 10_000;
+        r.reset_action_timers();
+    });
+    let _ = sc.exec("sl", "cast 273");
+    sc.with_role_mut("sl", |r| r.reset_action_timers());
+    let _ = sc.exec("sl", "cast 14 2032 1000");
+    sc.tick(35);
+    let lost_with_273 = 50_000 - sc.dummy_hp(dummy_b);
+    report.record(
+        "PvE thực chiến: tay không dùng 14 + buff 273 gây sát thương cao hơn rõ rệt",
+        "lost_with_273 > lost_no_buff > 0",
+        format!("no_buff={lost_no_buff}, with_273={lost_with_273}"),
+        lost_no_buff > 0 && lost_with_273 > lost_no_buff,
         String::new(),
     );
 

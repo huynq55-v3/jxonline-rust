@@ -1269,10 +1269,65 @@ impl SkillDef {
         weapon_code: Option<i32>,
         seed: u64,
     ) -> EvaluatedSkillDamage {
+        Self::evaluate_skill_damage_with_passives_weapon_and_enhance(
+            root,
+            tables,
+            learned_skills,
+            sdef,
+            skill_id,
+            base_dmg,
+            skill_lv,
+            energy,
+            weapon_code,
+            0,
+            seed,
+        )
+    }
+
+    /// Like [`Self::evaluate_skill_damage_with_passives_and_weapon`], also folding
+    /// `extra_weapon_pct` (`addphysicsdamage_p` from equipment attr 126 and active buffs/auras)
+    /// into `KPlayer::GetWeaponEnhance()` (`0x080c3bb0`) so it is added linearly AFTER
+    /// `physicsenhance_p` and `synergy_pct` in `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_skill_damage_with_passives_weapon_and_enhance<S: ScriptSource + ?Sized>(
+        root: &S,
+        tables: Option<&PlayerTables>,
+        learned_skills: &[PlayerSkill],
+        sdef: Option<&SkillDef>,
+        skill_id: u16,
+        base_dmg: i32,
+        skill_lv: i32,
+        energy: i32,
+        weapon_code: Option<i32>,
+        extra_weapon_pct: i32,
+        seed: u64,
+    ) -> EvaluatedSkillDamage {
         let lv = skill_lv.max(1);
         if CharacterStats::is_basic_attack(skill_id) {
+            let mut physical = PhysicalSkillDamage {
+                weapon_percent: extra_weapon_pct,
+                ..Default::default()
+            };
+            if let Some(tbl) = tables {
+                for sk in learned_skills {
+                    if sk.id == skill_id || sk.level <= 0 {
+                        continue;
+                    }
+                    if let Some(pdef) = tbl.skill_def(sk.id).filter(|p| p.skill_style == 3) {
+                        let pordered = eval_skill_script_attribs_ordered(
+                            root,
+                            &pdef.lvl_set_script,
+                            &pdef.lvl_settings,
+                            sk.level,
+                        );
+                        physical.add_source(&pordered, weapon_code);
+                    }
+                }
+            }
+            let base = base_dmg.max(1);
+            let phys_dmg = (base + (base * physical.weapon_percent) / 100).max(1);
             return EvaluatedSkillDamage {
-                phys_dmg: base_dmg.max(1),
+                phys_dmg,
                 elem_dmg: 0,
                 elem: None,
                 is_outer: true,
@@ -1296,7 +1351,10 @@ impl SkillDef {
         }
 
         let ordered_attrs = eval_skill_script_attribs_ordered(root, &d.lvl_set_script, &d.lvl_settings, lv);
-        let mut physical = PhysicalSkillDamage::default();
+        let mut physical = PhysicalSkillDamage {
+            weapon_percent: extra_weapon_pct,
+            ..Default::default()
+        };
         physical.add_source(&ordered_attrs, weapon_code);
         let mut attrs: HashMap<String, (i32, i32, i32)> = ordered_attrs.into_iter().collect();
         let ar_pct = attrs.get("attackrating_p").map(|(v1, _, _)| *v1).unwrap_or(0);
@@ -2809,8 +2867,9 @@ impl CharacterStats {
             }
             let Some(item) = item_opt else { continue };
             let active = self.equip_active_count_with_mask(slot, &mask) as usize;
-            b.base_min_dmg += item.min_dmg;
-            b.base_max_dmg += item.max_dmg.max(item.min_dmg);
+            let mut item_min_dmg = item.min_dmg;
+            let mut item_max_dmg = item.max_dmg.max(item.min_dmg);
+            let mut item_weapon_enh_p = 0i32;
             b.base_defense += item.defense;
             b.ar_pct += item.attack_rating_pct;
             for (idx, line) in item.magic.iter().enumerate() {
@@ -2820,6 +2879,10 @@ impl CharacterStats {
                     continue;
                 }
                 match line.attr_id {
+                    // `KItemList::GetWeaponDamage` (`0x08077d70`): weapon base min/max + attr 28/29 scaled by attr 40.
+                    28 if slot == 2 => item_min_dmg += line.val,
+                    29 if slot == 2 => item_max_dmg += line.val,
+                    40 if slot == 2 => item_weapon_enh_p += line.val,
                     56 | 166 => b.ar += line.val,
                     57 | 167 => b.ar_pct += line.val,
                     58 => b.ignore_def += line.val,
@@ -2931,6 +2994,13 @@ impl CharacterStats {
                     _ => {}
                 }
             }
+            if slot == 2 && item_weapon_enh_p != 0 {
+                b.base_min_dmg += (item_min_dmg * (100 + item_weapon_enh_p)) / 100;
+                b.base_max_dmg += (item_max_dmg * (100 + item_weapon_enh_p)) / 100;
+            } else {
+                b.base_min_dmg += item_min_dmg;
+                b.base_max_dmg += item_max_dmg;
+            }
         }
         for ab in self.state_bonuses() {
             b.hit_recover += ab.hit_recover;
@@ -2975,18 +3045,20 @@ impl CharacterStats {
                 .is_some_and(|w| !w.is_broken() && w.detail == 1)
     }
 
+    /// Base physical damage (`KPlayer::SetNpcPhysicsDamage` `0x080c38a0` +
+    /// `KItemList::GetWeaponDamage` `0x08077d70` + `m_CurrentAddPhysicsDamage`):
+    /// `scaling_stat / 5 + weapon_dmg + flat_dmg` (ranged uses `Dex / 5`, melee/unarmed `Str / 5`).
+    /// Does NOT multiply by `eb.dmg_pct` (`addphysicsdamage_p` / attr 126), which is added linearly
+    /// AFTER `physicsenhance_p` and `synergy_pct` via `KPlayer::GetWeaponEnhance` (`0x080c3bb0`)
+    /// inside `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`).
     pub fn damage_min(&self) -> i32 {
         let eb = self.compute_equip_bonuses();
-        // Mirrors `KPlayer::SetNpcPhysicsDamage` (`0x080c38a0`) + `KItemList::GetWeaponDamage` (`0x08077d70`):
-        // ranged weapons add `m_nCurDexterity / 5`, melee & unarmed add `m_nCurStrength / 5` (no `+ 1`).
-        // Percent scaling truncates toward zero (`/ 100`, no `+ 50`).
         let scaling_stat = if self.has_ranged_weapon() {
             self.dexterity + eb.dex_b
         } else {
             self.strength + eb.str_b
         };
-        let eq = ((eb.base_min_dmg + eb.flat_dmg) * (100 + eb.dmg_pct)) / 100;
-        scaling_stat / 5 + eq
+        scaling_stat / 5 + eb.base_min_dmg + eb.flat_dmg
     }
 
     pub fn damage_max(&self) -> i32 {
@@ -2996,8 +3068,31 @@ impl CharacterStats {
         } else {
             self.strength + eb.str_b
         };
-        let eq = ((eb.base_max_dmg + eb.flat_dmg) * (100 + eb.dmg_pct)) / 100;
-        scaling_stat / 5 + eq
+        scaling_stat / 5 + eb.base_max_dmg + eb.flat_dmg
+    }
+
+    /// Character-sheet (F3) basic-attack damage min/max, applying `eb.dmg_pct`
+    /// (`addphysicsdamage_p` from equipment attr 126 and active buffs/auras) linearly to the
+    /// full base physical damage (`scaling_stat / 5 + weapon + flat_dmg`) per
+    /// `KNpc::CalcPhysicsAttribDamage` (`0x080925f0`).
+    pub fn display_damage_min(&self) -> i32 {
+        let eb = self.compute_equip_bonuses();
+        let base = self.damage_min();
+        if eb.dmg_pct == 0 {
+            base
+        } else {
+            (base + (base * eb.dmg_pct) / 100).max(1)
+        }
+    }
+
+    pub fn display_damage_max(&self) -> i32 {
+        let eb = self.compute_equip_bonuses();
+        let base = self.damage_max();
+        if eb.dmg_pct == 0 {
+            base
+        } else {
+            (base + (base * eb.dmg_pct) / 100).max(1)
+        }
     }
 
     /// Mirrors `KPlayer::GetEngergyDamage` (`0x080bf2a0`): returns `m_nCurEngergy`
@@ -3009,7 +3104,8 @@ impl CharacterStats {
 
     /// Single entry point for evaluating a player's skill hit damage before resistance mitigation:
     /// combines `eval_energy()` (base + `eb.eng_b`), `equipped_weapon_code()`,
-    /// `skills_with_equip_bonus()`, passive/synergy aggregation, and `snapshot_equip_elem_damage()`.
+    /// `skills_with_equip_bonus()`, passive/synergy aggregation, `eb.dmg_pct`
+    /// (`KPlayer::GetWeaponEnhance` `0x080c3bb0`), and `snapshot_equip_elem_damage()`.
     #[allow(clippy::too_many_arguments)]
     pub fn eval_skill_hit<S: ScriptSource + ?Sized>(
         &self,
@@ -3022,7 +3118,8 @@ impl CharacterStats {
         seed: u64,
     ) -> EvaluatedSkillDamage {
         let boosted = self.skills_with_equip_bonus(tables);
-        let mut ev = SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+        let eb = self.compute_equip_bonuses();
+        let mut ev = SkillDef::evaluate_skill_damage_with_passives_weapon_and_enhance(
             root,
             Some(tables),
             &boosted,
@@ -3032,9 +3129,10 @@ impl CharacterStats {
             skill_lv,
             self.eval_energy(),
             Some(self.equipped_weapon_code()),
+            eb.dmg_pct,
             seed,
         );
-        self.snapshot_equip_elem_damage(&mut ev);
+        self.snapshot_equip_elem_damage_with_bonuses(&eb, &mut ev);
         ev
     }
 
@@ -3042,6 +3140,10 @@ impl CharacterStats {
     /// is snapshotted into the missile at cast time, and only for physical (outer) skills.
     pub fn snapshot_equip_elem_damage(&self, eval: &mut EvaluatedSkillDamage) {
         let eb = self.compute_equip_bonuses();
+        self.snapshot_equip_elem_damage_with_bonuses(&eb, eval);
+    }
+
+    fn snapshot_equip_elem_damage_with_bonuses(&self, eb: &EquipBonuses, eval: &mut EvaluatedSkillDamage) {
         // `magic_ignoredefense_p` (58): equipment stacks with skill ignore-defense %, clamped 0..=100.
         eval.ignore_def = (eval.ignore_def + eb.ignore_def).clamp(0, 100);
         // `magic_poisonenhance_p` (164 + passive Ngũ Độc Kỳ Kinh): shorten the base poison interval
@@ -5054,8 +5156,8 @@ impl CharacterStats {
             tables.cast_frame,
             eb.attack_speed,
             eb.cast_speed,
-            self.damage_min(),
-            self.damage_max(),
+            self.display_damage_min(),
+            self.display_damage_max(),
             self.attack_rating(),
             self.defense(),
             rphy,
@@ -5284,6 +5386,104 @@ end
 
         let plain = sample_skill(359);
         assert_eq!(plain.skill_exp_award_at_level(&scripts, 1), (359, 1));
+    }
+
+    #[test]
+    fn addphysicsdamage_p_adds_linearly_after_synergy_and_applies_when_unarmed() {
+        let mut scripts = HashMap::new();
+        scripts.insert(
+            "skills/phys.lua".to_string(),
+            r#"
+function GetSkillLevelData(setting, data, level)
+    if data == "main" and setting == "physicsenhance_p" then
+        return "200,0,0"
+    elseif data == "syn" and setting == "addskilldamage1" then
+        return "901,0,50"
+    elseif data == "pas" and setting == "addphysicsdamage_p" then
+        return "100,0,6"
+    end
+    return "0,0,0"
+end
+"#
+            .to_string(),
+        );
+        let mut tables = PlayerTables::default();
+        let mut s_main = sample_skill(901);
+        s_main.is_physical = true;
+        s_main.lvl_set_script = r"\skills\phys.lua".into();
+        s_main.lvl_settings = vec![("physicsenhance_p".into(), "main".into())];
+        tables.skills.insert(901, s_main.clone());
+
+        let mut s_syn = sample_skill(902);
+        s_syn.skill_style = 0;
+        s_syn.lvl_set_script = r"\skills\phys.lua".into();
+        s_syn.lvl_settings = vec![("addskilldamage1".into(), "syn".into())];
+        tables.skills.insert(902, s_syn);
+
+        let mut s_pas = sample_skill(903);
+        s_pas.skill_style = 3;
+        s_pas.lvl_set_script = r"\skills\phys.lua".into();
+        s_pas.lvl_settings = vec![("addphysicsdamage_p".into(), "pas".into())];
+        tables.skills.insert(903, s_pas);
+
+        let mut stats = CharacterStats::new_for_series(0, 0, &tables);
+        stats.strength = 100; // Str / 5 = 20
+        stats.skills = vec![
+            PlayerSkill { id: 901, level: 1, exp: 0 },
+            PlayerSkill { id: 902, level: 1, exp: 0 },
+            PlayerSkill { id: 903, level: 1, exp: 0 },
+        ];
+
+        // 1. Unarmed with active buff addphysicsdamage_p (+150%, param3=6):
+        //    base = 20 (Str/5), NOT 0; damage_min stays unscaled base 20.
+        //    outer = 20 * (100+200)/100 = 60; synergy +50% -> 90;
+        //    GetWeaponEnhance = passive(100) + buff(150) = 250 -> +20*250/100 = +50 -> 140.
+        stats.set_aura_bonus(
+            273,
+            AuraStateBonus {
+                add_physics_dmg_p: 150,
+                add_physics_dmg_weapon: 6,
+                ..Default::default()
+            },
+        );
+        assert_eq!(stats.damage_min(), 20);
+        assert_eq!(stats.display_damage_min(), 20 + 20 * 150 / 100);
+        let ev_unarmed = stats.eval_skill_hit(&scripts, &tables, Some(&s_main), 901, stats.damage_min(), 1, 0);
+        assert_eq!(ev_unarmed.phys_dmg, 140);
+
+        // 2. Armed weapon (min=max=80, attr 121 +20, attr 126 +100%):
+        //    base = 20 + 80 + 20 = 120 (NOT multiplied by attr 126 or buff!)
+        //    outer = 120 * 300/100 = 360; synergy +50% -> 540;
+        //    GetWeaponEnhance = passive(100) + attr126(100) + buff(150) = 350 -> +120*350/100 = +420 -> 960.
+        let mut weapon = ItemInstance::default();
+        weapon.uid = 10;
+        weapon.detail = 0;
+        weapon.particular = 2;
+        weapon.min_dmg = 80;
+        weapon.max_dmg = 80;
+        weapon.durability = 100;
+        weapon.max_durability = 100;
+        weapon.gold_id = 1;
+        weapon.gold_set_id = 1;
+        weapon.gold_set_total = 1;
+        weapon.magic = vec![
+            jx_item::MagicLine { attr_id: 121, val: 20, param3: 0 },
+            jx_item::MagicLine { attr_id: 126, val: 100, param3: 6 },
+        ];
+        stats.equipped[2] = Some(weapon);
+        assert_eq!(stats.damage_min(), 120);
+        assert_eq!(stats.damage_max(), 120);
+        let ev_armed = stats.eval_skill_hit(&scripts, &tables, Some(&s_main), 901, stats.damage_min(), 1, 0);
+        assert_eq!(ev_armed.phys_dmg, 960);
+
+        // 3. Weapon attr 40 (weapondamageenhance_p = +50%) scales weapon base (80 -> 120),
+        //    NOT Str/5 or attr 121: base = 20 + 120 + 20 = 160.
+        stats.equipped[2].as_mut().unwrap().magic.push(jx_item::MagicLine {
+            attr_id: 40,
+            val: 50,
+            param3: 0,
+        });
+        assert_eq!(stats.damage_min(), 160);
     }
 
 }

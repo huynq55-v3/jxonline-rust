@@ -4124,9 +4124,17 @@ end
             w.gold_set_id = 1;
             w.gold_set_total = 1;
         }
-        assert_eq!(st.damage_min(), 5 + 14);
-        // (17 + 2) * 115 / 100 = 2185 / 100 = 21 (trunc, NOT 22)
-        assert_eq!(st.damage_max(), 5 + 21);
+        // `KItemList::GetWeaponDamage` (`0x08077d70`) + `KPlayer::SetNpcPhysicsDamage` (`0x080c38a0`):
+        // `damage_min/max` hold `Str/5 + weapon_dmg + attr_121` WITHOUT multiplying by attr 126 (`addphysicsdamage_p`).
+        assert_eq!(st.damage_min(), 5 + 11 + 2);
+        assert_eq!(st.damage_max(), 5 + 17 + 2);
+        // `addphysicsdamage_p` (attr 126, val=15) applies linearly to the full base (including Str/5),
+        // truncating toward zero: 18 + (18 * 15) / 100 = 20, 24 + (24 * 15) / 100 = 27.
+        assert_eq!(st.compute_equip_bonuses().dmg_pct, 15);
+        assert_eq!(st.display_damage_min(), 18 + (18 * 15) / 100);
+        assert_eq!(st.display_damage_max(), 24 + (24 * 15) / 100);
+        let basic_ev = st.eval_skill_hit(&root, &tables, None, 53, st.damage_min(), 1, 0);
+        assert_eq!(basic_ev.phys_dmg, 20);
         // AR = (52 + 13) * 125 / 100 = 8125 / 100 = 81
         assert_eq!(st.attack_rating(), 81);
 
