@@ -98,6 +98,249 @@ impl DatauTables {
     }
 }
 
+fn cheapest_datau_shop_price(
+    catalog: &crate::item::ItemCatalog,
+    genre: u8,
+    detail: u16,
+    particular: u16,
+    level: Option<i32>,
+    series: Option<u8>,
+) -> i32 {
+    let mut all: Vec<usize> = catalog.shops.values().flatten().copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    all.into_iter()
+        .filter_map(|g| {
+            let spec = catalog.good_spec(g).filter(|s| s.coin_price <= 0)?;
+            if (spec.genre, spec.detail, spec.particular) != (genre, detail, particular) {
+                return None;
+            }
+            let (item, price) = catalog.make_good_instance(g, 0)?;
+            if level.is_some_and(|l| l != item.level) || series.is_some_and(|s| s != item.series) {
+                return None;
+            }
+            (price > 0).then_some(price)
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+/// Format the machine-readable `datau_task` protocol line for all 6 Dã Tẩu tasklink types:
+/// `datau_task <kind>|<row>|<daily_done>|<cur>|<need>|<target_map>|<genre>|<detail>|<particular>|<level>|<series>|<magic_id>|<magic_min>|<magic_max>|<price>|<ready>|<summary>\n`
+fn format_datau_task_line(
+    datau_tables: &DatauTables,
+    world_names: Option<&HashMap<i32, String>>,
+    stats: &CharacterStats,
+    tables: &crate::player::PlayerTables,
+    item_catalog: &crate::item::ItemCatalog,
+) -> String {
+    let sanitize = |s: &str| s.replace(['\r', '\n', '|'], " ");
+    let task = |id: i32| stats.tasks.get(&id).copied().unwrap_or(0);
+    let daily_done = crate::module::activity_guide::datau_daily_done(&stats.tasks);
+    let course = task(1028);
+    if course != 1 {
+        return format!("datau_task 0|0|{daily_done}|0|0|0|-1|-1|-1|-1|-1|0|0|0|0|0|\n");
+    }
+
+    let kind = task(1021);
+    let row = task(1030);
+    let tab = datau_tables.by_kind(kind);
+
+    let mut cur = 0i32;
+    let mut need = 0i32;
+    let mut target_map = 0i32;
+    let mut genre = -1i32;
+    let mut detail = -1i32;
+    let mut particular = -1i32;
+    let mut level = -1i32;
+    let mut series = -1i32;
+    let mut magic_id = 0i32;
+    let mut magic_min = 0i32;
+    let mut magic_max = 0i32;
+    let mut price = 0i32;
+    let mut ready = false;
+    let summary: String;
+
+    match kind {
+        1 => {
+            let shop = tab
+                .and_then(|t| t.cell(row, "TaskInfo"))
+                .unwrap_or("Tiệm thành thị");
+            let item = tab
+                .and_then(|t| t.cell(row, "TaskInfo1"))
+                .unwrap_or("vật phẩm yêu cầu");
+            target_map = QuestGuideIndex::infer_buygoods_city_world(shop).unwrap_or(53);
+            if let Some(t) = tab {
+                genre = t.number(row, "Genre").unwrap_or(-1);
+                detail = t.number(row, "Detail").unwrap_or(-1);
+                particular = t.number(row, "Particular").unwrap_or(-1);
+                level = t.number(row, "Level").unwrap_or(-1);
+                series = t.number(row, "GoodsFive").unwrap_or(-1);
+                if genre >= 0 && detail >= 0 && particular >= 0 {
+                    price = cheapest_datau_shop_price(
+                        item_catalog,
+                        genre as u8,
+                        detail as u16,
+                        particular as u16,
+                        (level >= 0).then_some(level),
+                        (series >= 0).then_some(series as u8),
+                    );
+                }
+                ready = QuestGuideIndex::bag_matches_datau_item(stats, 1, t, row);
+            }
+            need = 1;
+            cur = i32::from(ready);
+            summary = format!("Mua {item} tại {shop}");
+        }
+        2 => {
+            let item = tab
+                .and_then(|t| t.cell(row, "TaskInfo"))
+                .unwrap_or("vật phẩm yêu cầu");
+            if let Some(t) = tab {
+                genre = t.number(row, "Genre").unwrap_or(-1);
+                detail = t.number(row, "Detail").unwrap_or(-1);
+                particular = t.number(row, "Particular").unwrap_or(-1);
+                level = t.number(row, "Level").unwrap_or(-1);
+                series = t.number(row, "GoodsFive").unwrap_or(-1);
+                if let Some(mid) = t.number(row, "MagicEnName") {
+                    magic_id = mid;
+                    magic_min = t.number(row, "MinValue").unwrap_or(0);
+                    magic_max = t.number(row, "MaxValue").unwrap_or(0);
+                } else if genre >= 0 && detail >= 0 && particular >= 0 {
+                    price = cheapest_datau_shop_price(
+                        item_catalog,
+                        genre as u8,
+                        detail as u16,
+                        particular as u16,
+                        (level >= 0).then_some(level),
+                        (series >= 0).then_some(series as u8),
+                    );
+                }
+                ready = QuestGuideIndex::bag_matches_datau_item(stats, 2, t, row);
+            }
+            need = 1;
+            cur = i32::from(ready);
+            summary = format!("Tìm vật phẩm: {item}");
+        }
+        3 => {
+            let magic = tab
+                .and_then(|t| t.cell(row, "MagicCnName"))
+                .unwrap_or("thuộc tính yêu cầu");
+            if let Some(t) = tab {
+                magic_id = t.number(row, "MagicEnName").unwrap_or(0);
+                magic_min = t.number(row, "MinValue").unwrap_or(0);
+                magic_max = t.number(row, "MaxValue").unwrap_or(0);
+                ready = QuestGuideIndex::bag_matches_datau_item(stats, 3, t, row);
+            }
+            need = 1;
+            cur = i32::from(ready);
+            summary = format!("Cho xem: {magic} ({magic_min}-{magic_max})");
+        }
+        4 => {
+            target_map = {
+                let v = task(1031);
+                if v > 0 {
+                    v
+                } else {
+                    tab.and_then(|t| t.number(row, "MapID")).unwrap_or(0)
+                }
+            };
+            let packed_map = task(1032) as u32;
+            let map_type = {
+                let v = (packed_map & 0xFF) as i32;
+                if v > 0 {
+                    v
+                } else {
+                    tab.and_then(|t| t.number(row, "MapType")).unwrap_or(1)
+                }
+            };
+            need = {
+                let v = ((packed_map >> 8) & 0xFF) as i32;
+                if v > 0 {
+                    v
+                } else {
+                    tab.and_then(|t| t.number(row, "Num")).unwrap_or(0)
+                }
+            };
+            cur = task(1025).max(0);
+            ready = need > 0 && cur >= need;
+            let kind_lbl = if map_type == 2 {
+                "Mật Chí"
+            } else {
+                "Địa Đồ Chí"
+            };
+            let map_name = tab
+                .and_then(|t| t.cell(row, "TaskInfo1"))
+                .map(str::to_string)
+                .or_else(|| world_names.and_then(|m| m.get(&target_map)).cloned())
+                .unwrap_or_else(|| format!("Bản đồ {target_map}"));
+            summary = format!("{kind_lbl} {map_name} ({cur}/{need})");
+        }
+        5 => {
+            let num_type = tab
+                .and_then(|t| t.number(row, "NumericType"))
+                .unwrap_or(0);
+            need = tab
+                .and_then(|t| t.number(row, "NumericValue"))
+                .unwrap_or(0);
+            magic_id = num_type;
+            summary = match num_type {
+                2 => {
+                    let old_lv = task(1033);
+                    let old_exp = (task(2574) as i64) * 100_000 + (task(1034) as i64);
+                    let of_levels: i64 = (old_lv..stats.level)
+                        .map(|l| i64::from(tables.next_exp(l)))
+                        .sum();
+                    let gained = if old_lv > 0 {
+                        (of_levels - old_exp + i64::from(stats.exp)).max(0)
+                    } else {
+                        0
+                    };
+                    cur = gained.min(i32::MAX as i64) as i32;
+                    ready = old_lv > 0 && need > 0 && gained >= i64::from(need);
+                    format!("Tăng {need} Kinh nghiệm ({cur}/{need})")
+                }
+                3 => {
+                    cur = (stats.repute() - task(1026)).max(0);
+                    ready = need > 0 && cur >= need;
+                    format!("Tăng Danh vọng ({cur}/{need})")
+                }
+                4 => {
+                    cur = (task(151) - task(1026)).max(0);
+                    ready = need > 0 && cur >= need;
+                    format!("Tăng Phúc duyên ({cur}/{need})")
+                }
+                5 => {
+                    cur = (stats.pk_value - task(1026)).max(0);
+                    ready = need > 0 && cur >= need;
+                    format!("Tăng điểm PK ({cur}/{need})")
+                }
+                6 => {
+                    cur = (task(747) - task(1026)).max(0);
+                    ready = need > 0 && cur >= need;
+                    format!("Tăng Tống Kim ({cur}/{need})")
+                }
+                _ => "Nâng cấp chỉ số".to_string(),
+            };
+        }
+        6 => {
+            need = tab.and_then(|t| t.number(row, "Num")).unwrap_or(0);
+            cur = task(1027).max(0);
+            ready = need > 0 && cur >= need;
+            summary = format!("Mảnh SHXT ({cur}/{need})");
+        }
+        _ => {
+            summary = "Nhiệm vụ Dã Tẩu".to_string();
+        }
+    }
+
+    let ready_flag = i32::from(ready);
+    let summary = sanitize(&summary);
+    format!(
+        "datau_task {kind}|{row}|{daily_done}|{cur}|{need}|{target_map}|{genre}|{detail}|{particular}|{level}|{series}|{magic_id}|{magic_min}|{magic_max}|{price}|{ready_flag}|{summary}\n"
+    )
+}
+
 /// Keep the original four fields intact; the optional fifth field describes the
 /// displayed point, which may be on the outdoor side of an indoor doorway.
 fn quest_protocol_entry(q: &QuestEntry, normalized_names: &[(i32, String)]) -> String {
@@ -187,6 +430,33 @@ impl ServerModule for QuestGuideModule {
 
     fn status_lines(&self, role: &Role) -> String {
         self.index.get().map_or_else(String::new, |index| index.protocol_lines(role.world, &role.stats))
+    }
+
+    fn datau_task_line(
+        &self,
+        root: Option<&std::sync::Mutex<DataRoot>>,
+        stats: &CharacterStats,
+        tables: &crate::player::PlayerTables,
+        item_catalog: &crate::item::ItemCatalog,
+    ) -> String {
+        if let Some(idx) = self.index.get() {
+            return format_datau_task_line(
+                &idx.datau_tables,
+                Some(&idx.world_names),
+                stats,
+                tables,
+                item_catalog,
+            );
+        }
+        if let Some(root) = root {
+            let dt = {
+                let guard = root.lock().expect("root");
+                DatauTables::load(&guard)
+            };
+            return format_datau_task_line(&dt, None, stats, tables, item_catalog);
+        }
+        let daily_done = crate::module::activity_guide::datau_daily_done(&stats.tasks);
+        format!("datau_task 0|0|{daily_done}|0|0|0|-1|-1|-1|-1|-1|0|0|0|0|0|\n")
     }
 }
 

@@ -2071,6 +2071,13 @@ Client SHXT 2006 gốc (`re/dump/game_y_unpacked.exe`) không có Auto; thiết 
 - Giới hạn `DATAU_DAILY_LIMIT = 40` lần/ngày và yêu cầu `DATAU_REQUIRED_FREE_CELLS = 5` ô trống khi trả hoặc chọn thưởng.
 - Thứ tự ưu tiên 6 loại thưởng (`DaTauRewardKind`): `Exp`, `Item`, `Ore`, `Money`, `ReputeOrLuck`, `Random`.
 - Nhiệm vụ mua vật phẩm (`BuyItem`) kiểm tra cả ngân sách `budget_van` (`10_000` lượng/vạn) và bạc hiện có; mặc định `auto_cancel = false` (không tự hủy làm mất chuỗi), chuyển sang `FallbackToTrain` khi không làm được.
+- **Ánh xạ icon `Prise` (`data/server/script/global/seasonnpc.lua:799-818`):** `3` = `SelectAward_Money` (Ngân lượng), `4` = `SelectAward_Exp` (Kinh nghiệm), `5` = `mySG` (Vật phẩm; phân loại `Ore` khi nhãn có khoáng thạch/huyền tinh/thủy tinh/nguyên thạch), `6` = Ngẫu nhiên (`mySG`/`Exp`/`Money`), `7` = `SelectAward_Cancel` (Danh vọng/Phúc duyên/Cơ hội hủy).
+- **Đồng bộ `datau_task` từ server (`emit_datau_lines` + `quest_guide::datau_task_protocol_line`):** gửi kèm ngay sau dòng `datau ...` theo định dạng 17 trường phân cách `|`:
+  `datau_task <kind>|<row>|<daily_done>|<cur>|<need>|<target_map>|<genre>|<detail>|<particular>|<level>|<series>|<magic_id>|<magic_min>|<magic_max>|<price>|<ready>|<summary>`
+  - Đọc trực tiếp từ biến nhiệm vụ (`1020`, `1021`, `1025`, `1026`, `1027`, `1028`, `1030`, `1031`, `1032`, `1033`, `1034`, `2419`, `2420`, `2574`) và 6 bảng `settings/task/tasklink_{buygoods,findgoods,showgoods,findmaps,upground,worldmaps}.txt` trong `QuestGuideIndex`.
+  - Với loại `1`/`2` không yêu cầu dòng xanh, tính giá bạc thấp nhất từ `ItemCatalog::shops` (bỏ qua món Kỳ Trân Các `coin_price > 0`).
+  - Phát lại `emit_datau_lines` khi đăng nhập (`enter_role`), dịch chuyển `quest_tp`/`warp`, tương tác `seasonnpc.lua`, và sau khi `buy` thành công trong lúc có nhiệm vụ đang chạy (`course == 1`).
+- **UI & vòng chạy client (`auto_ui.rs`, `p0_ui.rs`):** thêm tab `D.Tẩu` (`AutoPlayTab::DaTau`) với Bật/Dừng, Tới Dã Tẩu, Tiền tối đa (vạn), Lưu bãi dự phòng, Tự về bãi, Tự hủy (mặc định tắt), sắp xếp ưu tiên 6 loại thưởng, và trạng thái hiện tại. Hệ thống `tick_auto_datau` chỉ phát lệnh người chơi có sẵn (`talk`, `choose`, `dlg_give`, `buy`, `quest_tp`, `dialog_close`, `shop_close`). Cấu hình lưu theo nhân vật qua `AutoConfig::datau`.
 
 ---
 

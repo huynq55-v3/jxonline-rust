@@ -360,7 +360,7 @@ pub(crate) struct NpcMark {
     pub(crate) render_pos: Vec2,
     move_speed: f32,
     pub(crate) curse_state_ids: Vec<u16>,
-    name: String,
+    pub(crate) name: String,
 }
 
 #[cfg(test)]
@@ -1232,6 +1232,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                         ui_manager::enforce_window_exclusivity,
                         item_hover::release_held_item,
                         p0_ui::tick_auto_play,
+                        p0_ui::tick_auto_datau,
                         walk,
                         send_actions,
                         audio_hotkeys,
@@ -1498,6 +1499,7 @@ fn spawn_net_reader(
                         || l.starts_with("itemdesc ")
                         || l == "datau_open"
                         || l.starts_with("datau ")
+                        || l.starts_with("datau_task ")
                         || l.starts_with("prise_open ")
                         || is_chat_event(l)
                         || l.starts_with("player ")
