@@ -26,21 +26,30 @@ pub use jx_pk::*;
 
 /// Relation of attacker `a` to target `b` (account `b_acct`).
 ///
-/// The C++ source has only a PK switch (on or off). The three modes follow `GetRelation` in
-/// `CoreServer.dll` of VLOFFLINE, in the same order:
-/// 1. An active revenge is always a fight.
-/// 2. Đồ sát attacks every other camp, also people in Luyện công.
-/// 3. Party members are allies.
-/// 4. Else the camp table decides, and both people must have left Luyện công.
+/// Mirrors `KNpcSet::GetRelation(KPlayer*, KPlayer*)` (`re/dump/src/KNpcSet.c:955-1060`):
+/// 1. Safe zone (`fight_state == 0`) or novice (`CAMP_BEGIN`) falls back to the camp table.
+/// 2. Active revenge (cừu sát) is always `Enemy`.
+/// 3. Party members are `Ally`.
+/// 4. Same guild members (when neither is `CAMP_FREE`) are `Ally`.
+/// 5. If either side is in Đồ sát (`pk_mode == 2`), `LAB_080b665f` returns `Enemy` unless both
+///    share the same camp color in `1..=3` (so Luyện công can self-defend against Đồ sát, and
+///    `CAMP_FREE` vs `CAMP_FREE` is `Enemy`).
+/// 6. Otherwise the camp table decides when both are in Chiến đấu (`pk_mode == 1`).
 pub fn relation(a: &Role, b: &Role, b_acct: &str) -> Relation {
-    if a.revenge.as_ref().is_some_and(|r| r.active && r.aim == b_acct) {
-        return Relation::Enemy;
-    }
     let (ca, cb) = (
         base_camp(&a.stats, crate::player::shxt_factions()),
         base_camp(&b.stats, crate::player::shxt_factions()),
     );
     let fighting = a.stats.fight_state != 0 && b.stats.fight_state != 0;
+    if !fighting || ca == CAMP_BEGIN || cb == CAMP_BEGIN {
+        return match camp_relation(ca, cb) {
+            Relation::Enemy => Relation::None,
+            r => r,
+        };
+    }
+    if a.revenge.as_ref().is_some_and(|r| r.active && r.aim == b_acct) {
+        return Relation::Enemy;
+    }
     if a.team_id != 0 && a.team_id == b.team_id {
         return Relation::Ally;
     }
@@ -53,11 +62,16 @@ pub fn relation(a: &Role, b: &Role, b_acct: &str) -> Relation {
     {
         return Relation::Ally;
     }
-    if a.stats.pk_mode == 2 && fighting && ca != CAMP_BEGIN && cb != CAMP_BEGIN && ca != cb {
-        return Relation::Enemy;
+    if a.stats.pk_mode == 2 || b.stats.pk_mode == 2 {
+        let same_color = (1..=3).contains(&ca) && ca == cb;
+        return if same_color {
+            Relation::Ally
+        } else {
+            Relation::Enemy
+        };
     }
     match camp_relation(ca, cb) {
-        Relation::Enemy if !fighting || a.stats.pk_mode == 0 || b.stats.pk_mode == 0 => Relation::None,
+        Relation::Enemy if a.stats.pk_mode == 0 || b.stats.pk_mode == 0 => Relation::None,
         r => r,
     }
 }
@@ -255,6 +269,22 @@ pub fn strike_detailed(
     t_acct: &str,
     blow: &Blow,
 ) -> Option<crate::combat::HitResult> {
+    strike_detailed_with_obstacles::<HashMap<jx_combat::lookup::CellKey, jx_data::Obstacles>>(
+        tables, attacker, a_acct, target, t_acct, blow, None,
+    )
+}
+
+/// Same as [`strike_detailed`], checking `obstacles` during `knockback_p`
+/// (`KNpc::DoKnockBack` `0x08099b80` -> `TestMovePos` `0x08099900`) when provided.
+pub fn strike_detailed_with_obstacles<O: jx_combat::lookup::Lookup<jx_combat::lookup::CellKey, jx_data::Obstacles>>(
+    tables: &PlayerTables,
+    attacker: &mut Role,
+    a_acct: &str,
+    target: &mut Role,
+    t_acct: &str,
+    blow: &Blow,
+    obstacles: Option<&O>,
+) -> Option<crate::combat::HitResult> {
     let Blow { eval, now, seed, .. } = *blow;
     target.last_combat_tick = now;
     if target.is_simbot && !attacker.is_simbot {
@@ -304,8 +334,7 @@ pub fn strike_detailed(
     let series_delta = resolved.series_delta;
     let m_skill_elem = m_cold + m_fire + m_light + m_poison;
     let sum = phys + m_skill_elem;
-    let full = sum.max(1);
-    let scaled_dmg = tables.pk.scale(full);
+    let scaled_dmg = tables.pk.scale(sum);
 
     crate::combat::apply_hit_element_effects_with_series_delta(
         &mut target.status,
@@ -332,8 +361,11 @@ pub fn strike_detailed(
     } else {
         apply_mana_shield(scaled_dmg, target.stats.mana, tb.mana_shield_pct)
     };
-    let (phys_after_shield, _) =
-        apply_mana_shield(tables.pk.scale(phys), target.stats.mana, tb.mana_shield_pct);
+    let (phys_after_shield, _) = if target.dev_flags.god || phys <= 0 {
+        (0, target.stats.mana)
+    } else {
+        apply_mana_shield(tables.pk.scale(phys), target.stats.mana, tb.mana_shield_pct)
+    };
     let phys_hp_lost = phys_after_shield.clamp(0, hp_before);
     target.stats.mana = new_mana;
     let fatal_extra = if target.dev_flags.god {
@@ -361,11 +393,25 @@ pub fn strike_detailed(
             .try_do_hurt(now, tables.hurt_frame, tb.hit_recover + target.status.curse_hit_recover_v(now), false, seed ^ 0x4855_5254);
     }
     if roll_knockback(eval.knockback_pct, seed ^ 0x4B42) {
-        let dx = target.x - attacker.x;
-        let dy = target.y - attacker.y;
-        let len = ((dx as f64).hypot(dy as f64)).max(1.0);
-        target.x += (dx as f64 / len * 64.0) as i32;
-        target.y += (dy as f64 / len * 64.0) as i32;
+        if let Some(obs) = obstacles {
+            let (nx, ny) = crate::combat::knockback_pos(
+                target.x,
+                target.y,
+                attacker.x,
+                attacker.y,
+                64,
+                target.world,
+                obs,
+            );
+            target.x = nx;
+            target.y = ny;
+        } else {
+            let dx = target.x - attacker.x;
+            let dy = target.y - attacker.y;
+            let len = ((dx as f64).hypot(dy as f64)).max(1.0);
+            target.x += (dx as f64 / len * 64.0) as i32;
+            target.y += (dy as f64 / len * 64.0) as i32;
+        }
     }
     attacker.stats.apply_steal(phys_hp_lost, eval.steal_life, eval.steal_mana);
     if tb.dmg_to_mana > 0 {

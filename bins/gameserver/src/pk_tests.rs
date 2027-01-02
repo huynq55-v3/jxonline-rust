@@ -145,14 +145,16 @@ fn only_do_sat_attacks_people_in_luyen_cong() {
     let rel = |ca, ma, cb, mb| relation(&person(&t, "A", ca, ma), &person(&t, "B", cb, mb), "b");
     for a in 0..=2 {
         for b in 0..=2 {
-            let want = if a == 2 || (a == 1 && b != 0) { Relation::Enemy } else { Relation::None };
+            // `KNpcSet::GetRelation` (`KNpcSet.c:1022-1056`, HIGH-11):
+            // Luyện công (0) / Chiến đấu (1) may retaliate in self-defense against Đồ sát (2).
+            let want = if a == 2 || b == 2 || (a == 1 && b != 0) { Relation::Enemy } else { Relation::None };
             assert_eq!(rel(1, a, 2, b), want, "other camp, mode {a} on mode {b}");
             assert_eq!(rel(1, a, 1, b), Relation::Ally, "own camp, mode {a} on mode {b}");
             assert_eq!((rel(1, a, 0, b), rel(0, a, 1, b)), (Relation::Ally, Relation::Ally), "newbie");
         }
     }
-    // The free camp fights itself, but Luyện công still protects there.
-    assert_eq!((rel(4, 1, 4, 1), rel(4, 2, 4, 0)), (Relation::Enemy, Relation::None));
+    // `CAMP_FREE` (4) vs `CAMP_FREE` (4) is Enemy in Fight or when either side is in Butcher (`KNpcSet.c:1045-1048`).
+    assert_eq!((rel(4, 1, 4, 1), rel(4, 2, 4, 0)), (Relation::Enemy, Relation::Enemy));
     assert_eq!(
         can_attack(&person(&t, "A", 1, 1), &person(&t, "B", 2, 0), "b"),
         Err("Đối phương đang ở chế độ Luyện công, không thể tấn công ở chế độ Chiến đấu!")
@@ -345,14 +347,14 @@ fn revenge_checks_run_in_the_original_order() {
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
-fn revenge_starts_after_180_ticks_and_ignores_camp_and_mode() {
+fn revenge_starts_after_200_ticks_and_ignores_camp_and_mode() {
     let t = tables();
     let mut acc = accounts(vec![("a", person(&t, "A", 1, 0)), ("b", person(&t, "B", 1, 0))]);
     let rel = |acc: &HashMap<String, Account>, x: &str, y: &str| relation(role(acc, x).unwrap(), role(acc, y).unwrap(), y);
     open_revenge(&mut acc, "a", "b", 1000).unwrap();
-    tick(&mut acc, 1179);
+    tick(&mut acc, 1199);
     assert_eq!(rel(&acc, "a", "b"), Relation::Ally);
-    tick(&mut acc, 1180);
+    tick(&mut acc, 1200);
     assert_eq!((rel(&acc, "a", "b"), rel(&acc, "b", "a")), (Relation::Enemy, Relation::Enemy));
     assert!(r(&mut acc, "b").pending_events.contains(&format!("pk_revenge 2 {} A", fnv1a("a"))));
     // No time limit.
@@ -367,11 +369,11 @@ fn revenge_closes_for_both() {
     let open = || {
         let mut acc = accounts(vec![("a", person(&t, "A", 1, 0)), ("b", person(&t, "B", 1, 0)), ("c", person(&t, "C", 1, 0))]);
         open_revenge(&mut acc, "a", "b", 0).unwrap();
-        tick(&mut acc, 180);
+        tick(&mut acc, 200);
         acc
     };
     let closed = |acc: &mut HashMap<String, Account>| {
-        tick(acc, 181);
+        tick(acc, 201);
         acc.values().all(|a| a.role.as_ref().is_none_or(|r| r.revenge.is_none()))
     };
     let mut acc = open();
@@ -399,7 +401,7 @@ fn only_the_launcher_pays_for_a_revenge_kill() {
     for (victim, killer, want) in [("b", "a", 2), ("a", "b", 0)] {
         let mut acc = accounts(vec![("a", person(&t, "A", 1, 0)), ("b", person(&t, "B", 1, 0))]);
         open_revenge(&mut acc, "a", "b", 0).unwrap();
-        tick(&mut acc, 180);
+        tick(&mut acc, 200);
         r(&mut acc, victim).stats.life = 0;
         settle(&mut acc, &t, victim, killer, false, 1);
         assert_eq!(r(&mut acc, killer).stats.pk_value, want);
@@ -833,7 +835,7 @@ fn revenge_shxt_messages_and_world_change_close_806() {
     assert!(r(&mut acc, "b").pending_msgs.iter().any(|m| m == "A cùng với bạn cừu sát!"));
     assert!(r(&mut acc, "a").pending_msgs.iter().any(|m| m == "Sau 10 giây bắt đầu tiến hành cừu sát!"));
 
-    tick(&mut acc, 280);
+    tick(&mut acc, 300);
     assert!(r(&mut acc, "a").pending_msgs.iter().any(|m| m == "Bây giờ bắt đầu tiến hành cừu sát!"));
     assert!(r(&mut acc, "b").pending_msgs.iter().any(|m| m == "Bây giờ bắt đầu tiến hành cừu sát!"));
 
@@ -841,7 +843,7 @@ fn revenge_shxt_messages_and_world_change_close_806() {
     r(&mut acc, "a").pending_msgs.clear();
     r(&mut acc, "b").pending_msgs.clear();
     r(&mut acc, "b").world = 53;
-    tick(&mut acc, 281);
+    tick(&mut acc, 301);
     assert!(r(&mut acc, "a").revenge.is_none());
     assert!(r(&mut acc, "b").revenge.is_none());
     assert!(r(&mut acc, "a").pending_msgs.iter().any(|m| m == "Nhiệm vụ cừu sát của bạn kết thúc!"));
