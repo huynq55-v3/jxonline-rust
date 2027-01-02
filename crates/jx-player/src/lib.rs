@@ -341,6 +341,8 @@ pub struct SkillDef {
     /// `Skills.txt` `WeaponSkill` (`KSkill::IsWeaponSkill`, `vptr[0x14]` `0x08107ee0`).
     /// Skipped alongside `is_exp_skill` in `KSkillList::ClearSkillLevel` (`0x080fdbc0`).
     pub weapon_skill: bool,
+    /// `Skills.txt` `PeaceCanUse` (col 63): whether this skill may be cast while `m_FightMode == 0`.
+    pub peace_can_use: bool,
     /// `Skills.txt` `SkillCostType`: `0` = Mana, `1` = Stamina, `2` = Life (`KNpc::Cost` `0x080903f0`).
     pub skill_cost_type: u8,
     /// `Skills.txt` `CostValue` (`KSkill::GetSkillCost` `0x08107e70`).
@@ -2583,15 +2585,25 @@ impl CharacterStats {
             .unwrap_or(-1)
     }
 
-    /// Learned level plus equipment `139` (all skills) and `140..=144` (matching series).
-    /// Basic attacks stay at the learned level. Capped at `MAX_SKILLLEVEL - 1` (63).
+    /// Learned level plus equipment `139` (all skills / specific skill) and `140..=144` (matching series).
+    /// Per `KSkillList::AddTemporary` (`0x080fd940`), attr `139` with `param3 != 0` grants a temporary
+    /// slot even when the skill is unlearned (`learned <= 0`). Basic attacks stay at the learned level.
+    /// Capped at `MAX_SKILLLEVEL - 1` (63).
     pub fn effective_skill_level(&self, skill_id: u16, tables: &PlayerTables) -> i32 {
         let learned = self.have_magic(skill_id);
-        if learned < 1 || Self::is_basic_attack(skill_id) {
+        if Self::is_basic_attack(skill_id) {
             return learned;
         }
         let eb = self.compute_equip_bonuses();
-        let mut bonus = eb.all_skill.max(0) + eb.specific_skill_bonus(skill_id).max(0);
+        let specific = eb.specific_skill_bonus(skill_id).max(0);
+        if learned < 1 {
+            return if specific > 0 {
+                specific.clamp(1, 63)
+            } else {
+                learned
+            };
+        }
+        let mut bonus = eb.all_skill.max(0) + specific;
         if let Some(def) = tables.skill_def(skill_id) {
             if (0..=4).contains(&def.series) {
                 bonus += eb.series_skill[def.series as usize].max(0);
@@ -2600,21 +2612,57 @@ impl CharacterStats {
         (learned + bonus).clamp(1, 63)
     }
 
+    /// Mirrors `KSkillList::CanCast` (`re/dump/src/KSkillList.c:218-235`): a skill can only be
+    /// cast (or activate as a passive) when `ReqLevel <= character.level`.
+    pub fn check_skill_req_level(&self, skill_id: u16, tables: &PlayerTables) -> bool {
+        if Self::is_basic_attack(skill_id) {
+            return true;
+        }
+        tables
+            .skill_def(skill_id)
+            .is_none_or(|d| d.req_level <= self.level)
+    }
+
     /// Skills contributing to damage and auras with the current equipment.
     /// Weapon changes must not modify the character's learned skills.
+    /// Respects `ReqLevel` for passives (`KSkillList::IncreaseLevel`) and includes unlearned
+    /// skills temporarily granted by attr `139` with `param3 != 0` (`KSkillList::AddTemporary`).
     pub fn skills_with_equip_bonus(&self, tables: &PlayerTables) -> Vec<PlayerSkill> {
-        self.skills
+        let eb = self.compute_equip_bonuses();
+        let mut out: Vec<PlayerSkill> = self
+            .skills
             .iter()
-            .map(|s| PlayerSkill {
-                id: s.id,
-                level: if s.level > 0 {
-                    self.effective_skill_level(s.id, tables)
-                } else {
-                    s.level
-                },
-                exp: s.exp,
+            .filter_map(|s| {
+                let is_high_passive = tables
+                    .skill_def(s.id)
+                    .is_some_and(|d| d.is_passive() && d.req_level > self.level);
+                if is_high_passive {
+                    return None;
+                }
+                let eff = self.effective_skill_level(s.id, tables);
+                Some(PlayerSkill {
+                    id: s.id,
+                    level: if eff > 0 { eff } else { s.level },
+                    exp: s.exp,
+                })
             })
-            .collect()
+            .collect();
+        for &(sid, _) in &eb.specific_skills {
+            if out.iter().any(|s| s.id == sid) {
+                continue;
+            }
+            let is_high_passive = tables
+                .skill_def(sid)
+                .is_some_and(|d| d.is_passive() && d.req_level > self.level);
+            if is_high_passive {
+                continue;
+            }
+            let eff = eb.specific_skill_bonus(sid).max(0).clamp(0, 63);
+            if eff > 0 {
+                out.push(PlayerSkill { id: sid, level: eff, exp: 0 });
+            }
+        }
+        out
     }
 
     /// Failure code for `KNpc::Cost` (`0x080903f0`) resource types.
@@ -2950,8 +2998,9 @@ impl CharacterStats {
                     134 => b.dmg_to_mana += line.val,
                     135 => b.lucky += line.val,
                     139 => {
-                        if line.param3 > 0 {
-                            b.specific_skills.push((line.param3 as u16, line.val));
+                        if line.param3 != 0 {
+                            b.specific_skills
+                                .push((line.param3.unsigned_abs() as u16, line.val));
                         } else {
                             b.all_skill += line.val;
                         }
@@ -3374,12 +3423,34 @@ impl CharacterStats {
         S: ScriptSource + ?Sized,
         R: std::ops::Deref<Target = S>,
     {
-        let now: Vec<(u16, i32)> = self
+        let eb = self.compute_equip_bonuses();
+        let mut now: Vec<(u16, i32)> = self
             .skills
             .iter()
-            .filter(|s| s.level > 0 && tables.skill_def(s.id).is_some_and(|d| d.is_passive()))
-            .map(|s| (s.id, self.effective_skill_level(s.id, tables)))
+            .filter(|s| {
+                tables
+                    .skill_def(s.id)
+                    .is_some_and(|d| d.is_passive() && d.req_level <= self.level)
+            })
+            .filter_map(|s| {
+                let eff = self.effective_skill_level(s.id, tables);
+                (eff > 0).then_some((s.id, eff))
+            })
             .collect();
+        for &(sid, _) in &eb.specific_skills {
+            if now.iter().any(|&(id, _)| id == sid) {
+                continue;
+            }
+            if tables
+                .skill_def(sid)
+                .is_some_and(|d| d.is_passive() && d.req_level <= self.level)
+            {
+                let eff = eb.specific_skill_bonus(sid).max(0).clamp(0, 63);
+                if eff > 0 {
+                    now.push((sid, eff));
+                }
+            }
+        }
         if now.iter().copied().eq(self.passive_bonuses.iter().map(|&(id, lv, _)| (id, lv))) {
             return false;
         }

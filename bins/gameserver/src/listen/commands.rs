@@ -4166,10 +4166,13 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
     let skill_lv = if CharacterStats::is_basic_attack(skill_id) {
         1
     } else {
-        if attacker.stats.have_magic(skill_id) < 1 {
+        let lv = attacker.stats.effective_skill_level(skill_id, &world.player_tables);
+        if lv < 1 {
             return "fail skill_not_learned\n".to_string();
         }
-        let lv = attacker.stats.effective_skill_level(skill_id, &world.player_tables);
+        if !attacker.stats.check_skill_req_level(skill_id, &world.player_tables) {
+            return "msg Đẳng cấp chưa đủ để thi triển kỹ năng này.\nfail req_level\n".to_string();
+        }
         lv
     };
     let sdef = world.player_tables.skill_def(skill_id);
@@ -4687,12 +4690,19 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
         if role.status.is_locked(now) {
             return "fail stunned\n".to_string();
         }
-        if role.stats.have_magic(skill_id) < 1 {
+        let lv = role.stats.effective_skill_level(skill_id, &world.player_tables);
+        if lv < 1 {
             return "fail skill_not_learned\n".to_string();
         }
         let Some(d) = world.player_tables.skill_def(skill_id) else {
             return "fail unknown_skill\n".to_string();
         };
+        if role.stats.fight_state == 0 && !d.peace_can_use {
+            return "fail safe_zone\n".to_string();
+        }
+        if !role.stats.check_skill_req_level(skill_id, &world.player_tables) {
+            return "msg Đẳng cấp chưa đủ để thi triển kỹ năng này.\nfail req_level\n".to_string();
+        }
         if d.is_aura || !d.target_ally {
             return "fail not_ally_skill\n".to_string();
         }
@@ -4705,7 +4715,6 @@ fn cast_on_ally(world: &World, name: &str, skill_id: u16, target_pid: u32) -> St
                 crate::player::weapon_limit_name(eqt_limit)
             );
         }
-        let lv = role.stats.effective_skill_level(skill_id, &world.player_tables);
         let attribs = skill_attribs(world, d, lv);
         let (cost_type, skill_cost, range) = {
             let root = world.root.lock().expect("root");
@@ -4813,15 +4822,19 @@ fn lay_trap(world: &World, name: &str, skill_id: u16) -> String {
     if role.status.is_locked(now) {
         return "fail stunned\n".to_string();
     }
-    if role.stats.fight_state == 0 {
-        return "fail safe_zone\n".to_string();
-    }
-    if role.stats.have_magic(skill_id) < 1 {
+    let lv = role.stats.effective_skill_level(skill_id, &world.player_tables);
+    if lv < 1 {
         return "fail skill_not_learned\n".to_string();
     }
     let Some(sdef) = world.player_tables.skill_def(skill_id) else {
         return "fail skill_not_learned\n".to_string();
     };
+    if role.stats.fight_state == 0 && !sdef.peace_can_use {
+        return "fail safe_zone\n".to_string();
+    }
+    if !role.stats.check_skill_req_level(skill_id, &world.player_tables) {
+        return "msg Đẳng cấp chưa đủ để thi triển kỹ năng này.\nfail req_level\n".to_string();
+    }
     if let Err(err) = sdef.check_horse(role.stats.horse) {
         return format!("msg {}\nfail horse_limit\n", crate::player::horse_check_msg(err));
     }
@@ -4831,7 +4844,6 @@ fn lay_trap(world: &World, name: &str, skill_id: u16) -> String {
             crate::player::weapon_limit_name(eqt_limit)
         );
     }
-    let lv = role.stats.effective_skill_level(skill_id, &world.player_tables);
     let interval_ms = role.attack_interval_ms(&world.player_tables, skill_id, now);
     if let Err(code) = role.check_skill_cadence(skill_id, now) {
         return format!("fail {code}\n");
@@ -6108,10 +6120,16 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 if caster_ref.status.is_locked(world.frames.load(Ordering::Relaxed)) {
                     return "fail stunned\n".to_string();
                 }
-                if caster_ref.stats.have_magic(skill_id) < 1 {
-                    return "fail skill_not_learned\n".to_string();
+                if caster_ref.stats.fight_state == 0 && !sdef_ref.peace_can_use {
+                    return "fail safe_zone\n".to_string();
                 }
                 let lv = caster_ref.stats.effective_skill_level(skill_id, &world.player_tables);
+                if lv < 1 {
+                    return "fail skill_not_learned\n".to_string();
+                }
+                if !caster_ref.stats.check_skill_req_level(skill_id, &world.player_tables) {
+                    return "msg Đẳng cấp chưa đủ để thi triển kỹ năng này.\nfail req_level\n".to_string();
+                }
                 if let Err(err) = sdef_ref.check_horse(caster_ref.stats.horse) {
                     return format!("msg {}\nfail horse_limit\n", crate::player::horse_check_msg(err));
                 }
@@ -6198,7 +6216,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 };
                 // Free ground-cast `DoRunAttack` (`0x0809b9c0`, e.g. skill 40 Đoạn Hồn Thích):
                 // dashes toward cursor coordinates up to `skill_attackradius`, obeying ground collision.
-                if role.stats.fight_state == 0 {
+                if role.stats.fight_state == 0 && !d.peace_can_use {
                     return "fail safe_zone\n".to_string();
                 }
                 let now = world.frames.load(Ordering::Relaxed);
@@ -6293,7 +6311,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                     return "fail enter first\n".to_string();
                 };
-                if role.stats.fight_state == 0 {
+                if role.stats.fight_state == 0 && !d.peace_can_use {
                     return "fail safe_zone\n".to_string();
                 }
                 let resolved = {
@@ -6412,7 +6430,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let Some(role) = accounts.get_mut(&name).and_then(|a| a.role.as_mut()) else {
                     return "fail enter first\n".to_string();
                 };
-                if role.stats.fight_state == 0 {
+                if role.stats.fight_state == 0 && !d.peace_can_use {
                     return "fail safe_zone\n".to_string();
                 }
                 let now = world.frames.load(Ordering::Relaxed);
@@ -6817,7 +6835,7 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                     ("ok aura 0\n".to_string(), role.world, format!("pcurse {self_hash} {}\n", format_curses_field(&ids)))
                 } else if role.stats.is_dead() {
                     return "fail player_dead\n".to_string();
-                } else if role.stats.have_magic(skill_id) < 1 {
+                } else if role.stats.effective_skill_level(skill_id, &world.player_tables) < 1 {
                     return "fail skill_not_learned\n".to_string();
                 } else {
                     let sdef = world.player_tables.skill_def(skill_id);
@@ -6825,6 +6843,10 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         role.active_aura = None;
                         let ids = active_visual_state_ids(role, &world.player_tables, now);
                         ("ok aura 0\n".to_string(), role.world, format!("pcurse {self_hash} {}\n", format_curses_field(&ids)))
+                    } else if !role.stats.check_skill_req_level(skill_id, &world.player_tables) {
+                        return "msg Đẳng cấp chưa đủ để thi triển kỹ năng này.\nfail req_level\n".to_string();
+                    } else if role.stats.fight_state == 0 && sdef.is_some_and(|d| !d.peace_can_use) {
+                        return "fail safe_zone\n".to_string();
                     } else if let Some(err) = sdef.and_then(|d| d.check_horse(role.stats.horse).err()) {
                         return format!("msg {}\nfail horse_limit\n", crate::player::horse_check_msg(err));
                     } else if let Some(eqt_limit) = sdef.and_then(|d| d.check_weapon(role.stats.equipped_weapon_code()).err()) {
@@ -6935,10 +6957,14 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                 let skill_lv = if CharacterStats::is_basic_attack(skill_id) {
                     1
                 } else {
-                    if role.stats.have_magic(skill_id) < 1 {
+                    let lv = role.stats.effective_skill_level(skill_id, &world.player_tables);
+                    if lv < 1 {
                         return "fail skill_not_learned\n".to_string();
                     }
-                    role.stats.effective_skill_level(skill_id, &world.player_tables)
+                    if !role.stats.check_skill_req_level(skill_id, &world.player_tables) {
+                        return "msg Đẳng cấp chưa đủ để thi triển kỹ năng này.\nfail req_level\n".to_string();
+                    }
+                    lv
                 };
                 let sdef = world.player_tables.skill_def(skill_id);
                 if !CharacterStats::is_basic_attack(skill_id) {
