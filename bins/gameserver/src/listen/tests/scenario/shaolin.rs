@@ -310,3 +310,124 @@ fn scenario_shaolin_buffs_15_16_273_320() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_shaolin_318_skill_exp_crit01() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new("Thiếu Lâm: 318 Đạt Ma Độ Giang tăng SkillExp qua chiêu con 317 (CRIT-01, #780)");
+
+    sc.spawn_player(PlayerCfg {
+        faction: "少林派",
+        series: 0,
+        camp: 1,
+        pk_mode: 2,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 10_000,
+        mana: 10_000,
+        skills: vec![(318, 1)],
+        ..PlayerCfg::new("sl_exp", "ThieuLamExp")
+    });
+    sc.spawn_player(PlayerCfg {
+        camp: 2,
+        pk_mode: 2,
+        fight_state: 1,
+        x: 1048,
+        y: 1000,
+        life: 50_000,
+        mana: 1_000,
+        ..PlayerCfg::new("pvp_tgt", "PvpTarget")
+    });
+    sc.with_role_mut("sl_exp", |r| {
+        r.stats.dexterity = 500;
+        r.stats.strength = 200;
+    });
+    sc.with_role_mut("pvp_tgt", |r| {
+        r.stats.life_max = 50_000;
+        r.stats.life = 50_000;
+        r.stats.dexterity = 10;
+    });
+    let dummy_id = sc.spawn_dummy(DummyCfg {
+        def: 0,
+        ..DummyCfg::new(9401, 1048, 1000, 100_000)
+    });
+
+    // 1. Metadata check: child 317 resolves addskillexp1 -> (318, 1).
+    let award_317 = {
+        let root = sc.world.root.lock().unwrap();
+        sc.world
+            .player_tables
+            .skill_def(317)
+            .unwrap()
+            .skill_exp_award_at_level(&root, 1)
+    };
+    report.record(
+        "Chiêu con 317 ánh xạ addskillexp1 về kỹ năng cha 318",
+        "(318, 1)",
+        format!("{award_317:?}"),
+        award_317 == (318, 1),
+        String::new(),
+    );
+
+    // 2. PvE hits with 318 (unarmed -> child 317) award SkillExp to 318.
+    let exp_of = |sc: &ScenarioWorld| -> i64 {
+        let acc = sc.world.accounts.lock().unwrap();
+        acc["sl_exp"]
+            .role
+            .as_ref()
+            .unwrap()
+            .stats
+            .skills
+            .iter()
+            .find(|s| s.id == 318)
+            .map(|s| s.exp)
+            .unwrap_or(-1)
+    };
+    let mut last_out = String::new();
+    for _ in 0..20 {
+        sc.with_role_mut("sl_exp", |r| {
+            r.stats.mana = 10_000;
+            r.reset_action_timers();
+        });
+        last_out = sc.exec("sl_exp", &format!("attack {dummy_id} 318"));
+        sc.tick(20);
+    }
+    let exp_pve = exp_of(&sc);
+    let hp_dummy = sc.dummy_hp(dummy_id);
+    report.record(
+        "PvE 318 (Đạt Ma Độ Giang) cộng SkillExp vào 318",
+        "dummy mất HP, exp_318 > 0",
+        format!("dummy_hp={hp_dummy}, exp_318={exp_pve}"),
+        hp_dummy < 100_000 && exp_pve > 0,
+        last_out,
+    );
+
+    // 3. PvP hits with 318 (unarmed -> child 317) also award SkillExp to 318.
+    let tgt_hash = crate::team::fnv1a("pvp_tgt");
+    let exp_before_pvp = exp_of(&sc);
+    let mut last_pvp_out = String::new();
+    for _ in 0..20 {
+        sc.with_role_mut("sl_exp", |r| {
+            r.stats.mana = 10_000;
+            r.reset_action_timers();
+        });
+        last_pvp_out = sc.exec("sl_exp", &format!("attack {tgt_hash} 318"));
+        sc.tick(20);
+    }
+    let exp_after_pvp = exp_of(&sc);
+    let pvp_hp = sc.role_snapshot("pvp_tgt").0;
+    report.record(
+        "PvP 318 (Đạt Ma Độ Giang) cộng SkillExp vào 318",
+        "pvp_tgt mất HP, exp tăng thêm",
+        format!("pvp_hp={pvp_hp}, exp_318={exp_before_pvp}->{exp_after_pvp}"),
+        pvp_hp < 50_000 && exp_after_pvp > exp_before_pvp,
+        last_pvp_out,
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}
