@@ -19,7 +19,7 @@ impl TeamState {
         }
     }
 
-    /// `CloseTeam` (`to_doi_khai_quan.spr`) toggles party recruitment (`team_open` / `team_close`).
+    /// `CloseTeam` (`组队开关.spr`) toggles party recruitment (`team_open` / `team_close`).
     pub fn panel_btn_enabled(&self, my_name: &str, b: PanelBtn) -> bool {
         let me = wire_name(my_name);
         let other_selected = self
@@ -77,7 +77,7 @@ impl TeamState {
 }
 
 /// `[Main]` of `UiTeamManage.ini`, copied from the VLOFFLINE client with the original names.
-const PANEL_IMG: &str = r"\Spr\Ui3\to_doi\to_doi_2.spr";
+const PANEL_IMG: &str = r"\Spr\Ui3\组队\组队2.spr";
 pub(crate) const PANEL_W: f32 = 340.0;
 /// The art height. `[Main]` says 257, but the art is 229 and has the buttons drawn in.
 pub(crate) const PANEL_H: f32 = 229.0;
@@ -102,7 +102,7 @@ pub(crate) fn is_bare_at(p_scaled: Vec2) -> bool {
 }
 /// Above other windows, below the menu and the invite prompt.
 const PANEL_LAYER: i32 = UiLayer::POPUP - 1;
-/// `[MemberList]`: 8 painted grid rows in `to_doi_2.spr` (`y = 53, 66, 80, 94, 108, 122, 136, 150, 164`).
+/// `[MemberList]`: 8 painted grid rows in `组队2.spr` (`y = 53, 66, 80, 94, 108, 122, 136, 150, 164`).
 const LIST_LEFT: f32 = 5.0;
 const LIST_TOP: f32 = 53.0;
 const LIST_W: f32 = 125.0;
@@ -170,16 +170,16 @@ impl PanelBtn {
             disable: Some(2),
         };
         match self {
-            PanelBtn::Invite => b(r"\Spr\Ui3\to_doi\yeu_thinh_gia_nhap.spr", 140.0, 58.0),
-            PanelBtn::Kick => b(r"\Spr\Ui3\to_doi\dich_xuat_doi_ngu.spr", 140.0, 78.0),
+            PanelBtn::Invite => b(r"\Spr\Ui3\组队\邀请加入.spr", 140.0, 58.0),
+            PanelBtn::Kick => b(r"\Spr\Ui3\组队\踢出队伍.spr", 140.0, 78.0),
             // The sprite has one frame only: the disabled state is drawn dimmed.
-            PanelBtn::Appoint => BtnSpec { up: 0, down: 0, over: None, disable: None, ..b(r"\Spr\Ui3\to_doi\doi_truong_di_giao.spr", 140.0, 98.0) },
-            PanelBtn::Refresh => b(r"\Spr\Ui3\to_doi\loat_tan_liet_bieu.spr", 140.0, 118.0),
-            PanelBtn::Leave => b(r"\Spr\Ui3\to_doi\ly_khai_doi_ngu.spr", 140.0, 138.0),
-            PanelBtn::Dismiss => b(r"\Spr\Ui3\to_doi\giai_tan_doi_ngu.spr", 140.0, 138.0),
+            PanelBtn::Appoint => BtnSpec { up: 0, down: 0, over: None, disable: None, ..b(r"\Spr\Ui3\组队\队长移交.spr", 140.0, 98.0) },
+            PanelBtn::Refresh => b(r"\Spr\Ui3\组队\刷新列表.spr", 140.0, 118.0),
+            PanelBtn::Leave => b(r"\Spr\Ui3\组队\离开队伍.spr", 140.0, 138.0),
+            PanelBtn::Dismiss => b(r"\Spr\Ui3\组队\解散队伍.spr", 140.0, 138.0),
             // Check box: Up=0, Down=2, DisableFrame=1.
             PanelBtn::CloseTeam => BtnSpec {
-                path: r"\Spr\Ui3\to_doi\to_doi_khai_quan.spr",
+                path: r"\Spr\Ui3\组队\组队开关.spr",
                 left: 4.0,
                 top: 207.0,
                 w: 173.0,
@@ -190,7 +190,7 @@ impl PanelBtn {
                 disable: Some(1),
             },
             PanelBtn::Cancel => BtnSpec {
-                path: r"\spr\Ui3\to_doi\quan_be.spr",
+                path: r"\spr\Ui3\组队\关闭.spr",
                 left: 177.0,
                 top: 207.0,
                 w: 159.0,

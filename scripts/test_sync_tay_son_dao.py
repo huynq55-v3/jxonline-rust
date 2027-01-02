@@ -39,8 +39,8 @@ class SyncTaySonDaoTests(unittest.TestCase):
     def test_apply_is_idempotent_on_temp_data_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            cli_reg = root / "client/maps/giang_nam_khu/tay_son_du/v_001"
-            srv_reg = root / "server/maps/giang_nam_khu/tay_son_du/v_001"
+            cli_reg = root / "client/maps/江南区/西山屿/v_001"
+            srv_reg = root / "server/maps/江南区/西山屿/v_001"
             cli_reg.mkdir(parents=True)
             srv_reg.mkdir(parents=True)
             (cli_reg / "001_region_c.dat").write_bytes(b"c")
@@ -71,12 +71,12 @@ class SyncTaySonDaoTests(unittest.TestCase):
                 "[144]\nGenre=6\nDetail=1\nParticular=1672\nRandRate=500\n",
                 encoding="utf-8",
             )
-            island = root / "server/script/giang_nam_khu/kim_son_dao"
+            island = root / "server/script/江南区/金山岛"
             for rel in sync.REQUIRED_ISLAND_SCRIPTS:
                 fp = island / rel
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 fp.write_text("-- ok\n", encoding="utf-8")
-            (root / "server/script/giang_nam_khu/tay_son_thon/npc").mkdir(parents=True)
+            (root / "server/script/江南区/西山村/npc").mkdir(parents=True)
 
             self.assertTrue(sync.check_or_apply(root, apply=False))
             self.assertEqual(sync.check_or_apply(root, apply=True), [])
@@ -86,8 +86,8 @@ class SyncTaySonDaoTests(unittest.TestCase):
     def test_case_insensitive_ini_names_on_linux(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            cli_reg = root / "client/maps/giang_nam_khu/tay_son_du/v_001"
-            srv_reg = root / "server/maps/giang_nam_khu/tay_son_du/v_001"
+            cli_reg = root / "client/maps/江南区/西山屿/v_001"
+            srv_reg = root / "server/maps/江南区/西山屿/v_001"
             cli_reg.mkdir(parents=True)
             srv_reg.mkdir(parents=True)
             (cli_reg / "001_region_c.dat").write_bytes(b"c")
@@ -118,7 +118,7 @@ class SyncTaySonDaoTests(unittest.TestCase):
                 "[144]\nGenre=6\nDetail=1\nParticular=1672\nRandRate=0\n",
                 encoding="utf-8",
             )
-            island = root / "server/script/giang_nam_khu/kim_son_dao"
+            island = root / "server/script/江南区/金山岛"
             for rel in sync.REQUIRED_ISLAND_SCRIPTS:
                 fp = island / rel
                 fp.parent.mkdir(parents=True, exist_ok=True)

@@ -8,7 +8,6 @@ mod obstacle;
 mod pack;
 mod tab;
 mod table_add;
-pub mod ten_file;
 mod text;
 mod vfs;
 

@@ -118,7 +118,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn loads_baling_obstacle_grid_and_finds_real_town_and_wilds_paths() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/luong_ho_khu/ba_lang_huyen")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/两湖区/巴陵县")) else {
             return;
         };
         let map = ObstacleMap::load_dir(&dir);
@@ -198,7 +198,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn baling_main_map_obstacles_and_521_977_simulate_cleanly() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/luong_ho_khu/ba_lang_huyen")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/两湖区/巴陵县")) else {
             return;
         };
         let map = ObstacleMap::load_dir(&dir);
@@ -228,7 +228,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn long_tuyen_thon_client_regions_parse_and_walk_cleanly() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/giang_nam_khu/long_tuyen_thon")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/江南区/龙泉村")) else {
             return;
         };
         let map = ObstacleMap::load_dir(&dir);
@@ -258,7 +258,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn vu_di_son_grass_regions_fill_rect_and_walk_cleanly() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/giang_nam_khu/vu_di_son/vu_di_son")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/江南区/武夷山/武夷山")) else {
             return;
         };
         let map = ObstacleMap::load_dir(&dir);
@@ -288,7 +288,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn wudu_148_174_bridges_path_and_walk_cleanly() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/giang_nam_khu/ngu_doc_giao/ngu_doc")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/江南区/五毒教/五毒")) else {
             return;
         };
         let map = ObstacleMap::load_dir(&dir);

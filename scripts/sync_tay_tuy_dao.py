@@ -467,8 +467,6 @@ def sync(
                 path.write_bytes(new)
 
     # Kiểm tra cấu hình.
-    errors.extend(check_ten_file_tsv(tsv_path))
-
     if ws_path.is_file():
         _, ws_entries = parse_worldset(ws_path.read_bytes())
         ws_set = {mid for _, mid in ws_entries}

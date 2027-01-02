@@ -106,11 +106,11 @@ impl Tab {
     /// Ini file of the page.
     fn page(self) -> &'static str {
         match self {
-            Tab::Upgrade => "trang_do_pho",
-            Tab::Compound => "trang_hop_thanh",
-            Tab::Distill => "trang_de_thu",
-            Tab::Forge => "trang_da_tao",
-            Tab::Enchase => "trang_tuong_khiem",
+            Tab::Upgrade => "分页图谱",
+            Tab::Compound => "分页合成",
+            Tab::Distill => "分页提取",
+            Tab::Forge => "分页打造",
+            Tab::Enchase => "分页镶嵌",
         }
     }
 

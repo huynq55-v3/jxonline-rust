@@ -1,6 +1,6 @@
 //! `KUiCaveMap` — "Phân bố các mê cung sơn động", opened by `[CaveMapBtn]` under the minimap.
 //!
-//! One fixed picture (`tieu_dia_do_son_dong_dia_do_ban.ini`) with an animated arrow on the current map. The arrow
+//! One fixed picture (`小地图_山洞地图版.ini`) with an animated arrow on the current map. The arrow
 //! position is a pixel of the picture, read from `settings\cavelist.ini` (`<map id>_MapPos=x,y`);
 //! nothing is computed from world coordinates. As in the original window, any click or key closes it.
 //!
@@ -17,9 +17,9 @@ use crate::jx_features::WorldMapState;
 use crate::ui::{load_spr_frame, load_spr_frames, parse_ini, Ini};
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
 
-const LAYOUT: &str = "tieu_dia_do_son_dong_dia_do_ban";
-const DEFAULT_IMAGE: &str = r"\Spr\Ui3\tieu_dia_do\da_quai_huong_dao_son_dong_do.spr";
-const DEFAULT_SIGN: &str = r"\Spr\Ui3\tieu_dia_do\arrow.spr";
+const LAYOUT: &str = "小地图_山洞地图版";
+const DEFAULT_IMAGE: &str = r"\Spr\Ui3\小地图\打怪向导山洞图.spr";
+const DEFAULT_SIGN: &str = r"\Spr\Ui3\小地图\arrow.spr";
 
 #[derive(Component)]
 pub struct CaveMapOverlay;
@@ -281,7 +281,7 @@ mod tests {
             return;
         }
         let ini = Ini::load(&files, LAYOUT);
-        assert_eq!(jx_data::ten_file::to_new(&image_path(&ini, "CaveMap", "")), DEFAULT_IMAGE);
+        assert_eq!(image_path(&ini, "CaveMap", ""), DEFAULT_IMAGE);
         let r = ini.rect("CaveMap");
         assert_eq!((r.w, r.h), (754.0, 578.0));
         assert!(files.spr(DEFAULT_IMAGE).is_some());

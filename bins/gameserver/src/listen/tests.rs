@@ -75,6 +75,7 @@ fn admin_card_redeems_rewards_through_game_commands() {
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
     crate::module::admin_card::set_admins(&world.modules, &["cardtest"]);
     world.tickets.lock().unwrap().insert("cardtest-ticket".into(), PendingTicket {
@@ -182,8 +183,11 @@ fail admin_card_denied
     assert_eq!((stats().level, stats().skill_points, stats().attr_points), (200, 199, 995));
     open_page(8);
     let down = run("choose 0");
-    // Skill 710 is post-SHXT (120); verify level-down resets 9x skill 339 instead.
-    assert!(down.contains("level=60 ") && down.contains("skill 339 0 20"), "{down}");
+    // KSkillList::ClearSkillLevel preserves IsExpSkill (9x proficiency like 339) and resets normal skills (351).
+    assert!(
+        down.contains("level=60 ") && down.contains("skill 339 20 20") && down.contains("skill 351 0 20"),
+        "{down}"
+    );
     open_page(8);
     run("choose 9");
     assert_eq!(stats().level, 61);
@@ -330,6 +334,7 @@ fn admin_card_spawn_gold_boss_spawns_and_broadcasts_without_deadlock() {
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
         pending_dismiss_mates: Default::default(),
         battles: Default::default(),
         map_info_files: Default::default(),
@@ -648,6 +653,7 @@ fn role_data_roundtrip_preserves_buffed_max_without_double_count() {
         last_quest_hash: 0,
         team_id: 0,
         is_simbot: false,
+        dev_flags: DevFlags::default(),
     };
     let base_hp = role.stats.life_max;
     role.stats.add_to_bag(ItemInstance {
@@ -690,6 +696,8 @@ fn role_data_roundtrip_preserves_buffed_max_without_double_count() {
         base_price: 0,
         magic: vec![MagicLine { attr_id: 85, val: 25, param3: 0 }],
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     }).unwrap();
     role.stats.equip_from_bag(10, &tables).unwrap();
     assert_eq!(role.stats.life_max, base_hp + 25);
@@ -749,6 +757,7 @@ fn role_data_roundtrip_preserves_horse_slot_10() {
         last_quest_hash: 0,
         team_id: 0,
         is_simbot: false,
+        dev_flags: DevFlags::default(),
     };
     role.stats.level = 36;
     (role.stats.pk_value, role.stats.exp) = (7, -50);
@@ -795,6 +804,8 @@ fn role_data_roundtrip_preserves_horse_slot_10() {
             MagicLine { attr_id: 85, val: 20, param3: 0 },
         ],
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     };
     role.stats.add_to_bag(horse).unwrap();
     role.stats.equip_from_bag(198, &tables).unwrap();
@@ -1247,6 +1258,7 @@ fn world_with_role_from_root(acct: &str, root: DataRoot) -> World {
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: HashSet::new(),
+        no_spawn_worlds: Default::default(),
     }
 }
 
@@ -1624,23 +1636,41 @@ fn a_worn_item_goes_to_the_asked_cell_or_stays_worn() {
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
-fn the_same_medicine_still_stacks_instead_of_changing_places() {
+fn the_same_medicine_swaps_while_stackable_items_stack() {
     let Some(world) = world_with_role("acc") else { return };
+    // 1) Medicines (`potion.txt` `是否叠放 = 0`) do not stack: moving swaps their cells.
     {
         let mut accounts = world.accounts.lock().unwrap();
         let bag = &mut accounts.get_mut("acc").unwrap().role.as_mut().unwrap().stats.bag;
         bag.clear();
         for (uid, x) in [(7, 0), (8, 1)] {
-            let mut it = world.item_catalog.make_potion(uid, 0, 1, 3).unwrap();
+            let mut it = world.item_catalog.make_potion(uid, 0, 1, 1).unwrap();
             (it.grid_tab, it.grid_x, it.grid_y) = (0, x, 0);
             bag.push(it);
         }
     }
     let reply = command("bag_move 7 0 1 0", &mut Some("acc".to_string()), 1, &world);
-    assert!(reply.ends_with("ok bag_move 7\n"), "{reply}");
+    assert!(reply.ends_with("ok bag_move 7 8\n"), "{reply}");
+    // 2) Stackable items from `magicscript_stack.txt` (e.g. 6,1,196 max=100) still stack.
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let bag = &mut accounts.get_mut("acc").unwrap().role.as_mut().unwrap().stats.bag;
+        bag.clear();
+        for (uid, x) in [(17, 0), (18, 2)] {
+            let mut it = world
+                .item_catalog
+                .make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 1, 0, uid)
+                .unwrap();
+            it.count = 3;
+            (it.grid_tab, it.grid_x, it.grid_y) = (0, x, 0);
+            bag.push(it);
+        }
+    }
+    let reply = command("bag_move 17 0 2 0", &mut Some("acc".to_string()), 1, &world);
+    assert!(reply.ends_with("ok bag_move 17\n"), "{reply}");
     let accounts = world.accounts.lock().unwrap();
     let bag = &accounts["acc"].role.as_ref().unwrap().stats.bag;
-    assert_eq!(bag.iter().map(|i| (i.uid, i.count)).collect::<Vec<_>>(), [(8, 6)]);
+    assert_eq!(bag.iter().map(|i| (i.uid, i.count)).collect::<Vec<_>>(), [(18, 6)]);
 }
 
 #[test]
@@ -1782,6 +1812,8 @@ fn quickbar_supports_magicscript_rejects_invalid_and_duplicates_and_swaps_or_cle
             base_price: tpl_ok.price,
             magic: Vec::new(),
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         };
         role.stats.add_to_bag(make_stack(9001, 2)).unwrap();
         role.stats.add_to_bag(make_stack(9002, 1)).unwrap();
@@ -1932,28 +1964,28 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
     };
     let board1 = objs
         .iter()
-        .find(|o| o.world == 53 && o.script.contains("ba_lang_huyen-cao_thi_bai_1.lua"))
-        .expect("map 53 phải có vật thể cáo thị ba_lang_huyen-cao_thi_bai_1.lua")
+        .find(|o| o.world == 53 && o.script.contains("巴陵县-告示牌1.lua"))
+        .expect("map 53 phải có vật thể cáo thị 巴陵县-告示牌1.lua")
         .clone();
     let board2 = objs
         .iter()
-        .find(|o| o.world == 53 && o.script.contains("ba_lang_huyen-cao_thi_bai_2.lua"))
-        .expect("map 53 phải có vật thể cáo thị ba_lang_huyen-cao_thi_bai_2.lua")
+        .find(|o| o.world == 53 && o.script.contains("巴陵县-告示牌2.lua"))
+        .expect("map 53 phải có vật thể cáo thị 巴陵县-告示牌2.lua")
         .clone();
     world.map_objs = objs;
 
     let mut next_id = world.map_objs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
     let extra_cases = [
         (
-            r"\script\luong_ho_khu\nam_nhac_tran\obj\nam_nhac_tran-cao_thi_bai_1.lua",
+            r"\script\两湖区\南岳镇\obj\南岳镇-告示牌1.lua",
             "ladder_open 4 15",
         ),
         (
-            r"\script\tay_nam_bac_khu\duong_mon\duong_mon\obj\tay_nam_bac_khu-duong_mon-cao_thi_bai_5.lua",
+            r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌5.lua",
             "ladder_open 7 18",
         ),
         (
-            r"\script\tay_nam_bac_khu\giang_tan_thon\dia_do_obj\tay_nam_bac_khu-giang_tan_thon-cao_thi_bai_4.lua",
+            r"\script\西南北区\江津村\地图obj\西南北区-江津村-告示牌4.lua",
             "ladder_open 2 3 7 9 18 20",
         ),
     ];
@@ -1987,7 +2019,7 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
     assert!(
         board2_resp.lines().next() == Some("ladder_open 2 3 6 17")
             && board2_resp.ends_with("dlg_close\nok useobj\n"),
-        "unexpected response for ba_lang_huyen-cao_thi_bai_2.lua:\n{board2_resp}"
+        "unexpected response for 巴陵县-告示牌2.lua:\n{board2_resp}"
     );
     for (id, expected, script) in extra_objs {
         let resp = ask(&format!("useobj {id}"));
@@ -2009,7 +2041,7 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
         board1_resp.contains("dlg_text Nha môn thông cáo\n")
             && board1_resp.contains("dlg_end\n")
             && board1_resp.ends_with("ok useobj\n"),
-        "unexpected response for ba_lang_huyen-cao_thi_bai_1.lua:\n{board1_resp}"
+        "unexpected response for 巴陵县-告示牌1.lua:\n{board1_resp}"
     );
 
     let mut boards = vec![Vec::new(); LADDER_COUNT];
@@ -2231,11 +2263,27 @@ fn town_portal_unified_rules_stand_up_and_no_buy_portal() {
     }
 
     // 3) All three paths succeed in combat when sitting, stand up, and consume 1 item each.
-    for (expected_rem, cmd) in [
-        (2, "use_portal".to_string()),
-        (1, "usepotion 8".to_string()),
-        (0, format!("useitem {first_uid}")),
-    ] {
+    for (expected_rem, use_by_uid) in [(2, None), (1, Some("usepotion 8")), (0, Some("useitem"))] {
+        let cmd = match use_by_uid {
+            None => "use_portal".to_string(),
+            Some("usepotion 8") => "usepotion 8".to_string(),
+            _ => {
+                let rem_uid = {
+                    let accounts = world.accounts.lock().unwrap();
+                    accounts["acc"]
+                        .role
+                        .as_ref()
+                        .unwrap()
+                        .stats
+                        .bag
+                        .iter()
+                        .find(|i| i.genre == ITEM_GENRE_TOWNPORTAL)
+                        .expect("remaining town portal")
+                        .uid
+                };
+                format!("useitem {rem_uid}")
+            }
+        };
         {
             let mut accounts = world.accounts.lock().unwrap();
             let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
@@ -3822,6 +3870,150 @@ fn datau_all_6_quest_types_cancel_and_link_completion() {
 
 #[test]
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn datau_task_protocol_syncs_all_6_types() {
+    let Some(world) = world_with_role("acc") else { return };
+    let parse_task_line = |out: &str| -> Vec<String> {
+        out.lines()
+            .find_map(|l| l.strip_prefix("datau_task "))
+            .expect("must emit datau_task line")
+            .split('|')
+            .map(str::to_string)
+            .collect()
+    };
+    let emit_for = |setup: &dyn Fn(&mut Role)| -> Vec<String> {
+        let mut out = String::new();
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.stats.bag.clear();
+        role.stats.tasks.clear();
+        setup(role);
+        super::commands::emit_datau_lines(
+            role,
+            false,
+            &world.modules,
+            Some(&world.root),
+            &world.player_tables,
+            &world.item_catalog,
+            &mut out,
+        );
+        assert!(out.contains("datau "), "must retain legacy datau line: {out}");
+        parse_task_line(&out)
+    };
+
+    // Inactive (course = 0)
+    let f0 = emit_for(&|_| {});
+    assert_eq!(f0.len(), 17);
+    assert_eq!(f0[0], "0");
+
+    // Type 1: buygoods (row 2 -> Thanh Phong Kiếm (Kim), Tương Dương 78)
+    let f1 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 1);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f1[0], "1");
+    assert_eq!(f1[1], "2");
+    assert_eq!(f1[4], "1"); // need
+    assert_eq!(f1[5], "78"); // Tương Dương
+    assert_eq!((f1[6].as_str(), f1[7].as_str(), f1[8].as_str()), ("0", "0", "0"));
+    assert_eq!((f1[9].as_str(), f1[10].as_str()), ("3", "0"));
+    assert_eq!(f1[15], "0"); // not in bag yet
+    assert!(f1[16].contains("Mua "), "type 1 summary: {}", f1[16]);
+
+    // Type 1 ready once matching item is in bag
+    let f1_ready = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 1);
+        role.stats.tasks.insert(1030, 2);
+        let mut sword = world
+            .item_catalog
+            .make_lua_item(0, 0, 0, 3, 0, 880_001)
+            .expect("sword");
+        sword.level = 3;
+        sword.series = 0;
+        role.stats.add_to_bag(sword).unwrap();
+    });
+    assert_eq!((f1_ready[3].as_str(), f1_ready[15].as_str()), ("1", "1"));
+
+    // Type 2: findgoods (row 2 -> Giới Chỉ (Kim), 0/3/0)
+    let f2 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 2);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f2[0], "2");
+    assert_eq!((f2[6].as_str(), f2[7].as_str(), f2[8].as_str()), ("0", "3", "0"));
+    assert_eq!(f2[10], "0");
+    assert!(f2[16].contains("Tìm vật phẩm:"), "type 2 summary: {}", f2[16]);
+
+    // Type 3: showgoods (row 2 -> attr 85 tăng sinh lực 1..=50)
+    let f3 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 3);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f3[0], "3");
+    assert_eq!((f3[11].as_str(), f3[12].as_str(), f3[13].as_str()), ("85", "1", "50"));
+    assert_eq!(f3[15], "0");
+    assert!(f3[16].contains("Cho xem:"), "type 3 summary: {}", f3[16]);
+
+    // Type 3 ready with matching magic line
+    let f3_ready = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 3);
+        role.stats.tasks.insert(1030, 2);
+        let mut eq = world.item_catalog.make_lua_item(0, 0, 0, 3, 0, 880_002).unwrap();
+        eq.magic.push(crate::item::MagicLine { attr_id: 85, val: 20, param3: 0 });
+        role.stats.add_to_bag(eq).unwrap();
+    });
+    assert_eq!((f3_ready[3].as_str(), f3_ready[15].as_str()), ("1", "1"));
+
+    // Type 4: findmaps (map 193, 2/5 -> active; 5/5 -> ready)
+    let f4 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 4);
+        role.stats.tasks.insert(1030, 2);
+        role.stats.tasks.insert(1031, 193);
+        role.stats.tasks.insert(1032, (5 << 8) | 1);
+        role.stats.tasks.insert(1025, 2);
+    });
+    assert_eq!(f4[0], "4");
+    assert_eq!((f4[3].as_str(), f4[4].as_str(), f4[5].as_str()), ("2", "5", "193"));
+    assert_eq!(f4[15], "0");
+    assert!(f4[16].contains("Địa Đồ Chí"), "type 4 summary: {}", f4[16]);
+
+    // Type 5: upground (row 2 -> NumericType=2 EXP, NumericValue=5000)
+    let f5 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 5);
+        role.stats.tasks.insert(1030, 2);
+        role.stats.level = 10;
+        role.stats.exp = 2000;
+        role.stats.tasks.insert(1033, 10);
+        role.stats.tasks.insert(1034, 500);
+        role.stats.tasks.insert(2574, 0);
+    });
+    assert_eq!(f5[0], "5");
+    assert_eq!(f5[11], "2"); // NumericType = EXP
+    assert_eq!((f5[3].as_str(), f5[4].as_str()), ("1500", "5000"));
+    assert_eq!(f5[15], "0");
+    assert!(f5[16].contains("Kinh nghiệm"), "type 5 summary: {}", f5[16]);
+
+    // Type 6: worldmaps (row 3 -> TaskID 6002, 5 shards, 3 collected)
+    let f6 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 6);
+        role.stats.tasks.insert(1030, 3);
+        role.stats.tasks.insert(1027, 3);
+    });
+    assert_eq!(f6[0], "6");
+    assert_eq!((f6[3].as_str(), f6[4].as_str()), ("3", "5"));
+    assert_eq!(f6[15], "0");
+    assert!(f6[16].contains("Mảnh SHXT"), "type 6 summary: {}", f6[16]);
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn datau_give_items_guard_restores_and_remove_item_clears_stack() {
     let Some(world) = world_with_role("acc") else { return };
     // Verify GiveItemsGuard clears GIVE_ITEMS on normal drop and panic unwind.
@@ -5278,6 +5470,7 @@ end
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
 
     let (tx_caller, rx_caller) = std::sync::mpsc::channel();
@@ -5420,6 +5613,7 @@ fn task_temps_stay_in_session_and_clear_on_reenter() {
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
     let role_name = "TempTaskTester";
     let acct = "temptask";
@@ -5568,6 +5762,8 @@ fn test_skill_40_ground_cast_dashes_without_target() {
         icon: String::new(),
         magic: Vec::new(),
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     };
     {
         let mut accounts = world.accounts.lock().unwrap();
@@ -5891,6 +6087,8 @@ fn test_pvp_skill_323_many_attack_schedules_five_child_strikes() {
             icon: String::new(),
             magic: Vec::new(),
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         });
         role.stats.skills.push(crate::player::PlayerSkill { id: 323, level: 1, exp: 0 });
     }
@@ -6012,6 +6210,7 @@ end
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
 
     let acct = "rev305";
@@ -6282,6 +6481,7 @@ end
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
 
     let acct = "fac277";
@@ -6424,6 +6624,137 @@ fn shop_sell_475_partial_stack_validation_and_rounding() {
         assert_eq!(role.stats.cash, 232);
         assert!(role.stats.bag.is_empty());
     }
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn shop_sell_follows_forbititem_forbitsell() {
+    let Some(world) = world_with_role("acc_sell_forbit") else { return };
+    let mut acct = Some("acc_sell_forbit".to_string());
+
+    {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc_sell_forbit").unwrap().role.as_mut().unwrap();
+        let mut out = String::new();
+        emit_script_outcome(
+            String::new(),
+            ScriptOutcome {
+                open_shop: Some(7),
+                ..Default::default()
+            },
+            role,
+            &world.player_tables,
+            &world.root,
+            &world.modules,
+            &world.item_catalog,
+            &world.next_uid,
+            &mut out,
+        );
+        role.stats.cash = 0;
+        role.stats.set_fight_state(0);
+        role.stats.bag.clear();
+
+        let (portal, _) = world
+            .item_catalog
+            .make_good_instance(446, 301)
+            .expect("Thổ Địa Phù goods 446");
+        assert_eq!(portal.price, 500);
+        assert!(!portal.forbit_sell);
+        role.stats.bag.push(portal);
+
+        let gold = world
+            .item_catalog
+            .make_gold_equip_by_id(1, 302, 1)
+            .expect("Hoàng Kim 1");
+        assert_eq!(gold.quality, 2);
+        role.stats.bag.push(gold);
+
+        let mut purple = crate::item::ItemInstance {
+            uid: 303,
+            name: "Đồ tím".into(),
+            genre: 0,
+            quality: 3,
+            price: 400,
+            ..Default::default()
+        };
+        world.item_catalog.stamp_forbit_sell(&mut purple);
+        assert!(!purple.forbit_sell, "đồ tím SHXT không bị ForbitSell");
+        role.stats.bag.push(purple);
+
+        let mut quest = crate::item::ItemInstance {
+            uid: 304,
+            name: "Nhiệm vụ".into(),
+            genre: crate::item::ITEM_GENRE_QUEST,
+            price: 100,
+            ..Default::default()
+        };
+        world.item_catalog.stamp_forbit_sell(&mut quest);
+        role.stats.bag.push(quest);
+
+        let mut forbidden = crate::item::ItemInstance {
+            uid: 305,
+            name: "Cấm bán".into(),
+            genre: crate::item::ITEM_GENRE_MAGIC,
+            detail: 1,
+            particular: 2279,
+            quality: 0,
+            level: 1,
+            price: 100,
+            ..Default::default()
+        };
+        world.item_catalog.stamp_forbit_sell(&mut forbidden);
+        assert!(forbidden.forbit_sell);
+        role.stats.bag.push(forbidden);
+
+        let mut bot_portal = world
+            .item_catalog
+            .make_good_instance(446, 306)
+            .expect("phù bot")
+            .0;
+        bot_portal.price = 0;
+        role.stats.bag.push(bot_portal);
+
+        let mut bot_card = crate::module::simbot::bot_card::make_bot_card(&world);
+        bot_card.uid = 307;
+        role.stats.bag.push(bot_card);
+    }
+
+    let reply = command("sell 301", &mut acct, 1, &world);
+    assert!(reply.contains("ok sell 301\n"), "Thổ Địa Phù phải bán được, reply={reply}");
+    {
+        let accounts = world.accounts.lock().unwrap();
+        let role = accounts.get("acc_sell_forbit").unwrap().role.as_ref().unwrap();
+        assert_eq!(role.stats.cash, 125);
+    }
+
+    let gold_price = {
+        let accounts = world.accounts.lock().unwrap();
+        let role = accounts.get("acc_sell_forbit").unwrap().role.as_ref().unwrap();
+        role.stats.bag.iter().find(|i| i.uid == 302).unwrap().sell_price()
+    };
+    let reply = command("sell 302", &mut acct, 1, &world);
+    assert!(reply.contains("ok sell 302\n"), "Hoàng Kim ForbitSell=0 phải bán được, reply={reply}");
+    {
+        let accounts = world.accounts.lock().unwrap();
+        let role = accounts.get("acc_sell_forbit").unwrap().role.as_ref().unwrap();
+        assert_eq!(role.stats.cash, 125 + gold_price);
+    }
+
+    let reply = command("sell 303", &mut acct, 1, &world);
+    assert!(reply.contains("ok sell 303\n"), "đồ tím phải bán được, reply={reply}");
+
+    let reply = command("sell 304", &mut acct, 1, &world);
+    assert!(reply.contains("ok sell fail"), "genre 4 không bán, reply={reply}");
+    assert!(reply.contains("nhiệm vụ"), "reply={reply}");
+
+    let reply = command("sell 305", &mut acct, 1, &world);
+    assert!(reply.contains("ok sell fail"), "ForbitSell không bán, reply={reply}");
+
+    let reply = command("sell 306", &mut acct, 1, &world);
+    assert!(reply.contains("cố định"), "phù bot price=0 không bán, reply={reply}");
+
+    let reply = command("sell 307", &mut acct, 1, &world);
+    assert!(reply.contains("cố định"), "Thẻ Simbot không bán, reply={reply}");
 }
 
 #[test]
@@ -6702,6 +7033,7 @@ end
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
 
     let (tx1, rx1) = std::sync::mpsc::channel();
@@ -6965,6 +7297,7 @@ fn lua_player_index_talk_updates_teammate_atomically_rolls_back_on_error_and_han
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
 
     let (tx1, _rx1) = std::sync::mpsc::channel();
@@ -7146,6 +7479,7 @@ fn pending_dismiss_mates_cleared_in_mem_and_on_remarry() {
         map_rules: MapRules::of_jx(),
         safe_zones: Default::default(),
         toggle_gate_tids: Default::default(),
+        no_spawn_worlds: Default::default(),
     };
     let (tx1, _rx1) = std::sync::mpsc::channel();
     let (tx2, _rx2) = std::sync::mpsc::channel();
@@ -7610,19 +7944,19 @@ fn find_safe_quest_tp_landing_never_jumps_across_wall_to_wider_room() {
 #[test]
 fn wudang_quest_obj_names_override_reused_data_ids() {
     let chests = [
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj01.lua", "Bảo rương 1"),
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj02.lua", "Bảo rương 2"),
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj03.lua", "Bảo rương 3"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj01.lua", "Bảo rương 1"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj02.lua", "Bảo rương 2"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj03.lua", "Bảo rương 3"),
     ];
     for (script, expected) in chests {
         assert_eq!(crate::listen::world_data::wudang_quest_obj_name(script), Some(expected));
     }
     let herbs = [
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj04.lua", "Đương Quy"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj05.lua", "Hợp Hoan"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj06.lua", "Huyền Sâm"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj07.lua", "Phòng Kỷ"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj08.lua", "Chu Sa"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj04.lua", "Đương Quy"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj05.lua", "Hợp Hoan"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj06.lua", "Huyền Sâm"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj07.lua", "Phòng Kỷ"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj08.lua", "Chu Sa"),
     ];
     for (script, expected) in herbs {
         assert_eq!(crate::listen::world_data::wudang_quest_obj_name(script), Some(expected));
@@ -7664,7 +7998,7 @@ fn quest_tp_safe_landing_clears_walls_at_wudang_fumu_and_jiguan_cave() {
             193 * 512 + 256,
             "Võ Đang Sơn -> Phụ Mẫu Điện",
             true, // expect lgx > 1620 (courtyard)
-            "maps/trung_nguyen_nam_khu/vo_dang_phai/vo_dang_phai",
+            "maps/中原南区/武当派/武当派",
         ),
         (
             90,
@@ -7672,7 +8006,7 @@ fn quest_tp_safe_landing_clears_walls_at_wudang_fumu_and_jiguan_cave() {
             199 * 512 + 256,
             "Phục Ngưu Sơn Đông -> Kê Quán động",
             false, // expect lgx < 1620 (playable path)
-            "maps/trung_nguyen_nam_khu/phuc_nguu_son/phuc_nguu_son_dong",
+            "maps/中原南区/伏牛山/伏牛山东",
         ),
     ];
     let client_data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
@@ -7761,7 +8095,7 @@ fn quest_tp_wudang_lv60_blacksmith_yamen_and_three_chests_exact_landing() {
                 continue;
             }
             let vpath = format!("\\{}", rel.trim_start_matches('/').replace('/', "\\"));
-            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath)));
+            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
             trap_scripts.entry(id).or_insert(vpath);
         }
         (world.revive_positions, world.default_revive) = load_revive_positions(&root);

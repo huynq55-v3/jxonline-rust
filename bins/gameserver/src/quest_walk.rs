@@ -118,7 +118,7 @@ impl QuestMaps {
             if rel.to_ascii_lowercase().ends_with(".lua") && rel.contains("trap") {
                 let vpath = format!("\\{}", rel.trim_start_matches('/').replace('/', "\\"));
                 if let Some(to) = root.read_text(&vpath).ok().as_deref().and_then(parse_newworld_target) {
-                    trap_target.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath))), to);
+                    trap_target.insert(jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath)), to);
                 }
             }
         }

@@ -94,7 +94,7 @@ impl MapView {
     }
 }
 
-/// `MapList.ini`: `53=luong_ho_khu\ba_lang_huyen` -> `maps/luong_ho_khu/ba_lang_huyen`
+/// `MapList.ini`: `53=两湖区\巴陵县` -> `maps/两湖区/巴陵县`
 pub fn map_dir(files: &Files, world: i32) -> Option<PathBuf> {
     let text = files.text("settings/MapList.ini")?;
     let want = format!("{world}=");
@@ -103,12 +103,11 @@ pub fn map_dir(files: &Files, world: i32) -> Option<PathBuf> {
     let rel_low = rel.to_ascii_lowercase();
     let dir_low = files.root.join("maps").join(&rel_low);
     let dir = files.root.join("maps").join(&rel);
-    let dir_new = files.root.join("maps").join(jx_data::ten_file::to_new(&rel_low).as_ref());
-    if let Some(on_disk) = [&dir_new, &dir_low, &dir].into_iter().find(|d| d.is_dir()) {
+    if let Some(on_disk) = [&dir_low, &dir].into_iter().find(|d| d.is_dir()) {
         return Some(on_disk.clone());
     }
-    if files.has_map_dir(&dir_new) {
-        return Some(dir_new);
+    if files.has_map_dir(&dir_low) {
+        return Some(dir_low);
     }
     (files.pak_count() > 0).then_some(dir_low)
 }
@@ -241,6 +240,7 @@ fn fill_missing_tile_from_buf(
     src_buf: &[u8],
     src_h: i32,
     src_v: i32,
+    only_uncovered: bool,
 ) {
     let expected_len = (REGION_W * REGION_H * 4) as usize;
     if src_buf.len() < expected_len || canvas.len() < expected_len {
@@ -277,7 +277,9 @@ fn fill_missing_tile_from_buf(
             }
             let s_off = sy as usize * stride + sx as usize * 4;
             let d_off = dy as usize * stride + dx as usize * 4;
-            canvas[d_off..d_off + 4].copy_from_slice(&src_buf[s_off..s_off + 4]);
+            if !only_uncovered || canvas[d_off + 3] == 0 {
+                canvas[d_off..d_off + 4].copy_from_slice(&src_buf[s_off..s_off + 4]);
+            }
         }
     }
 }
@@ -337,27 +339,22 @@ fn patch_missing_tiles_from_neighbors(
         let n_idx = hash % neighbor_pixels.len();
         let src_h = ((hash % tiles_per_axis as usize) as i32) * 2;
         let src_v = (((hash / 3) % tiles_per_axis as usize) as i32) * 2;
-        fill_missing_tile_from_buf(canvas, h, v, neighbor_pixels[n_idx], src_h, src_v);
+        fill_missing_tile_from_buf(canvas, h, v, neighbor_pixels[n_idx], src_h, src_v, false);
     }
 }
 
 fn render_region_with_missing(files: &Files, d: &[u8]) -> Option<(Vec<u8>, Vec<(i32, i32)>)> {
     let g = section(d, 4)?; // Ground.dat
     let mut canvas = vec![0u8; (REGION_W * REGION_H * 4) as usize];
-    for px in canvas.chunks_exact_mut(4) {
-        px[3] = 255;
-    }
+    // Alpha tracks coverage while painting. Ground entries may span multiple
+    // 64px cells, and some cells have no entry at all.
     let nodes = u32_at(g, 0)?;
     let mut p = 12;
-    let mut missing_cells: Vec<(i32, i32)> = Vec::new();
-    let mut valid_tiles: Vec<(i32, i32)> = Vec::new();
     for _ in 0..nodes {
         let (h, v, frame, len) = (u16_at(g, p)?, u16_at(g, p + 2)?, u16_at(g, p + 4)?, u16_at(g, p + 6)?);
         let name = name_of(g.get(p + 8..p + 8 + len)?);
         p += 8 + len;
-        let (hi, vi) = (h as i32, v as i32);
         if is_placeholder_tile(&name) {
-            missing_cells.push((hi, vi));
             continue;
         }
         if let Some(s) = files.spr(&name) {
@@ -367,31 +364,51 @@ fn render_region_with_missing(files: &Files, d: &[u8]) -> Option<(Vec<u8>, Vec<(
                     &f.rgba,
                     f.width as i32,
                     f.height as i32,
-                    hi * CELL + f.offset_x as i32,
-                    vi * CELL + f.offset_y as i32,
+                    h as i32 * CELL + f.offset_x as i32,
+                    v as i32 * CELL + f.offset_y as i32,
                 );
-                valid_tiles.push((hi, vi));
-            } else {
-                missing_cells.push((hi, vi));
             }
-        } else {
-            missing_cells.push((hi, vi));
         }
     }
-    // If this region already has valid 64x64 terrain tiles, clone from its own nearest valid
-    // tile so partially-painted border regions stay seamless without cross-biome seams.
+
+    let missing_cells = repair_ground_coverage(&mut canvas);
+    Some((canvas, missing_cells))
+}
+
+/// Fill only unpainted pixels. A ground sprite can cover several cells and
+/// omitted entries can leave holes even when no sprite lookup failed.
+fn repair_ground_coverage(canvas: &mut [u8]) -> Vec<(i32, i32)> {
+    let mut missing_cells = Vec::new();
+    let mut valid_tiles = Vec::new();
+    for v in (0..REGION_H / CELL).step_by(2) {
+        for h in (0..REGION_W / CELL).step_by(2) {
+            let covered = (0..TILE_SIZE).all(|dy| {
+                (0..TILE_SIZE).all(|dx| {
+                    let i = (((v * CELL + dy) * REGION_W + h * CELL + dx) * 4) as usize;
+                    canvas[i + 3] != 0
+                })
+            });
+            if covered {
+                valid_tiles.push((h, v));
+            } else {
+                missing_cells.push((h, v));
+            }
+        }
+    }
+    // Fill uncovered pixels from the nearest real tile without overwriting
+    // terrain already drawn by a larger or partially transparent sprite.
     if !missing_cells.is_empty() && !valid_tiles.is_empty() {
-        let snapshot = canvas.clone();
+        let snapshot = canvas.to_vec();
         for &(h, v) in &missing_cells {
             let &(sh, sv) = valid_tiles
                 .iter()
                 .min_by_key(|&&(vh, vv)| (vh - h).pow(2) + (vv - v).pow(2))
                 .unwrap();
-            fill_missing_tile_from_buf(&mut canvas, h, v, &snapshot, sh, sv);
+            fill_missing_tile_from_buf(canvas, h, v, &snapshot, sh, sv, true);
         }
         missing_cells.clear();
     }
-    Some((canvas, missing_cells))
+    missing_cells
 }
 
 pub fn render_region(files: &Files, d: &[u8]) -> Option<Vec<u8>> {
@@ -836,7 +853,7 @@ fn joints_close(u: (i32, i32), v: (i32, i32)) -> bool {
 /// split one continuous piecewise-linear wall across several slices meeting at convex
 /// or concave corners. Extrapolating a single slice's slope past its `[a.0, b.0]`
 /// interval across a convex V-corner reverses front/back classification for trees,
-/// props, NPCs, and players standing beside the adjacent wall (e.g. `phu_dung_thu\1.spr`
+/// props, NPCs, and players standing beside the adjacent wall (e.g. `芙蓉树\1.spr`
 /// beside `house072\1.spr f=10`, which previously pushed `f=10` in front of both the
 /// tree and `Đệ tử Cái Bang`). Walking connected segments and clamping at the
 /// outermost polyline endpoints matches original JX1's `KIpotBranch` partitioning.
@@ -1370,10 +1387,10 @@ mod animation_tests {
         };
         // Variant/directional atlases must stay static on their map-selected frame.
         for rel in [
-            r"du_hy_tu_nguyen\my_thuat_do_to\thanh_thi\thong_dung\that_ngoai\dao_lo\road002.spr",
-            r"du_hy_tu_nguyen\my_thuat_do_to\thanh_thi\thong_dung\that_ngoai\bai_phuong\building013\tga(fz)\b013_v2_top.spr",
-            r"du_hy_tu_nguyen\my_thuat_do_to\da_ngoai\hoa_hoa_thao_thao\grass_1025_04.spr",
-            r"du_hy_tu_nguyen\my_thuat_do_to\da_ngoai\thu_moc\trung_thu.spr",
+            r"游戏资源\美术图素\城市\通用\室外\道路\road002.spr",
+            r"游戏资源\美术图素\城市\通用\室外\牌坊\building013\tga(fz)\b013_v2_top.spr",
+            r"游戏资源\美术图素\野外\花花草草\grass_1025_04.spr",
+            r"游戏资源\美术图素\野外\树木\中树.spr",
         ] {
             if let Some(s) = spr(rel) {
                 assert!(!is_loop_anim(&s), "variant atlas must be static: {rel}");
@@ -1381,10 +1398,10 @@ mod animation_tests {
         }
         // Genuine loop animations stay animated.
         for rel in [
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\thuy_ba\thuy_ba_00.spr",
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\hoa\cau_hoa.spr",
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\dung_nham\doc_yen.spr",
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\thanh_thi_thon_tran\city-moc004_004.spr",
+            r"游戏资源\地图动画\水波\水波_00.spr",
+            r"游戏资源\地图动画\火\篝火.spr",
+            r"游戏资源\地图动画\熔岩\毒烟.spr",
+            r"游戏资源\地图动画\城市村镇\city-moc004_004.spr",
         ] {
             if let Some(s) = spr(rel) {
                 assert!(is_loop_anim(&s), "loop animation must animate: {rel}");
@@ -1447,7 +1464,7 @@ mod animation_tests {
     fn line_wall_depth_sorts_behind_overlapping_front_prop() {
         // Exact Ba Lang Huyen grocery coordinates:
         // house067_2\3.spr f=2: op1=(51127, 101254) -> op2=(51340, 101458), bbox=(51127, 50364, 51340, 50730), base_foot=50678.0
-        // dung.spr f=5: op1=(51083, 101328), bbox=(51083, 50567, 51189, 50665), foot=50664.0 (strictly in front of line)
+        // 桶.spr f=5: op1=(51083, 101328), bbox=(51083, 50567, 51189, 50665), foot=50664.0 (strictly in front of line)
         let barrel = SortCandidate {
             entity: None,
             is_line: false,
@@ -1629,7 +1646,7 @@ mod animation_tests {
             }
         };
 
-        // 1. Ba Lang Huyen Yamen gate left wing (`house092\a.spr` f=4) vs stone lion (`thach_su_dai_huu.spr` f=0,1).
+        // 1. Ba Lang Huyen Yamen gate left wing (`house092\a.spr` f=4) vs stone lion (`石狮大右.spr` f=0,1).
         let left_wing = mk_line((52175, 101369), (52453, 101625), (52175, 50463, 52453, 50813), 50748.5);
         let lion_f0 = mk_line((52146, 101395), (52185, 101433), (52146, 50614, 52185, 50717), 50707.0);
         let lion_f1 = mk_line((52185, 101433), (52233, 101385), (52185, 50614, 52233, 50717), 50704.5);
@@ -1656,7 +1673,7 @@ mod animation_tests {
             lion_f1.foot
         );
 
-        // 2. Right wing (`house092\a.spr` f=5) vs back white wall (`bach_tuong\135.spr` f=2) and front tree.
+        // 2. Right wing (`house092\a.spr` f=5) vs back white wall (`白墙\135.spr` f=2) and front tree.
         let right_wing = mk_line((52453, 101625), (52739, 101365), (52453, 50463, 52739, 50813), 50747.5);
         let back_wall = mk_line((52452, 101562), (52493, 101603), (52452, 50668, 52493, 50802), 50791.2);
         let front_tree = mk_point((52568, 101595), (52498, 50615, 52652, 50807), 50797.5);
@@ -1813,7 +1830,7 @@ mod animation_tests {
         let furong = view.region_bios[&(99, 97)]
             .iter()
             .find(|b| !b.is_line && b.op1 == (50929, 99998))
-            .expect("phu_dung_thu\\1.spr");
+            .expect("芙蓉树\\1.spr");
         let f11 = view.region_bios[&(100, 97)]
             .iter()
             .find(|b| b.op1 == (51318, 99802) && b.op2 == (51552, 99580))
@@ -1823,7 +1840,7 @@ mod animation_tests {
         assert!(view.entity_depth(51371.0, 99857.0) > depth(f11.cur_foot), "Chủ Tửu Lâu must draw in front of Tửu Lâu f=11");
         assert!(view.entity_depth(51520.0, 99630.0) > depth(f11.cur_foot), "Player on upper-right step must draw in front of Tửu Lâu f=11");
 
-        // Case 2 (Tạp Hóa #166): house067_2\3.spr f=2 (100,98) behind dung.spr (99,98)
+        // Case 2 (Tạp Hóa #166): house067_2\3.spr f=2 (100,98) behind 桶.spr (99,98)
         let grocery_f2 = view.region_bios[&(100, 98)]
             .iter()
             .find(|b| b.op1 == (51127, 101254) && b.op2 == (51340, 101458))
@@ -1831,10 +1848,10 @@ mod animation_tests {
         let barrel = view.region_bios[&(99, 98)]
             .iter()
             .find(|b| !b.is_line && b.op1 == (51083, 101328))
-            .expect("dung.spr");
+            .expect("桶.spr");
         assert!(grocery_f2.cur_foot < barrel.cur_foot, "grocery wall ({}) must draw behind barrel ({})", grocery_f2.cur_foot, barrel.cur_foot);
 
-        // Case 3 (Cổng Nha Môn #589): house092\a.spr f=4 (102,98) behind thach_su_dai_huu.spr (101,98)
+        // Case 3 (Cổng Nha Môn #589): house092\a.spr f=4 (102,98) behind 石狮大右.spr (101,98)
         let yamen_f4 = view.region_bios[&(102, 98)]
             .iter()
             .find(|b| b.op1 == (52175, 101369) && b.op2 == (52453, 101625))
@@ -1842,7 +1859,7 @@ mod animation_tests {
         let lion = view.region_bios[&(101, 98)]
             .iter()
             .find(|b| b.is_line && b.op1 == (52185, 101433) && b.op2 == (52233, 101385))
-            .expect("thach_su_dai_huu.spr f=1");
+            .expect("石狮大右.spr f=1");
         assert!(yamen_f4.cur_foot < lion.cur_foot, "Yamen gate ({}) must draw behind stone lion ({})", yamen_f4.cur_foot, lion.cur_foot);
     }
 
@@ -2057,5 +2074,50 @@ pub fn stream(
         let path = region_file(&dir, k.0, k.1);
         let task = AsyncComputeTaskPool::get().spawn(async move { prepare(&files, &path) });
         view.pending.insert(k, task);
+    }
+}
+
+#[cfg(test)]
+mod xiangyang_ground_tests {
+    use super::*;
+
+    #[test]
+    fn ground_coverage_preserves_large_tiles_and_fills_implicit_holes() {
+        let mut canvas = vec![0; (REGION_W * REGION_H * 4) as usize];
+        let large = [40, 80, 120, 255].repeat(128 * 128);
+        blit(&mut canvas, &large, 128, 128, 0, 0);
+        let pixel = |buf: &[u8], x: usize, y: usize| {
+            let i = (y * REGION_W as usize + x) * 4;
+            <[u8; 4]>::try_from(&buf[i..i + 4]).unwrap()
+        };
+        assert!(repair_ground_coverage(&mut canvas).is_empty());
+        assert_eq!(pixel(&canvas, 100, 100), [40, 80, 120, 255]);
+        assert_eq!(pixel(&canvas, 500, 500), [40, 80, 120, 255]);
+        // A partially painted cell must retain its existing pixels.
+        let i = (10 * REGION_W as usize + 10) * 4;
+        canvas[i..i + 4].fill(0);
+        canvas[0..4].copy_from_slice(&[1, 2, 3, 255]);
+        assert!(repair_ground_coverage(&mut canvas).is_empty());
+        assert_eq!(pixel(&canvas, 0, 0), [1, 2, 3, 255]);
+        assert_ne!(pixel(&canvas, 10, 10)[3], 0);
+
+        let mut empty = vec![0; (REGION_W * REGION_H * 4) as usize];
+        assert_eq!(repair_ground_coverage(&mut empty).len(), 64);
+    }
+
+    #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    fn xiangyang_ground_regions_use_real_tiles_645() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan_with_pak(&root, None);
+        let dir = map_dir(&files, 78).expect("map Tương Dương");
+        for (x, y) in [(82, 97), (85, 97), (90, 97), (82, 110), (81, 108)] {
+            let bytes = files.read_map_file(&region_file(&dir, x, y)).expect("vùng map");
+            let (pixels, missing) = render_region_with_missing(&files, &bytes).expect("nền map");
+            let black = pixels.chunks_exact(4).filter(|p| p[..3] == [0, 0, 0]).count();
+            eprintln!("region {x}/{y}: missing={:?} black={black}", missing.len());
+            assert!(missing.is_empty(), "vùng {x}/{y}: thiếu tile {missing:?}");
+            assert!(black < (REGION_W * REGION_H / 100) as usize, "vùng {x}/{y}: {black} điểm đen");
+        }
     }
 }

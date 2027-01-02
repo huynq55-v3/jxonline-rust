@@ -4,7 +4,7 @@
 //! `ui_manager::handle_escape_key`). The UI is the Vietnamese client's
 //! `Ui/Ui3/UiESCDlg.ini`: five stone buttons with baked Vietnamese text, no frame
 //! image behind them. The sprites come unchanged from its `update01.pak`
-//! (`\spr\Ui3\he_thong\he_thong-*.spr`) and live in `Spr/Ui3/vltk_vi/esc_*.spr`, because
+//! (`\spr\Ui3\系统\he_thong-*.spr`) and live in `Spr/Ui3/vltk_vi/esc_*.spr`, because
 //! `data/client` has the Chinese sprites under the original paths.
 //!
 //! "THOÁT" returns to the login screen and "TRỞ LẠI" closes the menu. The options window opens over the

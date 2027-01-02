@@ -2,40 +2,40 @@
 
 use crate::quest_walk::{data, QuestMaps, Walk};
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\thuy_yen_tiep_dan_de_tu.lua";
-const MASTER: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\chu_phong\npc\lo_nhan_doan_ham_yen.lua";
-const YAN: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thu_ngoc_sanh\npc\lo_nhan_yen_hieu_thien.lua";
-const HE: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\bach_hoa_dinh\npc\lo_nhan_ha_mo_tuyet.lua";
-const CHUNXIANG: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\npc\lo_nhan_xuan_huong_ba_ba.lua";
-const LI: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\npc\lo_nhan_ly_thu_thuy.lua";
-const FOX: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\npc\chien_dau_cyl10_hong_ho.lua";
-const FLOWER: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\obj\kiem_thap_cyl20_dai_man_da_la_hoa.lua";
-const POISON_TIMER: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thu_ngoc_sanh\npc\cy20_ontimer.lua";
-const GATE_IN: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\npc\lo_nhan_thuy_yen_mon_de_tu_01.lua";
-const GATE_OUT: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\npc\lo_nhan_thuy_yen_mon_de_tu_02.lua";
-const GATE_FOE: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\thuy_yen_mon\npc\chien_dau_cylen_thuy_yen_mon_de_tu.lua";
-const FLORIST: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_phu\npc\lo_nhan_doan_hoa_nong.lua";
-const BANDIT: &str = r"\script\tay_nam_nam_khu\diem_thuong_son\tho_phi_me_cung\npc\chien_dau_cyl30_tho_phi.lua";
-const BOATMAN: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_phu\npc\lo_nhan_thuyen_gia.lua";
-const BUTTERFLY: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_phu\obj\kiem_thap_cyl30_bich_thuong_phuong_diep.lua";
-const WORM: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_phu\obj\kiem_thap_cyl30_hong_khau_dan.lua";
-const TUNNEL_FOE: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\ac_ba_gia_dia_dao\npc\chien_dau_cyl40_ac_ba_da_thu.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\翠烟接引弟子.lua";
+const MASTER: &str = r"\script\西南南区\翠烟门\主房\npc\路人_尹含烟.lua";
+const YAN: &str = r"\script\西南南区\翠烟门\守玉厅\npc\路人_嫣晓倩.lua";
+const HE: &str = r"\script\西南南区\翠烟门\百花厅\npc\路人_何暮雪.lua";
+const CHUNXIANG: &str = r"\script\西南南区\翠烟门\翠烟门\npc\路人_春香婆婆.lua";
+const LI: &str = r"\script\西南南区\翠烟门\翠烟门\npc\路人_郦秋水.lua";
+const FOX: &str = r"\script\西南南区\翠烟门\翠烟门\npc\战斗_cyl10_红狐.lua";
+const FLOWER: &str = r"\script\西南南区\翠烟门\翠烟门\obj\捡拾_cyl20_大曼陀罗花.lua";
+const POISON_TIMER: &str = r"\script\西南南区\翠烟门\守玉厅\npc\cy20_ontimer.lua";
+const GATE_IN: &str = r"\script\西南南区\翠烟门\翠烟门\npc\路人_翠烟门弟子01.lua";
+const GATE_OUT: &str = r"\script\西南南区\翠烟门\翠烟门\npc\路人_翠烟门弟子02.lua";
+const GATE_FOE: &str = r"\script\西南南区\翠烟门\翠烟门\npc\战斗_cylen_翠烟门弟子.lua";
+const FLORIST: &str = r"\script\西南南区\大理府\大理府\npc\路人_段花农.lua";
+const BANDIT: &str = r"\script\西南南区\点苍山\土匪迷宫\npc\战斗_cyl30_土匪.lua";
+const BOATMAN: &str = r"\script\西南南区\大理府\大理府\npc\路人_船家.lua";
+const BUTTERFLY: &str = r"\script\西南南区\大理府\大理府\obj\捡拾_cyl30_碧裳凤蝶.lua";
+const WORM: &str = r"\script\西南南区\大理府\大理府\obj\捡拾_cyl30_红蚯蚓.lua";
+const TUNNEL_FOE: &str = r"\script\西南南区\大理府\恶霸家地道\npc\战斗_cyl40_恶霸打手.lua";
 const KEY_FOES: [(&str, &str, i32); 3] = [
-    (r"\script\tay_nam_nam_khu\diem_thuong_son\diem_thuong_son_dong_tang_1\npc\chien_dau_cyl40_ac_ba_bao_tieu.lua", "197", 171),
-    (r"\script\tay_nam_nam_khu\diem_thuong_son\diem_thuong_son_dong_tang_2\npc\chien_dau_cyl40_ac_ba_ho_vien.lua", "196", 172),
-    (r"\script\tay_nam_nam_khu\diem_thuong_son\diem_thuong_son_dong_tang_3\npc\chien_dau_cyl40_ac_ba_da_thu.lua", "198", 173),
+    (r"\script\西南南区\点苍山\点苍山洞一层\npc\战斗_cyl40_恶霸保镖.lua", "197", 171),
+    (r"\script\西南南区\点苍山\点苍山洞二层\npc\战斗_cyl40_恶霸护院.lua", "196", 172),
+    (r"\script\西南南区\点苍山\点苍山洞三层\npc\战斗_cyl40_恶霸打手.lua", "198", 173),
 ];
-const CELL_SWITCH: &str = r"\script\tay_nam_nam_khu\diem_thuong_son\diem_thuong_son_dong_tang_3\obj\dia_do_cyl40_co_quan.lua";
-const ABBOT: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_phu\npc\lo_nhan_sung_thanh_tu_hu_vien_phuong_truong.lua";
+const CELL_SWITCH: &str = r"\script\西南南区\点苍山\点苍山洞三层\obj\地图_cyl40_机关.lua";
+const ABBOT: &str = r"\script\西南南区\大理府\大理府\npc\路人_崇圣寺虚圆方丈.lua";
 const THIEVES: [(&str, i32); 3] = [
-    (r"\script\tay_nam_nam_khu\dai_ly_phu\thien_tam_thap_tang_1\npc\chien_dau_cyl50_dao_bao_tac_01.lua", 164),
-    (r"\script\tay_nam_nam_khu\dai_ly_phu\thien_tam_thap_tang_2\npc\chien_dau_cyl50_dao_bao_tac_02.lua", 165),
-    (r"\script\tay_nam_nam_khu\dai_ly_phu\thien_tam_thap_tang_3\npc\chien_dau_cyl50_dao_bao_tac_03.lua", 166),
+    (r"\script\西南南区\大理府\千寻塔一层\npc\战斗_cyl50_盗宝贼01.lua", 164),
+    (r"\script\西南南区\大理府\千寻塔二层\npc\战斗_cyl50_盗宝贼02.lua", 165),
+    (r"\script\西南南区\大理府\千寻塔三层\npc\战斗_cyl50_盗宝贼03.lua", 166),
 ];
-const VALLEY_FOE: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\cam_dia_me_cung\npc\chien_dau_cyl60_thao_khau.lua";
-const OLD_MAN: &str = r"\script\tay_nam_nam_khu\thuy_yen_mon\cam_dia_me_cung\npc\lo_nhan_cyl60_vo_danh_lao_gia.lua";
-const DUAN: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_phu\npc\lo_nhan_doan_tu_thanh.lua";
-const ASSASSIN: &str = r"\script\tay_nam_nam_khu\dai_ly_phu\dai_ly_nhai_canh\npc\chien_dau_than_bi_nhan.lua";
+const VALLEY_FOE: &str = r"\script\西南南区\翠烟门\禁地迷宫\npc\战斗_cyl60_草寇.lua";
+const OLD_MAN: &str = r"\script\西南南区\翠烟门\禁地迷宫\npc\路人_cyl60_无名老者.lua";
+const DUAN: &str = r"\script\西南南区\大理府\大理府\npc\路人_段思成.lua";
+const ASSASSIN: &str = r"\script\西南南区\大理府\大理街景\npc\战斗_神秘人.lua";
 
 const SKILLS: [u16; 17] = [99, 102, 95, 97, 269, 105, 113, 100, 109, 108, 114, 111, 336, 337, 713, 1063, 1065];
 

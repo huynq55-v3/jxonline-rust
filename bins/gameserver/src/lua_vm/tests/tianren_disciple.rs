@@ -4,14 +4,14 @@
 
 use super::*;
 
-const TRNPC01: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\npc\trnpc01\trnpc01.lua";
-const TRNPC03: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\npc\trnpc03\trnpc03.lua";
-const TRENEMY01_1: &str = r"\script\tay_bac_nam_khu\hoa_son\npc\trenemy01_1\trenemy01_1.lua";
-const TRENEMY01_2: &str = r"\script\tay_bac_nam_khu\hoa_son\npc\trenemy01_2\trenemy01_2.lua";
+const TRNPC01: &str = r"\script\中原北区\天忍教\天忍教室外\npc\trnpc01\trnpc01.lua";
+const TRNPC03: &str = r"\script\中原北区\天忍教\天忍教室外\npc\trnpc03\trnpc03.lua";
+const TRENEMY01_1: &str = r"\script\西北南区\华山\npc\trenemy01_1\trenemy01_1.lua";
+const TRENEMY01_2: &str = r"\script\西北南区\华山\npc\trenemy01_2\trenemy01_2.lua";
 const SHOPS: [(&str, i32); 3] = [
-    (r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\thien_nhan_giao_mai_binh_khi_dich_doi_thoai.lua", 60),
-    (r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\thien_nhan_giao_mai_duoc_dich_doi_thoai.lua", 62),
-    (r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\thien_nhan_giao_mai_trang_bi_dich_doi_thoai.lua", 61),
+    (r"\script\中原北区\天忍教\天忍教室内3\npc\天忍教_卖兵器的对话.lua", 60),
+    (r"\script\中原北区\天忍教\天忍教室内3\npc\天忍教_卖药的对话.lua", 62),
+    (r"\script\中原北区\天忍教\天忍教室内3\npc\天忍教_卖装备的对话.lua", 61),
 ];
 
 fn outsider(tables: &PlayerTables, level: i32, gaibang_byte: u8) -> ScriptPlayerView {

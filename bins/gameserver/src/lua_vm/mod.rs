@@ -37,6 +37,7 @@ newproxy = nil
 coroutine = nil
 jit = nil
 ffi = nil
+if string then string.dump = nil end
 "#;
 
 use jx_lua::compat::{lua4_compat_source, LUA4_PRELUDE};
@@ -444,7 +445,7 @@ impl LuaState {
                 bytes.as_ptr() as *const c_char,
                 bytes.len(),
                 cname.as_ptr(),
-                ptr::null(),
+                c"t".as_ptr(),
             );
             if rc != 0 {
                 return Err(pop_err(self.lib, self.ptr));
@@ -1418,7 +1419,7 @@ thread_local! {
 }
 
 fn script_cache_key(script_vpath: &str) -> String {
-    jx_data::ten_file::to_new(script_vpath.trim()).replace('/', "\\").to_ascii_lowercase()
+    script_vpath.trim().replace('/', "\\").to_ascii_lowercase()
 }
 
 /// Checks whether `script_vpath` or any transitively `Include(...)`d script references

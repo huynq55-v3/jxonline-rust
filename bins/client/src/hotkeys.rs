@@ -1,6 +1,6 @@
 //! Centralized hotkey lookup table supporting the two SHXT 2006 shortcut presets:
 //! - `Default` (`Mặc định`, `\Ui\autoexec.lua`)
-//! - `Mix` (`Kết hợp`, `\Ui\thuyen_ky_phoi_tri.lua`)
+//! - `Mix` (`Kết hợp`, `\Ui\船鳍配置.lua`)
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;

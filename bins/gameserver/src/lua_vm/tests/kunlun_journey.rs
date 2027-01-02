@@ -2,24 +2,24 @@
 
 use super::*;
 
-const BASE: &str = r"\script\tay_bac_bac_khu\con_lon_phai";
-const XIAO: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_tieu_han.lua";
+const BASE: &str = r"\script\西北北区\昆仑派";
+const XIAO: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_小寒.lua";
 const TANXI: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_than_tuc_lao_nhan.lua";
-const ZHU: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_chu_khuyet.lua";
-const LIAN: &str = r"\script\tay_bac_bac_khu\con_lon_phai\tu_vi_dien\npc\lo_nhan_thanh_lien_tu.lua";
+    r"\script\西北北区\昆仑派\昆仑派\npc\路人_叹息老人.lua";
+const ZHU: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_朱缺.lua";
+const LIAN: &str = r"\script\西北北区\昆仑派\紫微殿\npc\路人_青莲子.lua";
 const YUHENG: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\thien_vi_dien\npc\lo_nhan_ngoc_hanh_tu.lua";
-const MASTER: &str = r"\script\tay_bac_bac_khu\con_lon_phai\chinh_dien\npc\lo_nhan_tuyen_co_tu.lua";
+    r"\script\西北北区\昆仑派\天微殿\npc\路人_玉衡子.lua";
+const MASTER: &str = r"\script\西北北区\昆仑派\正殿\npc\路人_璇玑子.lua";
 const TONG: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_dong_tich_nhan.lua";
+    r"\script\西北北区\昆仑派\昆仑派\npc\路人_童夕颜.lua";
 const SHAO: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_thieu_ngoc_phi.lua";
-const YU: &str = r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_phai\npc\lo_nhan_ngu_to_chan.lua";
+    r"\script\西北北区\昆仑派\昆仑派\npc\路人_邵玉飞.lua";
+const YU: &str = r"\script\西北北区\昆仑派\昆仑派\npc\路人_鱼素真.lua";
 const SHAO_BOSS: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_hau_son\npc\chien_dau_thieu_ngoc_phi.lua";
+    r"\script\西北北区\昆仑派\昆仑后山\npc\战斗_邵玉飞.lua";
 const YU_BOSS: &str =
-    r"\script\tay_bac_bac_khu\con_lon_phai\con_lon_hau_son\npc\chien_dau_ngu_to_chan.lua";
+    r"\script\西北北区\昆仑派\昆仑后山\npc\战斗_鱼素真.lua";
 
 fn relog(p: &mut ScriptPlayerView, root: &DataRoot, tables: &PlayerTables) {
     use crate::listen::Role;
@@ -58,6 +58,7 @@ fn relog(p: &mut ScriptPlayerView, root: &DataRoot, tables: &PlayerTables) {
         last_quest_hash: 0,
         team_id: 0,
         is_simbot: false,
+        dev_flags: crate::listen::DevFlags::default(),
     };
     let bytes = serde_json::to_vec(&role.to_role_data("kunlun")).unwrap();
     let saved = serde_json::from_slice(&bytes).unwrap();
@@ -146,11 +147,11 @@ fn kunlun_continuous_journey_578() {
         }};
     }
     run!(
-        r"\script\global\cac_phai_tiep_dan_de_tu\con_lon_tiep_dan_de_tu.lua",
+        r"\script\global\各派接引弟子\昆仑接引弟子.lua",
         "enroll_select"
     );
     run!(
-        r"\script\global\cac_phai_tiep_dan_de_tu\con_lon_tiep_dan_de_tu.lua",
+        r"\script\global\各派接引弟子\昆仑接引弟子.lua",
         "go"
     );
     task!(10 * 256);
@@ -160,7 +161,7 @@ fn kunlun_continuous_journey_578() {
     guide!("Nhiệm vụ Côn Lôn cấp 10", "active", "5 vị thuốc");
     p.world = 140;
     let mob =
-        r"\script\tay_bac_bac_khu\duoc_vuong_coc\duoc_vuong_coc\npc\chien_dau_kll10_dong_vat.lua";
+        r"\script\西北北区\药王谷\药王谷\npc\战斗_kll10_动物.lua";
     for _ in 0..300 {
         if (112..=116).all(|id| p.stats.quest_item_count(id) > 0) {
             break;
@@ -186,7 +187,7 @@ fn kunlun_continuous_journey_578() {
             break;
         }
         run!(
-            r"\script\tay_bac_bac_khu\duoc_vuong_coc\duoc_vuong_dong_tang_1\npc\chien_dau_kll20_tho_phi.lua",
+            r"\script\西北北区\药王谷\药王洞一层\npc\战斗_kll20_土匪.lua",
             "OnDeath"
         );
     }
@@ -206,7 +207,7 @@ fn kunlun_continuous_journey_578() {
             break;
         }
         run!(
-            r"\script\tay_bac_bac_khu\duoc_vuong_coc\tuyet_bao_dong_tang_1\npc\chien_dau_kll30_tuyet_bao.lua",
+            r"\script\西北北区\药王谷\雪豹洞一层\npc\战斗_kll30_雪豹.lua",
             "OnDeath"
         );
     }
@@ -221,9 +222,9 @@ fn kunlun_continuous_journey_578() {
     run!(LIAN, "L40_get_yes");
     task!(40 * 256 + 10);
     p.world = 135;
-    let bandit = r"\script\tay_bac_bac_khu\con_lon_phai\kien_tinh_phong_son_dong\npc";
+    let bandit = r"\script\西北北区\昆仑派\见性峰山洞\npc";
     run!(
-        &format!(r"{bandit}\chien_dau_kll40_son_tac_tieu_dau_muc.lua"),
+        &format!(r"{bandit}\战斗_kll40_山贼小头目.lua"),
         "OnDeath"
     );
     task!(40 * 256 + 20);
@@ -233,14 +234,14 @@ fn kunlun_continuous_journey_578() {
             break;
         }
         run!(
-            &format!(r"{bandit}\chien_dau_kll40_son_tac_thu_linh.lua"),
+            &format!(r"{bandit}\战斗_kll40_山贼首领.lua"),
             "OnDeath"
         );
     }
     assert_eq!(p.stats.quest_item_count(212), 1);
     guide!("Nhiệm vụ Côn Lôn cấp 40", "active", "Mở bảo rương");
     run!(
-        r"\script\tay_bac_bac_khu\con_lon_phai\kien_tinh_phong_son_dong\obj\kiem_thap_kll40_bao_tuong.lua",
+        r"\script\西北北区\昆仑派\见性峰山洞\obj\捡拾_kll40_宝箱.lua",
         "main"
     );
     assert_eq!(p.stats.quest_item_count(9), 1);
@@ -258,7 +259,7 @@ fn kunlun_continuous_journey_578() {
     p.world = 132;
     for n in 1..=5 {
         let path =
-            format!(r"{BASE}\bang_huyet_son_dong\npc\chien_dau_kll50_dai_tuyet_quai_{n:02}.lua");
+            format!(r"{BASE}\冰穴山洞\npc\战斗_kll50_大雪怪{n:02}.lua");
         run!(&path, "OnDeath");
         if n < 5 { guide!("Nhiệm vụ Côn Lôn cấp 50", "active", &format!("{n}/5")); }
         let before = p.stats.tasks[&9];
@@ -267,7 +268,7 @@ fn kunlun_continuous_journey_578() {
     }
     task!(50 * 256 + 127);
     run!(
-        &format!(r"{BASE}\bang_huyet_son_dong\npc\chien_dau_kll50_bang_huyet_quai_nhan.lua"),
+        &format!(r"{BASE}\冰穴山洞\npc\战斗_kll50_冰穴怪人.lua"),
         "OnDeath"
     );
     assert_eq!(p.stats.quest_item_count(10), 1);
@@ -281,27 +282,24 @@ fn kunlun_continuous_journey_578() {
     task!(60 * 256 + 10);
     p.world = 122;
     run!(
-        r"\script\tay_bac_bac_khu\hoang_ha_nguyen_dau\hoang_ha_nguyen_dau\npc\lo_nhan_kll60_lao_gia.lua",
+        r"\script\西北北区\黄河源头\黄河源头\npc\路人_kll60_老者.lua",
         "main"
     );
     task!(60 * 256 + 20);
     guide!("Nhiệm vụ Côn Lôn cấp 60", "active", "Lưu Tiên");
-    let river = r"\script\tay_bac_bac_khu\hoang_ha_nguyen_dau";
-    for (i, name) in [
-        "trung_nguyen_son_tac_thu_linh",
-        "tay_nam_son_tac_thu_linh",
-        "giang_nam_son_tac_thu_linh",
-        "tay_bac_son_tac_thu_linh",
-        "son_tac_thu_linh",
+    let river = r"\script\西北北区\黄河源头";
+    for (i, (floor, name)) in [
+        ("一", "中原山贼首领"),
+        ("二", "西南山贼首领"),
+        ("三", "江南山贼首领"),
+        ("四", "西北山贼首领"),
+        ("五", "山贼首领"),
     ]
     .iter()
     .enumerate()
     {
         p.world = 125 + i as i32;
-        let path = format!(
-            r"{river}\luu_tien_dong_tang_{}\npc\chien_dau_kll60_{name}.lua",
-            i + 1
-        );
+        let path = format!(r"{river}\留仙洞{floor}层\npc\战斗_kll60_{name}.lua");
         let id = 11 + i as u16;
         for _ in 0..300 {
             if p.stats.quest_item_count(id) > 0 {
@@ -315,7 +313,7 @@ fn kunlun_continuous_journey_578() {
     p.world = 130;
     guide!("Nhiệm vụ Côn Lôn cấp 60", "active", "Mở bảo rương");
     run!(
-        &format!(r"{river}\luu_tien_dong_tang_6\obj\kiem_thap_kll60_bao_tuong.lua"),
+        &format!(r"{river}\留仙洞六层\obj\捡拾_kll60_宝箱.lua"),
         "main"
     );
     assert_eq!(p.stats.quest_item_count(16), 1);
@@ -335,11 +333,11 @@ fn kunlun_continuous_journey_578() {
     guide!("Ký danh đệ tử Côn Lôn", "active", "Sơn Lý Hồng");
     p.world = 136;
     run!(
-        &format!(r"{BASE}\khoai_hoat_lam_me_cung\obj\kiem_thap_klen_son_ly_hong.lua"),
+        &format!(r"{BASE}\快活林迷宫\obj\捡拾_klen_山里红.lua"),
         "main"
     );
     run!(
-        &format!(r"{BASE}\khoai_hoat_lam_me_cung\npc\chien_dau_klen_kim_ti_hau_vuong.lua"),
+        &format!(r"{BASE}\快活林迷宫\npc\战斗_klen_金丝猴王.lua"),
         "OnDeath"
     );
     p.world = 131;

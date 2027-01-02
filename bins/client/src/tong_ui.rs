@@ -576,8 +576,8 @@ pub fn spawn_tong_ui(
     files: &crate::files::Files,
     images: &mut Assets<Image>,
 ) {
-    let layout = load_layout(files, "bang_hoi_quan_ly_gioi_dien");
-    let appoint = load_layout(files, "bang_hoi_chuc_vi_nhiem_menh");
+    let layout = load_layout(files, "帮会管理界面");
+    let appoint = load_layout(files, "帮会职位任命");
     let main = layout.rect("Main");
     let w = if main.w > 0.0 { main.w } else { 433.0 };
     let h = if main.h > 0.0 { main.h } else { 463.0 };
@@ -987,7 +987,9 @@ pub fn update_tong_ui(
 
     let toggle_requested = std::mem::take(&mut chat.tong_toggle);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let requested = ctrl
+        && !alt
         && keys.just_pressed(KeyCode::KeyP)
         && !kb_focus.is_blocked()
         && !dialog.open
@@ -1383,8 +1385,8 @@ mod tests {
     fn shxt_layout_contains_required_controls() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         let files = crate::files::Files::scan(&root);
-        let main = load_layout(&files, "bang_hoi_quan_ly_gioi_dien");
-        let appoint = load_layout(&files, "bang_hoi_chuc_vi_nhiem_menh");
+        let main = load_layout(&files, "帮会管理界面");
+        let appoint = load_layout(&files, "帮会职位任命");
         for section in [
             "Main",
             "ListLeft",

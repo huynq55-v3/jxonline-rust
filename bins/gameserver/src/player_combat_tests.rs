@@ -210,6 +210,8 @@ fn load_tables() -> PlayerTables {
             icon: String::new(),
             magic: vec![l(119, 4), f(), l(139, 2), f(), l(141, 1), f(), l(146, 25)],
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         });
         let eb = stats.compute_equip_bonuses();
         assert_eq!((eb.range_ret, eb.all_skill, eb.series_skill[1], eb.deadly_strike), (4, 2, 1, 25));
