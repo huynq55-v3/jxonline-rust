@@ -939,3 +939,141 @@ fn scenario_addphysicsdamage_p_linear_get_weapon_enhance_crit02() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_pr4_reqlevel_attr139_peacecanuse_780() {
+    use jx_item::MagicLine;
+
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "PR 4 (#780): Cổng ReqLevel (HIGH-01), đồ +skill cụ thể attr 139 (HIGH-04), PeaceCanUse (MED-02)",
+    );
+
+    // 1. HIGH-01: character level 50 with learned skill 361 (ReqLevel=90) and passive 151 (ReqLevel=10)
+    //    cannot cast 361 until level >= 90, and level 5 with passive 151 gets no passive bonus.
+    sc.spawn_player(PlayerCfg {
+        level: 50,
+        series: 3,
+        faction: "天忍教",
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        mana: 5_000,
+        skills: vec![(361, 1)],
+        weapon_particular: Some(3),
+        ..PlayerCfg::new("low_lv", "ThapCap")
+    });
+    let dummy = sc.spawn_dummy(DummyCfg { def: 0, ..DummyCfg::new(78001, 1040, 1000, 10_000) });
+    let out_low = sc.exec("low_lv", &format!("attack {dummy} 361"));
+    sc.with_role_mut("low_lv", |r| {
+        r.stats.level = 90;
+        r.reset_action_timers();
+    });
+    let out_hi = sc.exec("low_lv", &format!("attack {dummy} 361"));
+    report.record(
+        "HIGH-01: chặn cast 361 (ReqLevel=90) ở cấp 50 và cho phép ở cấp 90",
+        "lv50=fail req_level, lv90=ok attack",
+        format!("lv50={}, lv90={}", out_low.trim().replace('\n', " | "), out_hi.trim().replace('\n', " | ")),
+        out_low.contains("fail req_level") && !out_hi.contains("fail "),
+        out_low,
+    );
+
+    let (passive_lv1, passive_lv90) = {
+        let root = sc.world.root.lock().unwrap();
+        let tables = &sc.world.player_tables;
+        let mut st = CharacterStats::new_wood(tables);
+        st.level = 1;
+        st.skills = vec![PlayerSkill { id: 151, level: 1, exp: 0 }]; // ReqLevel=10
+        st.refresh_passives(tables, || &*root);
+        let at_1 = st.passive_bonuses.len();
+        st.level = 90;
+        st.refresh_passives(tables, || &*root);
+        let at_90 = st.passive_bonuses.len();
+        (at_1, at_90)
+    };
+    report.record(
+        "HIGH-01: bị động 151 (ReqLevel=10) tắt ở cấp 1 và bật ở cấp 90",
+        "lv1=0, lv90=1",
+        format!("lv1={passive_lv1}, lv90={passive_lv90}"),
+        passive_lv1 == 0 && passive_lv90 == 1,
+        String::new(),
+    );
+
+    // 2. HIGH-04: attr 139 param3 != 0 (including negative param3) grants temporary slot at level 0.
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 3,
+        faction: "天忍教",
+        camp: 1,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        mana: 5_000,
+        skills: vec![], // unlearned!
+        weapon_particular: Some(3),
+        ..PlayerCfg::new("temp_sk", "TamThoi")
+    });
+    let tables = sc.world.player_tables.clone();
+    let eff_before = {
+        let acc = sc.world.accounts.lock().unwrap();
+        acc["temp_sk"].role.as_ref().unwrap().stats.effective_skill_level(361, &tables)
+    };
+    let out_unlearned = sc.exec("temp_sk", &format!("attack {dummy} 361"));
+    sc.with_role_mut("temp_sk", |r| {
+        if let Some(w) = r.stats.equipped[2].as_mut() {
+            w.magic.push(MagicLine { attr_id: 139, val: 2, param3: -361 });
+        }
+        r.stats.recalc_equip_bonuses(&tables);
+        r.reset_action_timers();
+    });
+    let eff_after = {
+        let acc = sc.world.accounts.lock().unwrap();
+        acc["temp_sk"].role.as_ref().unwrap().stats.effective_skill_level(361, &tables)
+    };
+    let out_temp = sc.exec("temp_sk", &format!("attack {dummy} 361"));
+    report.record(
+        "HIGH-04: đồ attr 139 (param3=-361, val=2) mở khóa kỹ năng chưa học ở cấp hiệu dụng 2",
+        "before=-1/fail, after=2/ok",
+        format!("before={eff_before} ({}), after={eff_after} ({})", out_unlearned.trim().replace('\n', " | "), out_temp.trim().replace('\n', " | ")),
+        eff_before < 1
+            && out_unlearned.contains("fail skill_not_learned")
+            && eff_after == 2
+            && !out_temp.contains("fail "),
+        out_temp,
+    );
+
+    // 3. MED-02: PeaceCanUse parsed from Skills.txt; safe zone allows PeaceCanUse=1 (150) and blocks PeaceCanUse=0 (361).
+    let (p150, p361) = (
+        tables.skill_def(150).expect("150").peace_can_use,
+        tables.skill_def(361).expect("361").peace_can_use,
+    );
+    sc.spawn_player(PlayerCfg {
+        level: 90,
+        series: 3,
+        faction: "天忍教",
+        camp: 1,
+        fight_state: 0, // safe zone
+        x: 1000,
+        y: 1000,
+        mana: 5_000,
+        skills: vec![(150, 1), (361, 1)],
+        weapon_particular: Some(3),
+        ..PlayerCfg::new("peace", "VungAnToan")
+    });
+    let out_peace_ok = sc.exec("peace", "cast 150");
+    let out_peace_fail = sc.exec("peace", &format!("attack {dummy} 361"));
+    report.record(
+        "MED-02: PeaceCanUse=1 (150) dùng được ở vùng an toàn, PeaceCanUse=0 (361) bị chặn",
+        "p150=true/ok, p361=false/fail safe_zone",
+        format!("p150={p150}, p361={p361}"),
+        p150 && !p361 && !out_peace_ok.contains("fail ") && out_peace_fail.contains("fail safe_zone"),
+        out_peace_fail,
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

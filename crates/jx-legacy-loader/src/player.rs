@@ -290,6 +290,7 @@ pub fn load_player_tables(root: &DataRoot) -> PlayerTables {
                 let is_aura = tab.get_int(row, "IsAura", 0) != 0;
                 let is_exp_skill = tab.get_int(row, "IsExpSkill", 0) != 0;
                 let weapon_skill = tab.get_int(row, "WeaponSkill", 0) != 0;
+                let peace_can_use = tab.get_int(row, "PeaceCanUse", 0) != 0;
                 let skill_cost_type = tab.get_int(row, "SkillCostType", 0).clamp(0, u8::MAX as i32) as u8;
                 let cost_value = tab.get_int(row, "CostValue", 0);
                 let series = tab.get_int(row, "Series", -1);
@@ -375,6 +376,7 @@ pub fn load_player_tables(root: &DataRoot) -> PlayerTables {
                         is_aura,
                         is_exp_skill,
                         weapon_skill,
+                        peace_can_use,
                         do_hurt,
                         skill_cost_type,
                         cost_value,
