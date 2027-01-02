@@ -160,10 +160,10 @@ fn scenario_ally_buffs_15_and_124_reach_in_range_allies_only_717() {
         sc.with_role_mut("c124", |r| r.reset_action_timers());
         let out_far = sc.exec("c124", &format!("cast 124 @{ao_id}"));
         let out_en = sc.exec("c124", &format!("cast 124 @{en_id}"));
-        let ok_rej = out_far.contains("fail too_far") && out_en.contains("fail invalid_target");
+        let ok_rej = out_far.contains("fail too_far") && out_en.contains("fail not_ally");
         rep.record(
             "124 từ chối đồng minh quá 180 px và từ chối kẻ địch",
-            "far=fail too_far, enemy=fail invalid_target",
+            "far=fail too_far, enemy=fail not_ally",
             format!("far={:?}, enemy={:?}", out_far.trim(), out_en.trim()),
             ok_rej,
             String::new(),

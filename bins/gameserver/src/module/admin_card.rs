@@ -873,7 +873,7 @@ fn set_level(role: &mut Role, world: &World, level: i32) -> (String, bool) {
     let now = role.stats.level;
     let mut out = format!("dlg_close\nmsg Nhân vật đã chuyển sang cấp {now}.\n");
     if now < before {
-        out.push_str("msg Hạ cấp: kỹ năng đã về 0, hãy cộng lại điểm.\n");
+        out.push_str("msg Hạ cấp: kỹ năng thường đã về 0 (giữ nguyên kỹ năng 9x/vũ khí), hãy cộng lại điểm.\n");
     }
     out.push_str(&role.stats.stat_line(tables));
     out.push_str(&role.stats.skill_lines(tables));

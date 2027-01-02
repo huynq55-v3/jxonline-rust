@@ -183,8 +183,11 @@ fail admin_card_denied
     assert_eq!((stats().level, stats().skill_points, stats().attr_points), (200, 199, 995));
     open_page(8);
     let down = run("choose 0");
-    // Skill 710 is post-SHXT (120); verify level-down resets 9x skill 339 instead.
-    assert!(down.contains("level=60 ") && down.contains("skill 339 0 20"), "{down}");
+    // KSkillList::ClearSkillLevel preserves IsExpSkill (9x proficiency like 339) and resets normal skills (351).
+    assert!(
+        down.contains("level=60 ") && down.contains("skill 339 20 20") && down.contains("skill 351 0 20"),
+        "{down}"
+    );
     open_page(8);
     run("choose 9");
     assert_eq!(stats().level, 61);
@@ -2111,7 +2114,7 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
         .expect("Thần Hành Phù (6, 1, 1266) must exist in 004/magicscript.txt");
     assert_eq!(item.genre, ITEM_GENRE_MAGIC);
     assert_eq!((item.detail, item.particular), (1, 1266));
-    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal.spr");
+    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal_l.spr");
 
     // Verify shenxingfu.lua loads and opens main dialog in Lua VM for a level 10 player.
     let mut pv = crate::lua_vm::ScriptPlayerView {
