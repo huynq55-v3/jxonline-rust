@@ -31,23 +31,21 @@ fn count(role: &Role, id: u16) -> i32 {
         )
 }
 
-fn state(role: &Role) -> Option<i32> {
-    role.stats.tasks.get(&3).copied()
-}
-
 /// A bot may join only if it is genuinely factionless or already in the planned faction.
-pub fn eligible(role: &Role) -> bool {
-    role.stats.faction.is_empty() || matches!(role.stats.faction.as_str(), "tianwang" | "天王帮")
+pub fn eligible(role: &Role, faction: &str) -> bool {
+    role.stats.faction.is_empty() || role.stats.faction == faction
+        || (faction == "tianwang" && role.stats.faction == "天王帮")
+        || (faction == "kunlun" && matches!(role.stats.faction.as_str(), "昆仑派" | "昆仑"))
 }
 
 pub fn next(plan: &Plan, scene: &Scene, role: &Role) -> Step {
-    if !eligible(role) {
+    if !eligible(role, &plan.faction) {
         return Step::Stuck(jx_simbot::Reason::TypeOff, "Sai môn phái".into());
     }
     let state = if role.stats.faction.is_empty() {
         None
     } else {
-        state(role)
+        role.stats.tasks.get(&plan.task).copied()
     };
     if state.is_some_and(|v| v >= 50 * 256) {
         return Step::Done;
@@ -61,7 +59,7 @@ pub fn next(plan: &Plan, scene: &Scene, role: &Role) -> Step {
             format!("Trạng thái nhiệm vụ {state:?}, bước phụ {subtask}"),
         );
     };
-    if subtask == 5
+    if plan.faction == "tianwang" && subtask == 5
         && state == Some(40 * 256 + 50)
         && count(role, 148) == 0
         && role.stats.cash < 500
@@ -151,7 +149,7 @@ pub fn next(plan: &Plan, scene: &Scene, role: &Role) -> Step {
         }
         Action::Hunt { map, scripts } => {
             let mut targets = scripts.clone();
-            if *map == 71 && targets.len() == 3 {
+            if plan.faction == "tianwang" && *map == 71 && targets.len() == 3 {
                 let bits = role.stats.task_temps.get(&10).copied().unwrap_or(0);
                 let missing: Vec<_> = targets
                     .iter()

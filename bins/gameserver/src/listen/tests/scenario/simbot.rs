@@ -660,3 +660,111 @@ fn scenario_simbot_tianwang_route_669() {
     assert_eq!(role.stats.faction, "tianwang");
     assert_eq!(role.stats.tasks.get(&3), Some(&(50 * 256)));
 }
+
+#[test]
+#[cfg(feature = "simbot")]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_simbot_kunlun_route_670() {
+    use crate::module::simbot::{life::Scene, quest::Step, sect};
+    use crate::lua_vm::{run_script, ScriptPlayerView};
+    use jx_simbot::{sect::kunlun, SimbotConfig};
+    use std::collections::HashMap;
+
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else { return };
+    let acct = "simbot:670";
+    sc.spawn_player(PlayerCfg { level: 40, faction: "", series: 4, camp: 0,
+        ..PlayerCfg::new(acct, "Bot") });
+    for map in [11, 53, 131, 139, 140, 141, 145, 135] {
+        sc.world.loaded_worlds.insert(map, (1000, 1000));
+    }
+    let base = "script/tay_bac_bac_khu";
+    let npcs = [
+        ("script/luong_ho_khu/ba_lang_huyen/npc/ba_lang_chuc_nang_con_lon_ho_phap.lua".to_string(), 53),
+        (format!("{base}/con_lon_phai/con_lon_phai/npc/lo_nhan_tieu_han.lua"), 131),
+        (format!("{base}/con_lon_phai/con_lon_phai/npc/lo_nhan_than_tuc_lao_nhan.lua"), 131),
+        (format!("{base}/con_lon_phai/con_lon_phai/npc/lo_nhan_chu_khuyet.lua"), 131),
+        (format!("{base}/con_lon_phai/tu_vi_dien/npc/lo_nhan_thanh_lien_tu.lua"), 139),
+    ];
+    for (i, (path, map)) in npcs.iter().enumerate() {
+        let mut npc = test_npc(*map, 9000 + i as u32, 1000, 1000, path);
+        npc.kind = 3;
+        npc.script = format!("\\\\{}", path.replace('/', "\\"));
+        sc.world.npcs.lock().unwrap().push(npc);
+    }
+    let chest = format!("{base}/con_lon_phai/kien_tinh_phong_son_dong/obj/kiem_thap_kll40_bao_tuong.lua");
+    sc.world.map_objs.push(crate::listen::world_data::MapObjInstance {
+        id: 90000, world: 135, x: 1000, y: 1000, data_id: 1, dir: 0,
+        name: String::new(), script: format!("\\\\{}", chest.replace('/', "\\")),
+    });
+    let mobs = [
+        format!("{base}/duoc_vuong_coc/duoc_vuong_coc/npc/chien_dau_kll10_dong_vat.lua"),
+        format!("{base}/duoc_vuong_coc/duoc_vuong_dong_tang_1/npc/chien_dau_kll20_tho_phi.lua"),
+        format!("{base}/duoc_vuong_coc/tuyet_bao_dong_tang_1/npc/chien_dau_kll30_tuyet_bao.lua"),
+        format!("{base}/con_lon_phai/kien_tinh_phong_son_dong/npc/chien_dau_kll40_son_tac_tieu_dau_muc.lua"),
+        format!("{base}/con_lon_phai/kien_tinh_phong_son_dong/npc/chien_dau_kll40_son_tac_thu_linh.lua"),
+    ];
+    let plan = kunlun().unwrap();
+    let cfg = SimbotConfig::default();
+    let teams = HashMap::new();
+    let mut done = false;
+    let mut states = std::collections::BTreeSet::new();
+    for turn in 0..1000 {
+        let step = {
+            let accounts = sc.world.accounts.lock().unwrap();
+            let role = accounts[acct].role.as_ref().unwrap();
+            if let Some(state) = role.stats.tasks.get(&9) { states.insert(*state); }
+            let npcs = sc.world.npcs.lock().unwrap();
+            let empty = HashMap::new();
+            let scene = Scene { world: &sc.world, now: turn, cfg: &cfg, bands: &[], teams: &teams,
+                leaders: &empty, positions: &HashMap::new(), heal_targets: &empty,
+                npcs: &npcs, ground: &[], pk_targets: &HashMap::new(), squad_orders: &HashMap::new(), party_allies: &HashMap::new() };
+            sect::next(&plan, &scene, role)
+        };
+        match step {
+            Step::Visit(npcs) => {
+                let npc = npcs.first().expect("NPC của tuyến phải tồn tại");
+                sc.with_role_mut(acct, |r| { (r.world, r.x, r.y) = npc.place; });
+                let reply = sc.exec(acct, &format!("talk {}", npc.id));
+                assert!(!reply.contains("fail "), "turn={turn} npc={} place={:?}: {reply}", npc.id, npc.place);
+            }
+            Step::Cmd(cmd) => {
+                let reply = sc.exec(acct, &cmd);
+                assert!(!reply.contains("fail "), "{cmd}: {reply}");
+            }
+            Step::GoTo(place) => sc.with_role_mut(acct, |r| { (r.world, r.x, r.y) = place; }),
+            Step::HuntNamed(map, scripts) => {
+                for script in scripts {
+                    let path = mobs.iter().find(|p| p.ends_with(&script)).expect("script quái");
+                    let path = format!("\\\\{}", path.replace('/', "\\"));
+                    let mut accounts = sc.world.accounts.lock().unwrap();
+                    let role = accounts.get_mut(acct).unwrap().role.as_mut().unwrap();
+                    role.dialog = None;
+                    role.world = map;
+                    let mut view = ScriptPlayerView { name: role.name.clone(), team: Default::default(),
+                        world: map, x: role.x, y: role.y, stats: role.stats.clone() };
+                    let root = sc.world.root.lock().unwrap();
+                    crate::lua_vm::TEST_RANDOM_SEED.set(Some(turn as i64 + 1));
+                    run_script(&root, &sc.world.player_tables, &HashMap::new(), &path, "OnDeath", &mut view)
+                        .unwrap_or_else(|e| panic!("{path}: {e}"));
+                    crate::lua_vm::TEST_RANDOM_SEED.set(None);
+                    role.stats = view.stats;
+                }
+            }
+            Step::Done => { done = true; break; }
+            other => panic!("Bước không thực hiện được ở lượt {turn}: {other:?}"),
+        }
+    }
+    let accounts = sc.world.accounts.lock().unwrap();
+    let role = accounts[acct].role.as_ref().unwrap();
+    println!("Côn Lôn: task9={:?}, hoàn tất={done}", role.stats.tasks.get(&9));
+    let mut report = ScenarioReport::new("Bot Côn Lôn cấp 10–40");
+    report.record("Nhập môn", "kunlun", &role.stats.faction, role.stats.faction == "kunlun", "");
+    for (level, state) in [(10, 10 * 256), (20, 20 * 256), (30, 30 * 256),
+        (40, 40 * 256), (41, 40 * 256 + 20)] {
+        report.record(format!("Bước {level}"), state.to_string(), format!("{states:?}"),
+            states.contains(&state), "");
+    }
+    report.record("Hoàn thành", "task9=12800", format!("{:?}", role.stats.tasks.get(&9)),
+        done && role.stats.tasks.get(&9) == Some(&(50 * 256)), "");
+    report.assert_all_passed();
+}

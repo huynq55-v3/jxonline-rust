@@ -266,6 +266,11 @@ const BOT_NAMES: &[&str] = &[
 const FACTIONS: [&str; 10] =
     ["shaolin", "tianwang", "tangmen", "wudu", "emei", "cuiyan", "gaibang", "tianren", "wudang", "kunlun"];
 
+/// Alternate the supported routes for newly generated factionless bots.
+fn factionless_quest_faction(index: usize) -> &'static str {
+    ["tianwang", "kunlun"][index % 2]
+}
+
 /// Highest level of a new bot: SHXT ends with the skills of level 90.
 const MAX_START_LEVEL: u16 = 95;
 
@@ -414,11 +419,13 @@ impl SimbotHost {
                 (profile.x, profile.y) = spread_spawn_pos(world.spawn_x, world.spawn_y, idx);
             }
             if self.config.quests.enabled && factionless < self.config.quests.factionless_count {
+                let faction = factionless_quest_faction(factionless);
                 factionless += 1;
                 profile.start_factionless = true;
-                profile.faction = "tianwang".into();
+                profile.faction = faction.into();
+                let fid = crate::player::faction_id_u8(faction);
                 profile.archetype = self.config.archetypes.iter()
-                    .find(|a| crate::player::faction_id_u8(&a.faction) == Some(1))
+                    .find(|a| fid.is_some() && crate::player::faction_id_u8(&a.faction) == fid)
                     .map_or_else(|| "default".into(), |a| a.id.clone());
                 profile.level = 1;
                 profile.exp = 0;
@@ -1385,6 +1392,16 @@ mod tests {
     use std::fs;
 
     use crate::listen::new_simbot_test_world as test_world;
+
+    #[test]
+    fn new_factionless_bots_get_supported_quest_routes() {
+        assert_eq!(factionless_quest_faction(0), "tianwang");
+        assert_eq!(factionless_quest_faction(1), "kunlun");
+        assert_eq!(factionless_quest_faction(2), "tianwang");
+        for index in 0..4 {
+            assert!(crate::player::faction_id_u8(factionless_quest_faction(index)).is_some());
+        }
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let mut p = std::env::temp_dir();

@@ -1,0 +1,208 @@
+{
+  "faction": "kunlun",
+  "task": 9,
+  "steps": [
+    {
+      "state": null,
+      "min_level": 10,
+      "action": {
+        "kind": "goto_npc",
+        "script": "ba_lang_chuc_nang_con_lon_ho_phap.lua",
+        "choose": [
+          "go"
+        ]
+      }
+    },
+    {
+      "state": 2560,
+      "min_level": 10,
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_tieu_han.lua",
+        "choose": [
+          "L10_get_yes",
+          "L10_get_talk"
+        ]
+      }
+    },
+    {
+      "state": 2570,
+      "min_level": 10,
+      "has": [
+        [
+          112,
+          1
+        ],
+        [
+          113,
+          1
+        ],
+        [
+          114,
+          1
+        ],
+        [
+          115,
+          1
+        ],
+        [
+          116,
+          1
+        ]
+      ],
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_tieu_han.lua",
+        "choose": []
+      }
+    },
+    {
+      "state": 2570,
+      "min_level": 10,
+      "action": {
+        "kind": "kill_until_item",
+        "map": 140,
+        "scripts": [
+          "chien_dau_kll10_dong_vat.lua"
+        ]
+      }
+    },
+    {
+      "state": 5120,
+      "min_level": 20,
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_than_tuc_lao_nhan.lua",
+        "choose": [
+          "L20_get",
+          "L20_get_yes"
+        ]
+      }
+    },
+    {
+      "state": 5130,
+      "min_level": 20,
+      "has": [
+        [
+          7,
+          1
+        ]
+      ],
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_than_tuc_lao_nhan.lua",
+        "choose": []
+      }
+    },
+    {
+      "state": 5130,
+      "min_level": 20,
+      "action": {
+        "kind": "kill_until_item",
+        "map": 141,
+        "scripts": [
+          "chien_dau_kll20_tho_phi.lua"
+        ]
+      }
+    },
+    {
+      "state": 7680,
+      "min_level": 30,
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_chu_khuyet.lua",
+        "choose": [
+          "L30_get_yes"
+        ]
+      }
+    },
+    {
+      "state": 7690,
+      "min_level": 30,
+      "has": [
+        [
+          111,
+          3
+        ]
+      ],
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_chu_khuyet.lua",
+        "choose": []
+      }
+    },
+    {
+      "state": 7690,
+      "min_level": 30,
+      "action": {
+        "kind": "kill_until_item",
+        "map": 145,
+        "scripts": [
+          "chien_dau_kll30_tuyet_bao.lua"
+        ]
+      }
+    },
+    {
+      "state": 10240,
+      "min_level": 40,
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_thanh_lien_tu.lua",
+        "choose": [
+          "L40_get_yes"
+        ]
+      }
+    },
+    {
+      "state": 10250,
+      "min_level": 40,
+      "action": {
+        "kind": "kill_until_item",
+        "map": 135,
+        "scripts": [
+          "chien_dau_kll40_son_tac_tieu_dau_muc.lua"
+        ]
+      }
+    },
+    {
+      "state": 10260,
+      "min_level": 40,
+      "has": [
+        [
+          9,
+          1
+        ]
+      ],
+      "action": {
+        "kind": "goto_npc",
+        "script": "lo_nhan_thanh_lien_tu.lua",
+        "choose": []
+      }
+    },
+    {
+      "state": 10260,
+      "min_level": 40,
+      "has": [
+        [
+          212,
+          1
+        ]
+      ],
+      "action": {
+        "kind": "use_object",
+        "script": "kiem_thap_kll40_bao_tuong.lua"
+      }
+    },
+    {
+      "state": 10260,
+      "min_level": 40,
+      "action": {
+        "kind": "kill_until_item",
+        "map": 135,
+        "scripts": [
+          "chien_dau_kll40_son_tac_thu_linh.lua"
+        ]
+      }
+    }
+  ]
+}
