@@ -20,6 +20,7 @@ fn scenario_pvp_pk_modes_500() {
         life: 5_000,
         mana: 5_000,
         weapon_particular: Some(3),
+        level: 90,
         skills: vec![(361, 20)],
         ..PlayerCfg::new("p1", "Attacker")
     });
@@ -157,6 +158,7 @@ fn scenario_set_punish_and_forbid_pk_525() {
         life: 5_000,
         mana: 5_000,
         weapon_particular: Some(3),
+        level: 90,
         skills: vec![(361, 20)],
         ..PlayerCfg::new("p1", "Attacker")
     });
@@ -312,7 +314,7 @@ fn scenario_tong_kim_classic_map44_528() {
         life: 5_000,
         mana: 5_000,
         weapon_particular: Some(3),
-        skills: vec![(361, 20)],
+        skills: vec![(135, 20)],
         ..PlayerCfg::new("jin1", "JinAttacker")
     });
     sc.with_role_mut("song1", |r| {
@@ -492,7 +494,7 @@ fn scenario_tong_kim_classic_map44_528() {
         r.y = 1000;
         r.stats.fight_state = 1;
     });
-    let out_kill = sc.exec("jin1", &format!("attack {song_hash} 361"));
+    let out_kill = sc.exec("jin1", &format!("attack {song_hash} 135"));
     sc.tick(20);
     let (hp_d, exp_d, cash_d) = {
         let accounts = sc.world.accounts.lock().unwrap();
@@ -610,7 +612,7 @@ fn scenario_simbot_pk_ai_631() {
     let mut report = ScenarioReport::new("Bot PvP (#631)");
     sc.spawn_player(PlayerCfg {
         faction: "天忍教", camp: 2, pk_mode: 1, fight_state: 0,
-        weapon_particular: Some(3), skills: vec![(361, 20)],
+        level: 90, weapon_particular: Some(3), skills: vec![(361, 20)],
         ..PlayerCfg::new("simbot:631", "Bot")
     });
     let target = sc.spawn_player(PlayerCfg {
@@ -750,7 +752,7 @@ fn scenario_tong_kim_so_trung_cao_529() {
         life: 5_000,
         mana: 5_000,
         weapon_particular: Some(3),
-        skills: vec![(361, 20)],
+        skills: vec![(148, 20)],
         ..PlayerCfg::new("song_so", "SongSo")
     });
     let jin_so_hash = sc.spawn_player(PlayerCfg {
@@ -904,7 +906,7 @@ fn scenario_tong_kim_so_trung_cao_529() {
         r.stats.fight_state = 1;
         r.stats.life = 1;
     });
-    let out_atk = sc.exec("song_so", &format!("attack {jin_so_hash} 361"));
+    let out_atk = sc.exec("song_so", &format!("attack {jin_so_hash} 148"));
     sc.tick(20);
 
     let (jin_hp, jin_exp, jin_cash, ground_cnt, song_kills, song_pts, jin_bekilled, top1) = {
@@ -1396,6 +1398,197 @@ fn scenario_emei_282_fatally_strike_res_pk_and_shxt_skills_table_105() {
         "found=[]",
         format!("found={post_shxt_found:?}"),
         post_shxt_found.is_empty(),
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_pr5_pk_relation_knockback_scale_revenge_780() {
+    let Some(mut sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "PR 5 (#780): Luật PK (HIGH-11), đẩy lùi chặn tường (HIGH-15), scale(0) (HIGH-25), cừu sát 200 frame (LOW-01)",
+    );
+
+    sc.spawn_player(PlayerCfg {
+        camp: 1,
+        pk_mode: 0, // Luyện công
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 5_000,
+        ..PlayerCfg::new("p_ex", "LuyenCong")
+    });
+    sc.spawn_player(PlayerCfg {
+        camp: 2,
+        pk_mode: 2, // Đồ sát
+        fight_state: 1,
+        x: 1032,
+        y: 1000,
+        life: 5_000,
+        ..PlayerCfg::new("p_bt", "DoSat")
+    });
+    sc.spawn_player(PlayerCfg {
+        camp: 4, // CAMP_FREE
+        pk_mode: 0,
+        fight_state: 1,
+        x: 1000,
+        y: 1000,
+        life: 5_000,
+        ..PlayerCfg::new("p_free1", "TuDo1")
+    });
+    sc.spawn_player(PlayerCfg {
+        camp: 4, // CAMP_FREE
+        pk_mode: 2,
+        fight_state: 1,
+        x: 1032,
+        y: 1000,
+        life: 5_000,
+        ..PlayerCfg::new("p_free2", "TuDo2")
+    });
+
+    // 1. HIGH-11: self-defense against Butcher & CAMP_FREE vs CAMP_FREE & safe_zone before revenge.
+    let (r_defend, r_free, r_safe_rev) = {
+        let mut acc = sc.world.accounts.lock().unwrap();
+        let ex = acc["p_ex"].role.as_ref().unwrap();
+        let bt = acc["p_bt"].role.as_ref().unwrap();
+        let r_defend = crate::pk::relation(ex, bt, "p_bt");
+        let f1 = acc["p_free1"].role.as_ref().unwrap();
+        let f2 = acc["p_free2"].role.as_ref().unwrap();
+        let r_free = crate::pk::relation(f1, f2, "p_free2");
+        acc.get_mut("p_ex").unwrap().role.as_mut().unwrap().revenge = Some(crate::pk::Revenge {
+            aim: "p_bt".into(),
+            launcher: true,
+            start_tick: 0,
+            active: true,
+        });
+        acc.get_mut("p_ex").unwrap().role.as_mut().unwrap().stats.fight_state = 0;
+        let ex2 = acc["p_ex"].role.as_ref().unwrap();
+        let bt2 = acc["p_bt"].role.as_ref().unwrap();
+        let r_safe_rev = crate::pk::relation(ex2, bt2, "p_bt");
+        acc.get_mut("p_ex").unwrap().role.as_mut().unwrap().revenge = None;
+        acc.get_mut("p_ex").unwrap().role.as_mut().unwrap().stats.fight_state = 1;
+        (r_defend, r_free, r_safe_rev)
+    };
+    report.record(
+        "HIGH-11: Luyện công tự vệ trước Đồ sát, CAMP_FREE vs CAMP_FREE = Enemy, safe_zone chặn trước cừu sát",
+        "defend=Enemy, free=Enemy, safe_rev=None",
+        format!("defend={r_defend:?}, free={r_free:?}, safe_rev={r_safe_rev:?}"),
+        r_defend == crate::pk::Relation::Enemy
+            && r_free == crate::pk::Relation::Enemy
+            && r_safe_rev == crate::pk::Relation::None,
+        String::new(),
+    );
+
+    // 2. HIGH-25: PkConfig::scale(0) == 0, Khí Tâm Phù (181) deals 0 dmg in PvP, no god-mode leech.
+    let scale_zero = sc.world.player_tables.pk.scale(0);
+    let (dmg_181, leech_god_gain) = {
+        let mut acc = sc.world.accounts.lock().unwrap();
+        let [Some(a), Some(t)] = acc.get_disjoint_mut(["p_bt", "p_ex"]) else { panic!() };
+        let (a, t) = (a.role.as_mut().unwrap(), t.role.as_mut().unwrap());
+        let eval_181 = crate::player::EvaluatedSkillDamage {
+            stun_pct: 100,
+            stun_frames: 18,
+            ..Default::default()
+        };
+        let blow_181 = crate::pk::Blow {
+            eval: &eval_181,
+            attack_rating: 10_000,
+            is_melee: false,
+            uses_ar: false,
+            now: 10,
+            seed: 1,
+        };
+        let dmg_181 = crate::pk::strike(&sc.world.player_tables, a, "p_bt", t, "p_ex", &blow_181).unwrap();
+
+        a.stats.life = 1000;
+        t.dev_flags.god = true;
+        let eval_phys = crate::player::EvaluatedSkillDamage {
+            phys_dmg: 1000,
+            steal_life: 50,
+            is_outer: true,
+            ..Default::default()
+        };
+        let blow_phys = crate::pk::Blow {
+            eval: &eval_phys,
+            attack_rating: 10_000,
+            is_melee: true,
+            uses_ar: false,
+            now: 11,
+            seed: 2,
+        };
+        let _ = crate::pk::strike(&sc.world.player_tables, a, "p_bt", t, "p_ex", &blow_phys);
+        let gain = a.stats.life - 1000;
+        t.dev_flags.god = false;
+        (dmg_181, gain)
+    };
+    report.record(
+        "HIGH-25: scale(0)=0, Khí Tâm Phù (181) gây 0 dmg PvP, không hút máu mục tiêu god mode",
+        "scale(0)=0, dmg_181=0, leech_god=0",
+        format!("scale(0)={scale_zero}, dmg_181={dmg_181}, leech_god={leech_god_gain}"),
+        scale_zero == 0 && dmg_181 == 0 && leech_god_gain == 0,
+        String::new(),
+    );
+
+    // 3. HIGH-15: knockback_p in PvP stops at OBSTACLE_NORMAL wall.
+    let (region, block_cell, _, _) = jx_data::locate_with_offset(1032 + 32, 1000);
+    let mut obs: jx_data::Obstacles = Box::new([0u8; 512]);
+    obs[block_cell] = 1;
+    let mut wall_map = std::collections::HashMap::new();
+    wall_map.insert((53, region.0, region.1), obs);
+    let (kb_x_before, kb_x_after) = {
+        let mut acc = sc.world.accounts.lock().unwrap();
+        let [Some(a), Some(t)] = acc.get_disjoint_mut(["p_ex", "p_bt"]) else { panic!() };
+        let (a, t) = (a.role.as_mut().unwrap(), t.role.as_mut().unwrap());
+        a.x = 1000;
+        a.y = 1000;
+        t.x = 1032;
+        t.y = 1000;
+        let before = t.x;
+        let eval_kb = crate::player::EvaluatedSkillDamage {
+            phys_dmg: 100,
+            knockback_pct: 100,
+            is_outer: true,
+            ..Default::default()
+        };
+        let blow_kb = crate::pk::Blow {
+            eval: &eval_kb,
+            attack_rating: 10_000,
+            is_melee: true,
+            uses_ar: false,
+            now: 12,
+            seed: 3,
+        };
+        let _ = crate::pk::strike_detailed_with_obstacles(
+            &sc.world.player_tables,
+            a,
+            "p_ex",
+            t,
+            "p_bt",
+            &blow_kb,
+            Some(&wall_map),
+        );
+        (before, t.x)
+    };
+    report.record(
+        "HIGH-15: Đẩy lùi PvP kiểm tra vật cản, không đẩy xuyên tường",
+        "1032 <= x_after < 1064 (không xuyên tới 1096)",
+        format!("x={kb_x_before}->{kb_x_after}"),
+        kb_x_after >= kb_x_before && kb_x_after < 1064,
+        String::new(),
+    );
+
+    // 4. LOW-01: REVENGE_COUNTDOWN == 200 frames.
+    report.record(
+        "LOW-01: REVENGE_COUNTDOWN = 200 frame theo KPlayerPK::EnmityPKOpen",
+        "200",
+        format!("{}", crate::pk::REVENGE_COUNTDOWN),
+        crate::pk::REVENGE_COUNTDOWN == 200,
         String::new(),
     );
 

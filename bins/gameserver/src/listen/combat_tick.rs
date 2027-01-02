@@ -2797,14 +2797,16 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
                 now,
                 seed: tseed,
             };
-            let struck = crate::pk::strike(
+            let struck = crate::pk::strike_detailed_with_obstacles(
                 &world.player_tables,
                 attacker,
                 &a_acct,
                 target,
                 &t_acct,
                 &blow,
-            );
+                Some(&world.obstacles),
+            )
+            .map(|r| r.dmg);
             if let Some(dmg) = struck {
                 if crate::player::roll_skill_exp_gain(tseed) {
                     if let Some(msdef) = world.player_tables.skill_def(skill_id) {

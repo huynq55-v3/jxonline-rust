@@ -4512,7 +4512,15 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
             channels: [0; 5],
         })
     } else {
-        crate::pk::strike_detailed(&world.player_tables, attacker, attacker_name, target, &target_key, &blow)
+        crate::pk::strike_detailed_with_obstacles(
+            &world.player_tables,
+            attacker,
+            attacker_name,
+            target,
+            &target_key,
+            &blow,
+            Some(&world.obstacles),
+        )
     };
     let dmg = struck.map(|r| r.dmg).unwrap_or(0);
     if struck.is_some() && !is_pure_curse && crate::player::roll_skill_exp_gain(seed) {
