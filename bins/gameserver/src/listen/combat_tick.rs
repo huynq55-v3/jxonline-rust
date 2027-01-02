@@ -293,12 +293,12 @@ pub(super) fn apply_npc_death_rewards(
             crate::combat::translate_npc_name_vi(&root, &ev.npc_name)
         };
         out.push_str(&format!(
-            "msg Đánh bại {display_npc}, nhận được {gained} điểm kinh nghiệm!\n"
+            "chat_sys Đánh bại {display_npc}, nhận được {gained} điểm kinh nghiệm!\n"
         ));
     }
     if levels > 0 {
         out.push_str(&format!(
-            "msg Chúc mừng bạn đã lên cấp {}!\n",
+            "chat_sys Chúc mừng bạn đã lên cấp {}!\n",
             role.stats.level
         ));
     }

@@ -1491,6 +1491,7 @@ fn spawn_net_reader(
                         || l.starts_with("pmiss ")
                         || l.starts_with("pdead ")
                         || l.starts_with("msg ")
+                        || l.starts_with("chat_sys ")
                         || l.starts_with("dlg_text ")
                         || l.starts_with("dlg_opt ")
                         || l == "dlg_end"
@@ -2067,6 +2068,11 @@ fn network(
         if let Some(rest) = msg.strip_prefix("msg ") {
             let vi_msg = vi::sys_msg(rest);
             chat.push_sys(&vi_msg);
+            continue;
+        }
+        if let Some(rest) = msg.strip_prefix("chat_sys ") {
+            let vi_msg = vi::sys_msg(rest);
+            chat.push_chat_sys(&vi_msg);
             continue;
         }
         if let Some(rest) = msg.strip_prefix("shop_open ") {
