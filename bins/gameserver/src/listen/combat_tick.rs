@@ -768,9 +768,7 @@ pub(super) fn tick_projectiles(world: &World, now: u64) {
                         role.pending_events
                             .push(format!("hit {} {} 0 {} {tokens}", proj.npc_id, dmg, hp_max));
                     } else {
-                        if !matches!(npc.state, NpcState::Attack { .. }) {
-                            npc.try_do_hurt_with_chance(now, proj.eval_dmg.do_hurt, now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
-                        }
+                        npc.try_do_hurt_with_chance(now, proj.eval_dmg.do_hurt, now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
                         if was_unaggroed {
                             npc.next_attack_tick = now + 8;
                         }
@@ -869,9 +867,7 @@ pub(super) fn tick_projectiles(world: &World, now: u64) {
                         role.pending_events
                             .push(format!("hit {} {} 0 {} {tokens}", other.id, sdmg, hp_max));
                     } else {
-                        if !matches!(other.state, NpcState::Attack { .. }) {
-                            other.try_do_hurt_with_chance(now, proj.eval_dmg.do_hurt, now ^ ((other.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
-                        }
+                        other.try_do_hurt_with_chance(now, proj.eval_dmg.do_hurt, now ^ ((other.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
                         if other.aggro.is_none() {
                             other.next_attack_tick = now + 10;
                         }
@@ -1067,13 +1063,11 @@ fn apply_missile_npc_hit(
         npc.recover_gold_data();
         format!("hit {} {} 0 {} {tokens}{srv}", npc.id, dmg, hp_max)
     } else {
-        if !matches!(npc.state, NpcState::Attack { .. }) {
-            npc.try_do_hurt_with_chance(
-                now,
-                m.eval_dmg.do_hurt,
-                now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
-            );
-        }
+        npc.try_do_hurt_with_chance(
+            now,
+            m.eval_dmg.do_hurt,
+            now ^ ((npc.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+        );
         if crate::combat::roll_knockback(m.eval_dmg.knockback_pct, tseed ^ 0x4B42) {
             let (nx, ny) = crate::combat::knockback_pos(
                 npc.x,

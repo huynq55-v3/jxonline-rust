@@ -273,14 +273,7 @@ pub fn apply_npc_skill_hit_to_player_with_team(
         return None;
     }
     let eb = role.stats.compute_equip_bonuses();
-    let (rphy, rcold, rlight, rfire, rpois) = role.stats.resistances(player_tables);
-    let res_pairs = [
-        (rphy, MAX_RESIST_CAP),
-        (rcold, MAX_RESIST_CAP),
-        (rlight, MAX_RESIST_CAP),
-        (rfire, MAX_RESIST_CAP),
-        (rpois, MAX_RESIST_CAP),
-    ];
+    let res_pairs = role.stats.resistances_raw_and_max(player_tables);
     let res_deltas = [
         role.status.curse_res_delta(now, None),
         role.status.curse_res_delta(now, Some(crate::player::SkillElement::Cold)),
@@ -308,7 +301,7 @@ pub fn apply_npc_skill_hit_to_player_with_team(
         dynamic_magic_shield: eb.dynamic_magic_shield,
         deadly_pct: eval.deadly_pct,
         fatally_strike_pct: 0,
-        fatally_strike_res: 0,
+        fatally_strike_res: eb.fatally_strike_res,
         crit_seed: seed ^ 0xC817,
         fatal_seed: seed ^ 0xFA7A,
     });
@@ -320,7 +313,7 @@ pub fn apply_npc_skill_hit_to_player_with_team(
     apply_hit_element_effects_with_series_delta(
         &mut role.status,
         now,
-        target_acct,
+        "npc",
         eval,
         eval.elem,
         1,
@@ -344,14 +337,17 @@ pub fn apply_npc_skill_hit_to_player_with_team(
         role.pending_events.push(format!("phit {npc_id} 0"));
         return None;
     }
-    let (dmg, new_mana) = apply_mana_shield(total, role.stats.mana, eb.mana_shield_pct);
+    let (_, dmg, new_mana) =
+        apply_mana_shield_channels(channels, role.stats.mana, eb.mana_shield_pct);
     role.stats.mana = new_mana;
     role.stats.life = (role.stats.life - dmg).max(0);
     if role.stats.move_state == crate::player::MoveState::Sit {
         role.stats.move_state = crate::player::MoveState::Stand;
     }
+    // `KNpc::ReceiveDamage` (`KNpc_combat.c:1994-1996`): roll `DoHurt` even if `ManaShield`
+    // absorbed all HP loss (`total > 0 && dmg == 0`).
     if role.stats.life > 0
-        && dmg > 0
+        && total > 0
         && eval.do_hurt > 0
         && (eval.do_hurt >= 100 || rng_percent(seed ^ 0xD048_5552) < eval.do_hurt)
     {

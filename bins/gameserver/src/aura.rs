@@ -182,16 +182,33 @@ pub fn tick_auras(
                 let Some(trole) = accounts.get_mut(&target_acct).and_then(|a| a.role.as_mut()) else {
                     continue;
                 };
-                let (_, _, _, _, base_rpois) = trole.stats.resistances(tables);
-                let eff_rpois = (base_rpois
-                    + trole.status.curse_res_delta(now, Some(SkillElement::Poison)))
-                .clamp(-100, 90);
+                let (base_rpois, max_rpois) =
+                    trole.stats.resistances_raw_and_max(tables)[4];
+                let rpois_delta = trole.status.curse_res_delta(now, Some(SkillElement::Poison));
                 if trole.dev_flags.god {
                     trole.stats.life = trole.stats.life_max;
                     trole.stat_dirty = true;
                     continue;
                 }
-                let imm_dmg = tables.pk.scale(job.spec.poison_dmg * (100 - eff_rpois) / 100);
+                let mitigated = crate::combat::mitigate_channel(
+                    job.spec.poison_dmg,
+                    base_rpois,
+                    rpois_delta,
+                    0,
+                    crate::combat::MIN_RESIST_FLOOR,
+                    max_rpois,
+                );
+                let eb = trole.stats.compute_equip_bonuses();
+                let (imm_dmg, new_mana) = crate::combat::apply_mana_shield(
+                    tables.pk.scale(mitigated),
+                    trole.stats.mana,
+                    eb.mana_shield_pct,
+                );
+                trole.stats.mana = new_mana;
+                if eb.dmg_to_mana > 0 && imm_dmg > 0 {
+                    trole.stats.mana = (trole.stats.mana + eb.dmg_to_mana * imm_dmg / 100)
+                        .min(trole.stats.mana_max);
+                }
                 trole.stats.life = (trole.stats.life - imm_dmg).max(0);
                 trole.last_combat_tick = now;
                 trole.stat_dirty = true;
@@ -273,17 +290,16 @@ pub fn tick_auras(
                     if in_safe || !in_missile_damage_cells((sx, sy), (role.x, role.y), spec.cells, false) {
                         continue;
                     }
-                    let rpois = role.stats.resistances(tables).4;
-                    let d = crate::combat::mitigate_channel(
-                        spec.poison_dmg,
-                        rpois,
-                        role.status.curse_res_delta(now, Some(SkillElement::Poison)),
-                        0,
-                        crate::combat::MIN_RESIST_FLOOR,
-                        crate::combat::MAX_RESIST_CAP,
-                    );
+                    // Store raw poison damage; resist / mana_shield / dmg_to_mana apply once per tick.
                     let _ = acct;
-                    role.status.apply_poison_mix(now, "npc_aura", d, spec.poison_ticks.max(1) as u16, spec.poison_interval.max(1), 0);
+                    role.status.apply_poison_mix(
+                        now,
+                        "npc_aura",
+                        spec.poison_dmg,
+                        spec.poison_ticks.max(1) as u16,
+                        spec.poison_interval.max(1),
+                        0,
+                    );
                 }
             }
             if spec.target_self || spec.target_ally {
