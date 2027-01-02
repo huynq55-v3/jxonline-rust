@@ -245,6 +245,8 @@ pub struct ItemSlot {
     pub max_h: f32,
     pub show_stack_count: bool,
     pub show_quality_frame: bool,
+    /// When `true`, renders a subtle `?` placeholder if `item` is `Some` but its `.spr` cannot load.
+    pub show_missing_mark: bool,
     /// When `Some(equip_slot)`, tooltips light up hidden magic lines using `item.active_count`.
     pub worn_slot: Option<usize>,
     pub item: Option<ClientItem>,
@@ -259,6 +261,7 @@ impl ItemSlot {
             max_h: max_h.max(16.0),
             show_stack_count: true,
             show_quality_frame: true,
+            show_missing_mark: false,
             worn_slot: None,
             item: None,
             hovered: false,
@@ -281,6 +284,11 @@ impl ItemSlot {
         self
     }
 
+    pub fn with_missing_mark(mut self, show: bool) -> Self {
+        self.show_missing_mark = show;
+        self
+    }
+
     /// Compute icon display size for grid dimensions `dims` (`(cols, rows)`),
     /// preserving aspect ratio while fitting inside `(max_w, max_h)`.
     pub fn fit_icon_size(dims: (usize, usize), max_w: f32, max_h: f32) -> Vec2 {
@@ -300,6 +308,45 @@ pub struct ItemSlotIcon {
 #[derive(Component, Clone, Copy)]
 pub struct ItemSlotCount {
     pub slot_entity: Entity,
+}
+
+#[derive(Component, Clone, Copy)]
+pub struct ItemSlotMissingMark {
+    pub slot_entity: Entity,
+}
+
+fn spawn_item_slot_children(cell: &mut ChildSpawnerCommands, slot_entity: Entity, max_w: f32, max_h: f32) {
+    spawn_item_back(cell, 0.0);
+    spawn_item_ring(cell, 0.0);
+    cell.spawn((
+        Node {
+            width: Val::Px(max_w),
+            height: Val::Px(max_h),
+            display: Display::None,
+            ..default()
+        },
+        ImageNode::default(),
+        ItemSlotIcon { slot_entity },
+    ));
+    cell.spawn((
+        BitmapText::label("?", 12.0, Color::srgb_u8(168, 162, 146)),
+        Node {
+            display: Display::None,
+            ..default()
+        },
+        ItemSlotMissingMark { slot_entity },
+    ));
+    cell.spawn((
+        BitmapText::label("", 12.0, Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(2.0),
+            bottom: Val::Px(1.0),
+            display: Display::None,
+            ..default()
+        },
+        ItemSlotCount { slot_entity },
+    ));
 }
 
 /// Spawns a positioned [`ItemSlot`] cell with `item_face` backdrop/glow, icon node, and stack counter.
@@ -327,29 +374,42 @@ pub fn spawn_item_slot(
     ));
     let slot_entity = cell_cmd.id();
     cell_cmd.with_children(|cell| {
-        spawn_item_back(cell, 0.0);
-        spawn_item_ring(cell, 0.0);
-        cell.spawn((
-            Node {
-                width: Val::Px(max_w),
-                height: Val::Px(max_h),
-                display: Display::None,
-                ..default()
-            },
-            ImageNode::default(),
-            ItemSlotIcon { slot_entity },
-        ));
-        cell.spawn((
-            BitmapText::label("", 12.0, Color::WHITE),
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(2.0),
-                bottom: Val::Px(1.0),
-                display: Display::None,
-                ..default()
-            },
-            ItemSlotCount { slot_entity },
-        ));
+        spawn_item_slot_children(cell, slot_entity, max_w, max_h);
+    });
+    slot_entity
+}
+
+/// Spawns a flex-positioned [`ItemSlot`] box with explicit background and border colors.
+pub fn spawn_item_slot_box(
+    parent: &mut ChildSpawnerCommands,
+    w: f32,
+    h: f32,
+    bg: Color,
+    border: Color,
+    border_px: f32,
+    slot: ItemSlot,
+) -> Entity {
+    let max_w = slot.max_w;
+    let max_h = slot.max_h;
+    let mut cell_cmd = parent.spawn((
+        Node {
+            width: Val::Px(w.max(16.0)),
+            height: Val::Px(h.max(16.0)),
+            flex_shrink: 0.0,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(border_px)),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor::all(border),
+        ItemFace::default(),
+        slot,
+    ));
+    let slot_entity = cell_cmd.id();
+    cell_cmd.with_children(|cell| {
+        spawn_item_slot_children(cell, slot_entity, max_w, max_h);
     });
     slot_entity
 }
@@ -377,15 +437,25 @@ pub fn update_item_slots(
     }
 }
 
-/// Synchronizes `ItemFace`, cached `.spr` icon `ImageNode`, and stack counter for all [`ItemSlot`]s.
+/// Synchronizes `ItemFace`, cached `.spr` icon `ImageNode`, missing-icon `?`, and stack counter for all [`ItemSlot`]s.
 pub fn sync_item_slots(
     files: Option<Res<Files>>,
     stats: Option<Res<PlayerStats>>,
     mut images: ResMut<Assets<Image>>,
     mut cache: ResMut<ItemIconCache>,
     mut slot_q: Query<(&ItemSlot, &mut ItemFace)>,
-    mut icon_q: Query<(&ItemSlotIcon, &mut Node, &mut ImageNode), Without<ItemSlotCount>>,
-    mut count_q: Query<(&ItemSlotCount, &mut Node, &mut BitmapText), Without<ItemSlotIcon>>,
+    mut icon_q: Query<
+        (&ItemSlotIcon, &mut Node, &mut ImageNode),
+        (Without<ItemSlotCount>, Without<ItemSlotMissingMark>),
+    >,
+    mut missing_q: Query<
+        (&ItemSlotMissingMark, &mut Node),
+        (Without<ItemSlotIcon>, Without<ItemSlotCount>),
+    >,
+    mut count_q: Query<
+        (&ItemSlotCount, &mut Node, &mut BitmapText),
+        (Without<ItemSlotIcon>, Without<ItemSlotMissingMark>),
+    >,
 ) {
     let default_stats = PlayerStats::default();
     let stats_ref = stats.as_deref().unwrap_or(&default_stats);
@@ -411,6 +481,7 @@ pub fn sync_item_slots(
         }
     }
 
+    let mut loaded_slots: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     for (icon_ref, mut node, mut img) in &mut icon_q {
         let Ok((slot, _)) = slot_q.get(icon_ref.slot_entity) else {
             continue;
@@ -430,11 +501,25 @@ pub fn sync_item_slots(
                 if node.display != Display::Flex {
                     node.display = Display::Flex;
                 }
+                loaded_slots.insert(icon_ref.slot_entity);
                 continue;
             }
         }
         if node.display != Display::None {
             node.display = Display::None;
+        }
+    }
+
+    for (mark_ref, mut node) in &mut missing_q {
+        let Ok((slot, _)) = slot_q.get(mark_ref.slot_entity) else {
+            continue;
+        };
+        let show_q = slot.show_missing_mark
+            && slot.item.is_some()
+            && !loaded_slots.contains(&mark_ref.slot_entity);
+        let want = if show_q { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
         }
     }
 
@@ -592,5 +677,35 @@ mod tests {
         assert_eq!(seen[0], seen[1], "both systems must receive the exact same cached Handle<Image>");
         assert_eq!(world.resource::<Assets<Image>>().len(), 1);
         assert_eq!(world.resource::<ItemIconCache>().len(), 1);
+    }
+
+    #[test]
+    fn sync_item_slots_shows_missing_mark_when_icon_unavailable() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<ItemIconCache>();
+
+        let mut slot = ItemSlot::new(UiSurfaceKind::TestToolPanel, 40.0, 40.0)
+            .with_quality_frame(false)
+            .with_missing_mark(true);
+        slot.item = Some(ClientItem {
+            name: "Thiếu ảnh".into(),
+            icon: r"\spr\item\missing_does_not_exist.spr".into(),
+            ..Default::default()
+        });
+        let slot_ent = world.spawn((slot, ItemFace::default())).id();
+        let icon_ent = world
+            .spawn((Node { display: Display::None, ..default() }, ImageNode::default(), ItemSlotIcon { slot_entity: slot_ent }))
+            .id();
+        let mark_ent = world
+            .spawn((Node { display: Display::None, ..default() }, BitmapText::label("?", 12.0, Color::WHITE), ItemSlotMissingMark { slot_entity: slot_ent }))
+            .id();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_item_slots);
+        schedule.run(&mut world);
+
+        assert_eq!(world.get::<Node>(icon_ent).unwrap().display, Display::None);
+        assert_eq!(world.get::<Node>(mark_ent).unwrap().display, Display::Flex);
     }
 }

@@ -409,7 +409,7 @@ pub(crate) fn sync_zone_fight_state(
 ///   and the player moved from another map (`prev_world != role.world`) while previously in
 ///   non-combat state (`prev_fight_state == 0`) without the script explicitly enabling safe/peace
 ///   mode (`role.stats.fight_state == 0`), default to combat mode (`fight_state = 1`).
-pub(super) fn sync_world_transition_fight_state(
+pub(crate) fn sync_world_transition_fight_state(
     safe_zones: &impl Lookup<i32, SafeCells>,
     prev_world: i32,
     prev_fight_state: i32,

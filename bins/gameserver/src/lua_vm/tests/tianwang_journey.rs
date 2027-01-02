@@ -104,6 +104,7 @@ fn relog(w: &mut Walk) {
         last_quest_hash: 0,
         team_id: 0,
         is_simbot: false,
+        dev_flags: crate::listen::DevFlags::default(),
     };
     let bytes = serde_json::to_vec(&role.to_role_data("tianwang")).unwrap();
     let saved = serde_json::from_slice(&bytes).unwrap();

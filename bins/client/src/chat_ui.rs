@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
@@ -1280,21 +1280,18 @@ pub fn update_chat_ui(
     mut wheel: MessageReader<MouseWheel>,
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Res<DialogState>,
-    minimap: Res<crate::minimap::MinimapState>,
-    p0: Res<crate::p0_ui::P0State>,
     net: Res<Net>,
     audio: Res<Audio>,
     res: ChatUiRes,
     mut chat: ResMut<ChatState>,
     mut ui_pointer: ResMut<UiPointerState>,
-    kb_focus: Option<Res<crate::ui_kit::UiKeyboardFocus>>,
+    mut kb_focus: Option<ResMut<crate::ui_kit::UiKeyboardFocus>>,
     mut inv: ResMut<crate::inv_ui::InventoryState>,
     mut team: ResMut<crate::team_ui::TeamState>,
 ) {
     let pending_link = inv.pending_chat_link.take();
     let ChatUiRes { layout, metrics, windows, keys } = res;
-    let notches: f32 =
-        wheel.read().map(|w| if w.unit == MouseScrollUnit::Line { w.y } else { w.y / 20.0 }).sum();
+    let notches = crate::ui_kit::wheel_line_delta(&mut wheel);
     if !f.in_game {
         kb.clear();
         chat.drag = None;
@@ -1447,9 +1444,7 @@ pub fn update_chat_ui(
 
     // Enter opens the input and Alt+0..9 send quick phrases; skip while another window takes the keyboard.
     if dialog.open
-        || minimap.blocks_keyboard()
-        || p0.blocks_keyboard()
-        || kb_focus.as_deref().is_some_and(|k| k.owner().is_some())
+        || kb_focus.as_deref().is_some_and(|k| k.is_blocked_except(crate::ui_kit::KeyboardFocusOwner::Chat))
         || ui_pointer.active_modal.is_some()
     {
         kb.clear();
@@ -1484,6 +1479,10 @@ pub fn update_chat_ui(
             }
             _ => {}
         }
+    }
+    if let Some(focus) = &mut kb_focus {
+        if chat.typing { focus.claim(crate::ui_kit::KeyboardFocusOwner::Chat); }
+        else { focus.release(crate::ui_kit::KeyboardFocusOwner::Chat); }
     }
 }
 

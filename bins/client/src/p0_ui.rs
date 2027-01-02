@@ -1385,8 +1385,8 @@ pub fn handle_p0_buttons_and_keys(
     }
 
     // Hotkeys (disabled while typing in chat or the money box, or when a modal is active)
-    let kit_blocks_keys = kb_focus.as_deref().is_some_and(|k| k.is_blocked());
-    if !chat.typing && !p0.blocks_keyboard() && !kit_blocks_keys && ui_pointer.active_modal.is_none() {
+    let keys_blocked = kb_focus.as_deref().is_some_and(|k| k.is_blocked());
+    if !keys_blocked && ui_pointer.active_modal.is_none() {
         if hotkeys.pressed(crate::hotkeys::HotkeyAction::ToggleAuto) {
             toggle_auto(&mut p0, player.pos, &mut chat);
         }

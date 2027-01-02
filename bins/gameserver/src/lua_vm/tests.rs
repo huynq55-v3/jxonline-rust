@@ -62,6 +62,8 @@ mod tianwang_50_graduation;
 mod tianwang_90;
 mod tianwang_disciple;
 mod tianwang_journey;
+mod wudu_30_50;
+mod wudu_disciple;
 mod wudu_enrollment;
 
 fn gwc4_fixture() -> (DataRoot, PlayerTables, CharacterStats) {
@@ -466,11 +468,52 @@ fn sandbox_blocks_dangerous_libraries() {
         assert(require == nil, "require must be blocked")
         assert(debug == nil, "debug must be blocked")
         assert(loadfile == nil and dofile == nil, "file loaders must be blocked")
+        assert(string.dump == nil, "string.dump must be blocked")
         assert(os.execute == nil and os.remove == nil and os.rename == nil, "unsafe os functions must be blocked")
         assert(type(os.date) == "function" and type(os.time) == "function", "safe os time helpers must remain")
         "#,
     )
     .expect("sandbox assertions failed");
+}
+
+#[test]
+fn sandbox_rejects_precompiled_bytecode() {
+    let st = LuaState::new().expect("LuaState::new");
+    let err = st
+        .exec_chunk("bytecode_chunk", "\x1bLua\x54\x00")
+        .expect_err("precompiled Lua bytecode must be rejected by exec_chunk");
+    assert!(
+        err.to_ascii_lowercase().contains("binary"),
+        "expected binary-chunk rejection error, got: {err}"
+    );
+
+    // Also verify Include() and dofile() reject precompiled bytecode files.
+    let dir = std::env::temp_dir().join(format!("jx-bytecode-reject-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("script")).unwrap();
+    std::fs::write(dir.join("script/evil.lua"), b"\x1bLua\x54\x00").unwrap();
+    std::fs::write(
+        dir.join("script/main.lua"),
+        "Include(\"\\\\script\\\\evil.lua\")\n\
+         dofile(\"\\\\script\\\\evil.lua\")\n\
+         function main()\n\
+             Msg2Player(\"ok\")\n\
+         end\n",
+    )
+    .unwrap();
+    let root = DataRoot::open(&dir).unwrap();
+    let tables = jx_legacy_loader::load_player_tables(&root);
+    let mut pv = ScriptPlayerView {
+        name: "Tester".into(),
+        team: Default::default(),
+        world: 53,
+        x: 0,
+        y: 0,
+        stats: CharacterStats::new_wood(&tables),
+    };
+    let out = run_script(&root, &tables, &HashMap::new(), r"\script\main.lua", "main", &mut pv)
+        .expect("main script should still run after rejecting bytecode include/dofile");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.messages, vec!["ok".to_string()]);
 }
 
 #[test]
@@ -3973,6 +4016,8 @@ fn item_param_name_set_spec_and_sync_match_jx_linux_y_942() {
         base_price: 100,
         magic: Vec::new(),
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     };
 
     let mut pv = ScriptPlayerView {

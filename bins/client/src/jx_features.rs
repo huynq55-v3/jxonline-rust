@@ -1527,6 +1527,7 @@ pub fn tick_player_buff_effects(
     mut actions: ResMut<HudActions>,
     player_q: Query<Ref<crate::Player>>,
     mut last_right_aura: Local<Option<u16>>,
+    mut last_faction: Local<String>,
     mut effects: Query<(Entity, &mut Transform, &mut Sprite, &mut Visibility, &mut PlayerBuffEffect)>,
 ) {
     let Ok(player) = player_q.single() else {
@@ -1535,6 +1536,19 @@ pub fn tick_player_buff_effects(
     // New player entity (game entered again after "Thoát game"): re-apply the aura.
     if player.is_added() {
         *last_right_aura = None;
+        *last_faction = stats.faction.clone();
+    }
+
+    let mut despawned: Vec<Entity> = Vec::new();
+    // Despawn all local buff/aura/state sprites immediately when switching faction or resetting to white.
+    if *last_faction != stats.faction {
+        *last_faction = stats.faction.clone();
+        *last_right_aura = None;
+        actions.pending_buffs.clear();
+        for (e, _, _, _, _) in &effects {
+            despawned.push(e);
+            commands.entity(e).despawn();
+        }
     }
 
     // Authentic VLTK 1 behavior: selecting an Aura skill (`IsAura == 1`) onto the Right-Click slot
@@ -1546,7 +1560,6 @@ pub fn tick_player_buff_effects(
             .is_some_and(|m| m.is_aura && m.state_special_id > 0)
             && stats.skills.iter().any(|s| s.id == *sid && s.level >= 1)
     });
-    let mut despawned: Vec<Entity> = Vec::new();
     if active_right_aura != *last_right_aura {
         *last_right_aura = active_right_aura;
         for (e, _, _, _, existing) in &effects {

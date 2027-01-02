@@ -6,7 +6,6 @@ use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
 use crate::bitmap_font::{BitmapText, UiFont};
-use crate::chat_ui::ChatState;
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
 use crate::hud_ui::UiBlocker;
@@ -478,8 +477,6 @@ pub fn update_world_map(
     hotkeys: crate::hotkeys::Hotkeys,
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Res<DialogState>,
-    chat: Res<ChatState>,
-    minimap: Res<crate::minimap::MinimapState>,
     kb_focus: Option<Res<crate::ui_kit::UiKeyboardFocus>>,
     net: Res<Net>,
     audio: Res<Audio>,
@@ -493,9 +490,7 @@ pub fn update_world_map(
     if let Some((wid, _, _)) = f.spawn {
         wm.current_world = wid;
     }
-    if !chat.typing
-        && !minimap.blocks_keyboard()
-        && !kb_focus.as_deref().is_some_and(|k| k.is_blocked())
+    if !kb_focus.as_deref().is_some_and(|k| k.is_blocked())
         && !dialog.open
         && ui_pointer.active_modal.is_none()
     {

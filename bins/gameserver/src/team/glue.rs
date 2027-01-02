@@ -582,6 +582,7 @@ mod glue_tests {
             last_quest_hash: 0,
             team_id: 0,
             is_simbot: false,
+            dev_flags: crate::listen::DevFlags::default(),
         }
     }
 

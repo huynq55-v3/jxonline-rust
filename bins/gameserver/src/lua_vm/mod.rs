@@ -37,6 +37,7 @@ newproxy = nil
 coroutine = nil
 jit = nil
 ffi = nil
+if string then string.dump = nil end
 "#;
 
 use jx_lua::compat::{lua4_compat_source, LUA4_PRELUDE};
@@ -444,7 +445,7 @@ impl LuaState {
                 bytes.as_ptr() as *const c_char,
                 bytes.len(),
                 cname.as_ptr(),
-                ptr::null(),
+                c"t".as_ptr(),
             );
             if rc != 0 {
                 return Err(pop_err(self.lib, self.ptr));

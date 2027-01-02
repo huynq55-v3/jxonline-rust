@@ -18,8 +18,8 @@ use crate::inv_ui::{HeldOrigin, InventoryState};
 use crate::chat_ui::ChatState;
 use crate::jx_features::{ShopState, WorldMapState};
 use crate::minimap::MinimapState;
-use crate::p0_ui::{AutoSettingsPanelRoot, DaTauPanelRoot, P0State};
-use crate::quest_ui::{QuestJournalState, QuestPanel};
+use crate::p0_ui::P0State;
+use crate::quest_ui::QuestJournalState;
 use crate::{Form, Net};
 
 /// Single source of truth for every `GlobalZIndex` in the client.
@@ -35,10 +35,10 @@ impl UiLayer {
     pub const DOCK_RIGHT: i32 = 21;
     pub const DOCK_RIGHT_AUX: i32 = 22;
     /// The front one of the movable windows (`window_drag`), which take the layers from `DOCK_LEFT`.
-    pub const DOCK_FRONT: i32 = 36;
-    pub const SHOP_CONFIRM: i32 = 37;
-    pub const RANK: i32 = 38;
-    pub const POPUP: i32 = 39;
+    pub const DOCK_FRONT: i32 = 37;
+    pub const SHOP_CONFIRM: i32 = 38;
+    pub const RANK: i32 = 39;
+    pub const POPUP: i32 = 40;
     pub const MODAL_MAP: i32 = 50;
     pub const MODAL_SHOP: i32 = 52;
     pub const MONEY_BOX: i32 = 58;
@@ -96,6 +96,7 @@ pub enum UiSurfaceKind {
     ActivityBtn,
     ActivityPanel,
     ViewEquipPanel,
+    TestToolPanel,
     KitWindow,
     ModalPrompt,
     ContextMenu,
@@ -470,7 +471,7 @@ pub fn resolve_ui_pointer(mut p: PointerResolveParams) {
                 if node.display == Display::None || !vis.get() {
                     continue;
                 }
-                if cn.size.x > 0.0 && cn.size.y > 0.0 && cn.contains_point(*tf, pt) {
+                if crate::ui_kit::hit_test(cn, tf, pt) {
                     hits.push((surf.kind, surf.layer));
                 }
             }
@@ -639,8 +640,6 @@ pub struct EscapeParams<'w, 's> {
     quest: Option<ResMut<'w, QuestJournalState>>,
     friend: ResMut<'w, crate::friend_ui::FriendState>,
     team: ResMut<'w, crate::team_ui::TeamState>,
-    tong: ResMut<'w, crate::tong_ui::TongState>,
-    rank: Option<ResMut<'w, crate::rank_ui::RankState>>,
     modal_prompt: Option<ResMut<'w, crate::ui_kit::ModalPromptState>>,
     modal_prompt_results: Option<ResMut<'w, Messages<crate::ui_kit::ModalPromptResult>>>,
     context_menu: Option<ResMut<'w, crate::ui_kit::ContextMenuState>>,
@@ -649,13 +648,8 @@ pub struct EscapeParams<'w, 's> {
     kit_closed: Option<ResMut<'w, Messages<crate::ui_kit::UiWindowClosed>>>,
 }
 
-/// Closes every open in-game window, like the original `UiCloseWndsInGame(false)`.
-/// Returns `false` when no window was open.
-fn close_windows_in_game(p: &mut EscapeParams<'_, '_>) -> bool {
-    let any_kit_open = p
-        .kit_windows
-        .iter()
-        .any(|(_, w)| w.open && w.closable_by_esc);
+/// Close panels that still keep their visibility outside `UiWindow`.
+fn close_legacy_panels(p: &mut EscapeParams<'_, '_>) -> bool {
     let any_open = p.ui_state.status_open
         || p.ui_state.inventory_open
         || p.ui_state.skills_open
@@ -666,13 +660,7 @@ fn close_windows_in_game(p: &mut EscapeParams<'_, '_>) -> bool {
         || p.shop.open
         || p.wm.open
         || p.minimap.expanded
-        || p.quest.as_ref().is_some_and(|quest| quest.open)
-        || p.friend.open
-        || p.team.panel_open
-        || p.tong.open
-        || p.team.nearby_open
-        || p.rank.as_ref().is_some_and(|rank| rank.open)
-        || any_kit_open;
+        || p.quest.as_ref().is_some_and(|quest| quest.open);
     if !any_open {
         return false;
     }
@@ -698,28 +686,8 @@ fn close_windows_in_game(p: &mut EscapeParams<'_, '_>) -> bool {
     if let Some(quest) = &mut p.quest {
         quest.open = false;
     }
-    p.friend.open = false;
-    p.friend.pending_context = None;
     if let Some(cm) = &mut p.context_menu {
         cm.close();
-    }
-    p.team.panel_open = false;
-    p.tong.open = false;
-    p.tong.prompt = None;
-    p.team.nearby_open = false;
-    if let Some(rank) = &mut p.rank {
-        rank.open = false;
-    }
-    for (ent, mut win) in &mut p.kit_windows {
-        if win.open && win.closable_by_esc {
-            win.open = false;
-            if let Some(msgs) = &mut p.kit_closed {
-                msgs.write(crate::ui_kit::UiWindowClosed {
-                    entity: ent,
-                    id: win.id,
-                });
-            }
-        }
     }
     true
 }
@@ -754,23 +722,9 @@ pub fn handle_escape_key(
             return;
         }
     }
-    // Close the top-most modal `UiWindow` first before regular windows or EscMenu.
-    let top_kit_modal = p
-        .kit_windows
-        .iter()
-        .filter(|(_, w)| w.open && w.modal && w.closable_by_esc)
-        .max_by_key(|(_, w)| w.layer)
-        .map(|(e, _)| e);
-    if let Some(ent) = top_kit_modal {
-        if let Ok((_, mut win)) = p.kit_windows.get_mut(ent) {
-            win.open = false;
-            if let Some(msgs) = &mut p.kit_closed {
-                msgs.write(crate::ui_kit::UiWindowClosed {
-                    entity: ent,
-                    id: win.id,
-                });
-            }
-        }
+    if crate::ui_kit::close_esc_windows(
+        &mut p.kit_windows, p.kit_closed.as_deref_mut(), true,
+    ) {
         p.audio.play_ui(UiSound::WndOpenClose);
         return;
     }
@@ -834,40 +788,18 @@ pub fn handle_escape_key(
     {
         return;
     }
-    if !close_windows_in_game(&mut p) {
+    let kit_closed = crate::ui_kit::close_esc_windows(
+        &mut p.kit_windows, p.kit_closed.as_deref_mut(), false,
+    );
+    if kit_closed {
+        p.inv.held = None;
+    }
+    let legacy_closed = close_legacy_panels(&mut p);
+    if !kit_closed && !legacy_closed {
         p.esc.open = true;
     }
     p.audio.play_ui(UiSound::WndOpenClose);
 }
-
-#[derive(SystemParam)]
-pub struct DockLayoutParams<'w, 's> {
-    f: Res<'w, Form>,
-    layout: Res<'w, UiLayoutMetrics>,
-    quest_q: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<QuestPanel>,
-            Without<AutoSettingsPanelRoot>,
-            Without<DaTauPanelRoot>,
-        ),
-    >,
-    auto_q: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<AutoSettingsPanelRoot>,
-            Without<QuestPanel>,
-            Without<DaTauPanelRoot>,
-        ),
-    >,
-}
-
-/// All movable HUD windows are now placed by `window_drag::place_windows`.
-pub fn sync_responsive_dock_layout(_p: DockLayoutParams) {}
 
 #[cfg(test)]
 mod tests {
@@ -1121,8 +1053,8 @@ mod tests {
         world.resource_mut::<WorldMapState>().open = true;
         world.resource_mut::<MinimapState>().expanded = true;
         world.resource_mut::<QuestJournalState>().open = true;
-        world.resource_mut::<crate::team_ui::TeamState>().panel_open = true;
-        world.resource_mut::<crate::rank_ui::RankState>().open = true;
+        let team_window = world.spawn(crate::ui_kit::UiWindow::new("team_test", UiSurfaceKind::TeamPanel, UiLayer::POPUP).initially_open(true)).id();
+        let rank_window = world.spawn(crate::ui_kit::UiWindow::new("rank_test", UiSurfaceKind::RankPanel, UiLayer::POPUP).initially_open(true)).id();
 
         press_esc(&mut world, &mut schedule);
         let ui = world.resource::<InGameUiState>();
@@ -1132,8 +1064,8 @@ mod tests {
         assert!(!world.resource::<ShopState>().open);
         assert!(!world.resource::<WorldMapState>().open && !world.resource::<MinimapState>().expanded);
         assert!(!world.resource::<QuestJournalState>().open);
-        assert!(!world.resource::<crate::team_ui::TeamState>().panel_open);
-        assert!(!world.resource::<crate::rank_ui::RankState>().open);
+        assert!(!world.get::<crate::ui_kit::UiWindow>(team_window).unwrap().open);
+        assert!(!world.get::<crate::ui_kit::UiWindow>(rank_window).unwrap().open);
         let mut cmds: Vec<String> = sent.try_iter().collect();
         cmds.sort();
         assert_eq!(cmds, ["box_close", "dialog_close", "shop_close"], "the server knows that all are closed");
@@ -1159,8 +1091,8 @@ mod tests {
             ("world map", |w| w.resource_mut::<WorldMapState>().open = true),
             ("minimap", |w| w.resource_mut::<MinimapState>().expanded = true),
             ("quests", |w| w.resource_mut::<QuestJournalState>().open = true),
-            ("ranking", |w| w.resource_mut::<crate::rank_ui::RankState>().open = true),
-            ("party", |w| w.resource_mut::<crate::team_ui::TeamState>().panel_open = true),
+            ("ranking", |w| { w.spawn(crate::ui_kit::UiWindow::new("rank_test", UiSurfaceKind::RankPanel, UiLayer::POPUP).initially_open(true)); }),
+            ("party", |w| { w.spawn(crate::ui_kit::UiWindow::new("team_test", UiSurfaceKind::TeamPanel, UiLayer::POPUP).initially_open(true)); }),
         ];
         for (name, open) in open {
             let (mut world, mut schedule, _sent) = esc_world();

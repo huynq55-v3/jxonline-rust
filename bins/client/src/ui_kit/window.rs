@@ -189,6 +189,33 @@ pub fn spawn_shxt_window(
     (win_ent, close_ent)
 }
 
+/// Close the top modal or all Esc-closable windows and notify their owners.
+pub fn close_esc_windows(
+    windows: &mut Query<(Entity, &mut UiWindow)>,
+    mut messages: Option<&mut Messages<UiWindowClosed>>,
+    modal_only: bool,
+) -> bool {
+    let top = modal_only.then(|| {
+        windows.iter().filter(|(_, w)| w.open && w.closable_by_esc && w.modal)
+            .max_by_key(|(_, w)| w.layer).map(|(entity, _)| entity)
+    }).flatten();
+    if modal_only && top.is_none() {
+        return false;
+    }
+    let mut closed = false;
+    for (entity, mut window) in windows.iter_mut() {
+        if !window.open || !window.closable_by_esc || (modal_only && Some(entity) != top) {
+            continue;
+        }
+        window.open = false;
+        closed = true;
+        if let Some(messages) = messages.as_deref_mut() {
+            messages.write(UiWindowClosed { entity, id: window.id });
+        }
+    }
+    closed
+}
+
 /// Synchronizes `UiWindow.open` with `Node.display` and closes any window whose
 /// [`UiWindowCloseBtn`] was clicked on this frame.
 pub fn sync_ui_windows(

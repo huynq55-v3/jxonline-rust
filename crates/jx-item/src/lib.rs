@@ -138,7 +138,7 @@ pub fn equip_slots_for_detail(detail: u16) -> &'static [usize] {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[allow(dead_code)]
 pub struct ItemTemplate {
     pub name: String,
@@ -245,6 +245,114 @@ pub struct ItemInstance {
     pub magic: Vec<MagicLine>,
     /// Parallel frame durations for medicine attributes; empty for equipment.
     pub magic_times: Vec<i32>,
+    /// `m_forbitProp.bForbitSell` from `settings/forbititem.ini`. `true` blocks NPC sell.
+    pub forbit_sell: bool,
+    /// Stacking rule from `*_stack.txt` (`KItemList::StackItem` `0x0807ba40`).
+    pub stack: StackRule,
+}
+
+/// Stacking rule for one item template (`KItemList::StackItem` `0x0807ba40`,
+/// `KItem::IsSameForStackWith` `0x08070230`, `KBPT_*::SetItemStackProp` `0x081f9cc0`/`0x081f9d40`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StackRule {
+    pub max_stack: u16,
+    pub cmp_level: bool,
+    pub cmp_series: bool,
+    pub cmp_magic_levels: [bool; 6],
+}
+
+impl StackRule {
+    pub const NONE: Self = Self {
+        max_stack: 0,
+        cmp_level: false,
+        cmp_series: false,
+        cmp_magic_levels: [false; 6],
+    };
+
+    pub const fn fixed(max_stack: u16) -> Self {
+        Self {
+            max_stack,
+            cmp_level: false,
+            cmp_series: false,
+            cmp_magic_levels: [false; 6],
+        }
+    }
+
+    #[inline]
+    pub const fn is_stackable(self) -> bool {
+        self.max_stack > 1
+    }
+
+    #[inline]
+    pub const fn limit(self) -> u16 {
+        if self.max_stack > 1 {
+            self.max_stack
+        } else {
+            1
+        }
+    }
+}
+
+/// One `[Item_N]` row of `settings/forbititem.ini`, matching `KForbitItemBase::TItemInfo`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForbitItemRule {
+    pub genre: i32,
+    pub detail: i32,
+    pub detail2: i32,
+    pub particular: i32,
+    pub particular2: i32,
+    pub quality: i32,
+    pub level: i32,
+    pub detail_range: bool,
+    pub particular_range: bool,
+    pub forbit_sell: bool,
+}
+
+/// Map Rust `ItemInstance.quality` to original `nItemQuality`.
+/// Rust: 0 trắng, 1 xanh, 2 Hoàng Kim, 3 tím. Gốc: 0 trắng/xanh, 1 Hoàng Kim, 2 tím, 4 Bạch Kim.
+pub fn original_item_quality(quality: u8) -> i32 {
+    match quality {
+        2 => 1,
+        3 => 2,
+        _ => 0,
+    }
+}
+
+impl ForbitItemRule {
+    /// First matching row wins, same order as `KItemSet::Add` (`0x08082100`).
+    pub fn matches(&self, item: &ItemInstance) -> bool {
+        if self.genre != -1 && self.genre != i32::from(item.genre) {
+            return false;
+        }
+        if self.level >= 0 && self.level != item.level {
+            return false;
+        }
+        let quality = original_item_quality(item.quality);
+        if self.quality != -1 && self.quality != quality {
+            return false;
+        }
+        if quality == 1 || quality == 4 {
+            let record = i32::from(item.gold_id);
+            return if self.detail_range {
+                self.detail <= record && record <= self.detail2
+            } else {
+                self.detail == -1 || self.detail == record
+            };
+        }
+        let particular_ok = if self.particular_range {
+            self.particular <= i32::from(item.particular) && i32::from(item.particular) <= self.particular2
+        } else {
+            self.particular == -1 || self.particular == i32::from(item.particular)
+        };
+        if !particular_ok {
+            return false;
+        }
+        if self.detail_range {
+            self.detail <= i32::from(item.detail) && i32::from(item.detail) <= self.detail2
+        } else {
+            self.detail == -1 || self.detail == i32::from(item.detail)
+        }
+    }
 }
 
 impl Default for ItemInstance {
@@ -289,6 +397,8 @@ impl Default for ItemInstance {
             base_price: 0,
             magic: Vec::new(),
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: StackRule::NONE,
         }
     }
 }
@@ -316,11 +426,20 @@ impl ItemInstance {
         self.ma_levels.iter().take_while(|&&lv| lv != 0).count()
     }
 
+    /// Mirrors `KItem::m_CommonAttrib.bStack` (`0x0807ba40`).
+    /// Keeps SHXT ores (`is_ore()`, `是否叠放 = 0` in `magicscript.txt`) non-stackable
+    /// because each stone is placed individually in enchase slots.
     pub fn is_stackable(&self) -> bool {
-        matches!(
-            self.genre,
-            ITEM_GENRE_MEDICINE | ITEM_GENRE_TOWNPORTAL | ITEM_GENRE_MAGIC
-        )
+        self.stack.is_stackable() && !self.is_ore()
+    }
+
+    /// Mirrors `KItem::m_nMaxDurability` for stackable items (`0x0807ba40`), `1` when non-stackable.
+    pub fn max_stack(&self) -> u16 {
+        if self.is_stackable() {
+            self.stack.limit()
+        } else {
+            1
+        }
     }
 
     /// Mirrors `KItem::CanBeRepaired()` in `jx_linux_y` (`0x0806e9e0`):
@@ -352,9 +471,10 @@ impl ItemInstance {
         ((dur_part * scale_sum) / params.magic_scale as i64).max(0) as i32
     }
 
-    /// Mirrors `KBuySell::Sell` (`KBuySell.cpp:217`): quest items (`genre == 4`) cannot be sold.
+    /// Mirrors `KBuySell::Sell` (`0x081fbd50`): genre 4 and `bForbitSell` cannot be sold.
+    /// Original sell does not inspect `nItemQuality`.
     pub fn is_sellable(&self) -> bool {
-        self.genre != ITEM_GENRE_QUEST
+        self.genre != ITEM_GENRE_QUEST && !self.forbit_sell
     }
 
     /// Mirrors `KBuySell::Sell` (`0x081fbd50`): `KItem::GetPrice` (`price * count`) / 4, no min 1.
@@ -370,13 +490,17 @@ impl ItemInstance {
         self.price.max(0).saturating_mul(qty.max(1) as i32) / BUY_SELL_SCALE
     }
 
+    /// Mirrors `KItemList::StackItem` (`0x0807ba40`) + `KItem::IsSameForStackWith` (`0x08070230`).
     pub fn can_stack_with(&self, other: &ItemInstance) -> bool {
         self.is_stackable()
-            && !self.is_ore()
+            && other.is_stackable()
+            && self.max_stack() == other.max_stack()
             && self.genre == other.genre
             && self.detail == other.detail
             && self.particular == other.particular
-            && self.level == other.level
+            && (!self.stack.cmp_level || self.level == other.level)
+            && (!self.stack.cmp_series || self.series == other.series)
+            && (0..6).all(|i| !self.stack.cmp_magic_levels[i] || self.ma_levels[i] == other.ma_levels[i])
     }
 
     /// Huyền Tinh and the ores of the enchasing system. `magicscript.txt` gives them no stacks
@@ -431,7 +555,7 @@ impl ItemInstance {
         let w = self.width.max(1);
         let h = self.height.max(1);
         format!(
-            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} g{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{} {}",
+            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} g{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{} {}",
             self.uid,
             self.detail,
             self.particular,
@@ -466,6 +590,8 @@ impl ItemInstance {
             self.base_price,
             self.gold_id,
             self.enchase_slots(),
+            i32::from(self.forbit_sell),
+            self.max_stack(),
             name
         )
     }
@@ -794,6 +920,7 @@ pub struct SimpleItemTemplate {
     pub height: u8,
     pub desc: String,
     pub stackable: bool,
+    pub stack: StackRule,
     pub script: String,
     pub quickbar_allowed: bool,
 }
@@ -931,6 +1058,8 @@ pub struct ItemCatalog {
     pub default_drop_key: String,
     /// `ObjData.txt` row `DataID` -> `LifeTime` in frames (18 FPS).
     pub obj_lifetimes: std::collections::HashMap<i32, u64>,
+    /// Rows of `settings/forbititem.ini`, grouped by original genre (`m_arItems[genre]`).
+    pub forbit_rules: Vec<ForbitItemRule>,
 }
 
 fn normalize_drop_key(path: &str) -> String {
@@ -1080,7 +1209,7 @@ impl ItemCatalog {
                     -1
                 };
                 Some((
-                    ItemInstance {
+                    Self::stamped(self, ItemInstance {
                         uid,
                         name: tpl.name.clone(),
                         genre: ITEM_GENRE_EQUIP,
@@ -1120,7 +1249,9 @@ impl ItemCatalog {
             base_price: 0,
                         magic: Vec::new(),
                         magic_times: Vec::new(),
-                    },
+                        forbit_sell: false,
+                        stack: StackRule::NONE,
+                    }),
                     unit_price,
                 ))
             }
@@ -1128,7 +1259,7 @@ impl ItemCatalog {
                 let tpl = self.find_simple_item(spec.genre, spec.detail, spec.particular)?;
                 let unit_price = Self::resolve_good_price(&spec, tpl.price);
                 Some((
-                    ItemInstance {
+                    Self::stamped(self, ItemInstance {
                         uid,
                         name: tpl.name.clone(),
                         genre: tpl.genre,
@@ -1168,7 +1299,9 @@ impl ItemCatalog {
             base_price: 0,
                         magic: Vec::new(),
                         magic_times: Vec::new(),
-                    },
+                        forbit_sell: false,
+                        stack: StackRule::NONE,
+                    }),
                     unit_price,
                 ))
             }
@@ -1386,6 +1519,8 @@ impl ItemCatalog {
             base_price: tpl.price,
             magic,
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: StackRule::NONE,
         }
     }
 
@@ -1398,7 +1533,129 @@ impl ItemCatalog {
         let tpl = templates.get((seed as usize).checked_rem(templates.len())?)?;
         let series = series.min(4);
         let magic = self.roll_equip_magic_with_levels(tpl, series, 0, 0, Some([level; 6]), seed);
-        (!magic.is_empty()).then(|| Self::build_equip_instance(tpl, series, magic, uid))
+        (!magic.is_empty()).then(|| Self::stamped(self, Self::build_equip_instance(tpl, series, magic, uid)))
+    }
+
+    /// Valid `magicattrib.txt` rows for a blue equipment slot (`slot_idx` in `0..=5`):
+    /// - Even slots (`0, 2, 4` -> lines 1, 3, 5) allow prefix (`is_prefix == true`).
+    /// - Odd slots (`1, 3, 5` -> lines 2, 4, 6 — hidden) allow suffix (`is_prefix == false`) matching `series`.
+    /// - Requires `drop_rates[detail] > 0` for `detail in 0..=9`.
+    pub fn valid_magic_rows_for_slot(&self, detail: u8, slot_idx: usize, series: u8) -> Vec<&MagicAttrRow> {
+        if detail > 9 || slot_idx > 5 {
+            return Vec::new();
+        }
+        let detail_idx = detail as usize;
+        let want_prefix = (slot_idx & 1) == 0;
+        let series = series.min(4);
+        let mut rows: Vec<&MagicAttrRow> = self
+            .magic_rows
+            .iter()
+            .filter(|m| {
+                m.is_prefix == want_prefix
+                    && m.drop_rates[detail_idx] > 0
+                    && (m.series_req.is_none() || m.series_req == Some(series))
+            })
+            .collect();
+        rows.sort_by_key(|m| (m.attr_id, m.req_level));
+        rows
+    }
+
+    /// Build a custom blue equipment item with up to 6 caller-chosen magic lines
+    /// `(attr_id, req_level, val)`. Enforces prefix/suffix parity, series constraint,
+    /// no duplicate `attr_id`, fixed template series (when present), and `[min, max]` clamping.
+    pub fn build_custom_blue_equip(
+        &self,
+        detail: u8,
+        particular: u8,
+        level: i32,
+        series: u8,
+        lines: &[(u16, i32, i32)],
+        uid: u32,
+    ) -> Result<ItemInstance, &'static str> {
+        if detail > 9 {
+            return Err("invalid_detail");
+        }
+        let tpl = self
+            .find_equip_template(u16::from(detail), u16::from(particular), level)
+            .ok_or("template_not_found")?;
+        let eff_series = tpl.req_series.unwrap_or(series).min(4);
+        let mut magic = Vec::with_capacity(lines.len().min(6));
+        for (slot_idx, &(attr_id, req_level, val)) in lines.iter().take(6).enumerate() {
+            if magic.iter().any(|m: &MagicLine| m.attr_id == attr_id) {
+                return Err("duplicate_attr");
+            }
+            let valid = self.valid_magic_rows_for_slot(detail, slot_idx, eff_series);
+            let row = valid
+                .into_iter()
+                .find(|r| r.attr_id == attr_id && r.req_level == req_level)
+                .ok_or("invalid_magic_line")?;
+            let (lo, hi) = (row.min_val.min(row.max_val), row.min_val.max(row.max_val));
+            let (p3_lo, p3_hi) = (row.min_val3.min(row.max_val3), row.min_val3.max(row.max_val3));
+            let clamped_val = val.clamp(lo, hi);
+            let param3 = p3_hi.max(p3_lo);
+            magic.push(MagicLine {
+                attr_id,
+                val: clamped_val,
+                param3,
+            });
+        }
+        Ok(Self::build_equip_instance(tpl, eff_series, magic, uid))
+    }
+
+    /// Roll a custom blue equipment item with up to 6 random valid attributes
+    /// (prefix on even slots 0/2/4, series-matched suffix on odd slots 1/3/5, no duplicates),
+    /// each taking the **highest `req_level` tier** and **maximum value** (`max(min, max)`).
+    pub fn roll_random_blue_max_6(
+        &self,
+        detail: u8,
+        particular: u8,
+        level: i32,
+        series: u8,
+        uid: u32,
+        seed: u64,
+    ) -> Result<ItemInstance, &'static str> {
+        if detail > 9 {
+            return Err("invalid_detail");
+        }
+        let tpl = self
+            .find_equip_template(u16::from(detail), u16::from(particular), level)
+            .ok_or("template_not_found")?;
+        let eff_series = tpl.req_series.unwrap_or(series).min(4);
+        let mut magic: Vec<MagicLine> = Vec::with_capacity(6);
+        for slot_idx in 0..6 {
+            let candidates = self.valid_magic_rows_for_slot(detail, slot_idx, eff_series);
+            let mut attr_ids: Vec<u16> = Vec::new();
+            for row in &candidates {
+                if !magic.iter().any(|m| m.attr_id == row.attr_id) && !attr_ids.contains(&row.attr_id) {
+                    attr_ids.push(row.attr_id);
+                }
+            }
+            if attr_ids.is_empty() {
+                break;
+            }
+            let pick_idx =
+                (splitmix(seed ^ (slot_idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)) as usize)
+                    % attr_ids.len();
+            let chosen_attr = attr_ids[pick_idx];
+            let Some(best_row) = candidates
+                .into_iter()
+                .filter(|r| r.attr_id == chosen_attr)
+                .max_by_key(|r| r.req_level)
+            else {
+                break;
+            };
+            let val = best_row.min_val.max(best_row.max_val);
+            let param3 = best_row.min_val3.max(best_row.max_val3);
+            magic.push(MagicLine {
+                attr_id: best_row.attr_id,
+                val,
+                param3,
+            });
+        }
+        if magic.is_empty() {
+            return Err("no_magic_rows");
+        }
+        Ok(Self::build_equip_instance(tpl, eff_series, magic, uid))
     }
 
     /// The line of one row of `magicattriblevel.txt`, and the level of that row.
@@ -1442,6 +1699,7 @@ impl ItemCatalog {
             }
             item.req_level = Self::reduced_req_level(tpl.req_level, &item.magic);
         }
+        self.stamp_forbit_sell(&mut item);
         Some(item)
     }
 
@@ -1469,7 +1727,7 @@ impl ItemCatalog {
         item.quality = QUALITY_PURPLE;
         item.ma_levels = levels;
         item.magic_level_sum = level_sum;
-        Some(item)
+        Some(Self::stamped(self, item))
     }
 
     /// Different rows for the six slots, visible and hidden in turn, each of a random level.
@@ -1606,7 +1864,7 @@ impl ItemCatalog {
         magic_levels: Option<[i32; 6]>,
         uid: u32,
     ) -> Option<ItemInstance> {
-        match genre {
+        let item = match genre {
             ITEM_GENRE_EQUIP => {
                 let tpl = self.find_equip_template(detail, particular, level.max(1))?;
                 let seed = (uid as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -1668,19 +1926,23 @@ impl ItemCatalog {
             base_price: 0,
                     magic: Vec::new(),
                     magic_times: Vec::new(),
+                    forbit_sell: false,
+                    stack: StackRule::NONE,
                 })
             }
             _ => None,
-        }
+        }?;
+        Some(Self::stamped(self, item))
     }
 
     pub fn make_potion(&self, uid: u32, detail: u8, level: i32, count: u16) -> Option<ItemInstance> {
         let tpl = self.potion(detail, level)?;
-        Some(ItemInstance {
+        let _ = count;
+        Some(Self::stamped(self, ItemInstance {
             uid,
             name: tpl.name.clone(),
             genre: ITEM_GENRE_MEDICINE,
-            count: count.clamp(1, POTION_MAX_STACK),
+            count: 1,
             detail: tpl.detail as u16,
             particular: 0,
             series: 0,
@@ -1724,7 +1986,9 @@ impl ItemCatalog {
                 })
                 .collect(),
             magic_times: tpl.effects.iter().map(|e| e.frames).collect(),
-        })
+            forbit_sell: false,
+            stack: StackRule::NONE,
+        }))
     }
 
     /// Build a Hoàng Kim equipment instance from `settings/item/004/goldequip.txt` +
@@ -1817,7 +2081,32 @@ impl ItemCatalog {
             base_price: tpl.price,
             magic,
             magic_times: Vec::new(),
-        })
+            forbit_sell: false,
+            stack: StackRule::NONE,
+        }).map(|it| Self::stamped(self, it))
+    }
+
+    /// Stamp `forbit_sell` from the first matching `forbititem.ini` row.
+    pub fn stamp_forbit_sell(&self, it: &mut ItemInstance) {
+        it.forbit_sell = self
+            .forbit_rules
+            .iter()
+            .find(|rule| rule.matches(it))
+            .is_some_and(|rule| rule.forbit_sell);
+    }
+
+    /// Stamp `stack` from the matching `SimpleItemTemplate` (`*_stack.txt`).
+    pub fn stamp_stack_rule(&self, it: &mut ItemInstance) {
+        it.stack = self
+            .find_simple_item(it.genre, it.detail, it.particular)
+            .map(|tpl| tpl.stack)
+            .unwrap_or(StackRule::NONE);
+    }
+
+    fn stamped(self_catalog: &ItemCatalog, mut it: ItemInstance) -> ItemInstance {
+        self_catalog.stamp_forbit_sell(&mut it);
+        self_catalog.stamp_stack_rule(&mut it);
+        it
     }
 
     pub fn hydrate_item(&self, it: &mut ItemInstance) {
@@ -1825,6 +2114,8 @@ impl ItemCatalog {
             it.width = 1;
             it.height = 1;
             self.hydrate_medicine(it);
+            self.stamp_forbit_sell(it);
+            self.stamp_stack_rule(it);
             return;
         }
         // Older saved horses can have no magic lines. Restore only an exact
@@ -1876,6 +2167,7 @@ impl ItemCatalog {
                         it.durability = ge.max_durability;
                     }
                 }
+                self.stamp_forbit_sell(it);
                 return;
             }
         }
@@ -1929,6 +2221,8 @@ impl ItemCatalog {
             it.width = it.width.clamp(1, BAG_GRID_W as u8);
             it.height = it.height.clamp(1, BAG_GRID_H as u8);
         }
+        self.stamp_forbit_sell(it);
+        self.stamp_stack_rule(it);
     }
 
     pub fn hydrate_medicine(&self, it: &mut ItemInstance) {
@@ -2175,7 +2469,7 @@ impl ItemCatalog {
                 || entry.genre == ITEM_GENRE_MAGIC
             {
                 let simple = self.find_simple_item(entry.genre, entry.detail, entry.particular)?;
-                return Some(ItemInstance {
+                return Some(Self::stamped(self, ItemInstance {
                     uid,
                     name: simple.name.clone(),
                     genre: simple.genre,
@@ -2215,7 +2509,9 @@ impl ItemCatalog {
             base_price: 0,
                     magic: Vec::new(),
                     magic_times: Vec::new(),
-                });
+                    forbit_sell: false,
+                    stack: StackRule::NONE,
+                }));
             }
             if entry.genre != ITEM_GENRE_EQUIP {
                 return None;
@@ -2254,7 +2550,7 @@ impl ItemCatalog {
             .filter(|&s| s <= 4)
             .unwrap_or_else(|| (splitmix(seed ^ 0x5345_5249) % 5) as u8);
         let magic = self.roll_equip_magic(tpl, series, magic_rate, luck, seed);
-        Some(Self::build_equip_instance(tpl, series, magic, uid))
+        Some(Self::stamped(self, Self::build_equip_instance(tpl, series, magic, uid)))
     }
 }
 
@@ -2309,6 +2605,93 @@ mod tests {
         assert_eq!(it.sell_price_for_qty(10), 7);
         it.genre = ITEM_GENRE_QUEST;
         assert_eq!(it.sell_price_for_qty(10), 0);
+        it.genre = ITEM_GENRE_EQUIP;
+        it.quality = 2;
+        it.forbit_sell = false;
+        assert!(it.is_sellable(), "Hoàng Kim không bị chặn theo quality");
+        it.forbit_sell = true;
+        assert!(!it.is_sellable());
+        assert_eq!(it.sell_price(), 0);
+    }
+
+    #[test]
+    fn stack_rule_matches_kitem_is_same_for_stack_with_1003() {
+        let mut a = ItemInstance {
+            genre: ITEM_GENRE_MAGIC,
+            detail: 1,
+            particular: 196,
+            level: 3,
+            series: 1,
+            stack: StackRule {
+                max_stack: 50,
+                cmp_level: true,
+                cmp_series: false,
+                cmp_magic_levels: [false; 6],
+            },
+            ..Default::default()
+        };
+        let mut b = a.clone();
+        assert!(a.is_stackable());
+        assert_eq!(a.max_stack(), 50);
+        assert!(a.can_stack_with(&b));
+
+        // Different level blocked when cmp_level == true.
+        b.level = 4;
+        assert!(!a.can_stack_with(&b));
+        b.level = 3;
+
+        // Different max_stack blocked (`KItemList::StackItem` nCount == iVar4).
+        b.stack.max_stack = 100;
+        assert!(!a.can_stack_with(&b));
+        b.stack.max_stack = 50;
+
+        // cmp_series blocks different series.
+        a.stack.cmp_series = true;
+        b.stack.cmp_series = true;
+        b.series = 2;
+        assert!(!a.can_stack_with(&b));
+        b.series = 1;
+        assert!(a.can_stack_with(&b));
+
+        // Non-stackable (potions / townportal / bStack=0).
+        let pot = ItemInstance {
+            genre: ITEM_GENRE_MEDICINE,
+            detail: 0,
+            level: 1,
+            stack: StackRule::NONE,
+            ..Default::default()
+        };
+        assert!(!pot.is_stackable());
+        assert_eq!(pot.max_stack(), 1);
+        assert!(!pot.can_stack_with(&pot));
+    }
+
+    #[test]
+    fn forbit_rule_matches_gold_by_record_index() {
+        let rule = ForbitItemRule {
+            genre: 0,
+            detail: 430,
+            detail2: 433,
+            particular: 1,
+            particular2: 0,
+            quality: 1,
+            level: -1,
+            detail_range: true,
+            particular_range: false,
+            forbit_sell: true,
+        };
+        let mut gold = ItemInstance {
+            genre: ITEM_GENRE_EQUIP,
+            quality: 2,
+            gold_id: 430,
+            ..Default::default()
+        };
+        assert!(rule.matches(&gold));
+        gold.gold_id = 429;
+        assert!(!rule.matches(&gold));
+        gold.gold_id = 430;
+        gold.quality = 0;
+        assert!(!rule.matches(&gold), "quality gốc 1 chỉ khớp Hoàng Kim");
     }
 
     #[test]
@@ -2340,6 +2723,112 @@ mod tests {
         grid_ensure_all_placed(&mut bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
         assert_eq!((bag[0].grid_tab, bag[0].grid_x, bag[0].grid_y), (0, 0, 0));
         assert_eq!((bag[1].grid_tab, bag[1].grid_x, bag[1].grid_y), (1, 4, 7));
+    }
+
+    #[test]
+    fn custom_blue_equip_enforces_parity_series_duplicates_and_clamp() {
+        let mut drop_rates = [0i32; 10];
+        drop_rates[0] = 100;
+        let catalog = ItemCatalog {
+            templates: vec![ItemTemplate {
+                name: "Kiếm Thử".into(),
+                detail: 0,
+                particular: 1,
+                level: 10,
+                req_level: 10,
+                width: 1,
+                height: 3,
+                req_series: Some(2),
+                ..Default::default()
+            }],
+            magic_rows: vec![
+                MagicAttrRow {
+                    is_prefix: true,
+                    series_req: None,
+                    req_level: 10,
+                    attr_id: 126,
+                    min_val: 10,
+                    max_val: 50,
+                    min_val2: 0,
+                    max_val2: 0,
+                    min_val3: 0,
+                    max_val3: 0,
+                    drop_rates,
+                },
+                MagicAttrRow {
+                    is_prefix: false,
+                    series_req: Some(2),
+                    req_level: 10,
+                    attr_id: 101,
+                    min_val: 5,
+                    max_val: 25,
+                    min_val2: 0,
+                    max_val2: 0,
+                    min_val3: 0,
+                    max_val3: 0,
+                    drop_rates,
+                },
+                MagicAttrRow {
+                    is_prefix: false,
+                    series_req: Some(3),
+                    req_level: 10,
+                    attr_id: 102,
+                    min_val: 5,
+                    max_val: 25,
+                    min_val2: 0,
+                    max_val2: 0,
+                    min_val3: 0,
+                    max_val3: 0,
+                    drop_rates,
+                },
+            ],
+            ..Default::default()
+        };
+
+        // Even slot = prefix only; odd slot = suffix matching series only.
+        assert_eq!(
+            catalog.valid_magic_rows_for_slot(0, 0, 2).iter().map(|r| r.attr_id).collect::<Vec<_>>(),
+            vec![126]
+        );
+        assert_eq!(
+            catalog.valid_magic_rows_for_slot(0, 1, 2).iter().map(|r| r.attr_id).collect::<Vec<_>>(),
+            vec![101]
+        );
+        assert_eq!(
+            catalog.valid_magic_rows_for_slot(0, 1, 3).iter().map(|r| r.attr_id).collect::<Vec<_>>(),
+            vec![102]
+        );
+
+        // Fixed template series (2) wins over caller series (0); values are clamped.
+        let built = catalog
+            .build_custom_blue_equip(0, 1, 10, 0, &[(126, 10, 999), (101, 10, -5)], 77)
+            .expect("valid custom blue equip");
+        assert_eq!(built.quality, 1);
+        assert_eq!(built.series, 2);
+        assert_eq!(built.magic.len(), 2);
+        assert_eq!((built.magic[0].attr_id, built.magic[0].val), (126, 50));
+        assert_eq!((built.magic[1].attr_id, built.magic[1].val), (101, 5));
+
+        // Wrong series suffix rejected.
+        assert_eq!(
+            catalog.build_custom_blue_equip(0, 1, 10, 2, &[(126, 10, 20), (102, 10, 10)], 78).unwrap_err(),
+            "invalid_magic_line"
+        );
+        // Duplicate attr_id rejected.
+        assert_eq!(
+            catalog.build_custom_blue_equip(0, 1, 10, 2, &[(126, 10, 20), (101, 10, 10), (126, 10, 30)], 79).unwrap_err(),
+            "duplicate_attr"
+        );
+
+        // Random max-option roll picks valid parity/series lines at max values.
+        let rolled = catalog
+            .roll_random_blue_max_6(0, 1, 10, 0, 80, 0x1234)
+            .expect("random max blue equip");
+        assert_eq!(rolled.quality, 1);
+        assert_eq!(rolled.series, 2);
+        assert_eq!(rolled.magic.len(), 2);
+        assert_eq!((rolled.magic[0].attr_id, rolled.magic[0].val), (126, 50));
+        assert_eq!((rolled.magic[1].attr_id, rolled.magic[1].val), (101, 25));
     }
 
 }

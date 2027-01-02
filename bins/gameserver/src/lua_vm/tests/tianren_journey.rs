@@ -109,6 +109,7 @@ fn relog(w: &mut Walk) {
         last_quest_hash: 0,
         team_id: 0,
         is_simbot: false,
+        dev_flags: crate::listen::DevFlags::default(),
     };
     let saved = serde_json::from_slice(&serde_json::to_vec(&role.to_role_data("tianren")).unwrap()).unwrap();
     let loaded = Role::from_role_data(

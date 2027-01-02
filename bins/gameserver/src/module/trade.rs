@@ -1102,6 +1102,8 @@ mod tests {
             magic_times: Vec::new(),
             magic_level_sum: 0,
             base_price: 0,
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         }
     }
 
@@ -1140,6 +1142,7 @@ mod tests {
             last_quest_hash: 0,
             team_id: 0,
             is_simbot: false,
+            dev_flags: crate::listen::DevFlags::default(),
             revenge: Default::default(),
         }
     }

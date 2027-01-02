@@ -17,7 +17,7 @@ use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
 use crate::npcres::NpcAction;
-use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, TextField, UiKeyboardFocus};
+use crate::ui_kit::{InputOutcome, KeyboardFocusOwner, SprButton, TextField, UiKeyboardFocus};
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::world::MapView;
 use crate::{Form, NpcMark, Player};
@@ -686,6 +686,7 @@ pub fn spawn_minimap_ui(
                             BackgroundColor(BG_BTN),
                             BorderColor::all(BORDER_DIM),
                             MinimapGoBtn,
+                            SprButton::new("minimap_go", UiSurfaceKind::Minimap, None).with_sound(false),
                         ))
                         .with_children(|btn| {
                             btn.spawn((
@@ -721,6 +722,7 @@ pub fn spawn_minimap_ui(
                             BackgroundColor(BG_BTN),
                             BorderColor::all(BORDER_DIM),
                             MinimapToggleBtn,
+                            SprButton::new("minimap_toggle", UiSurfaceKind::Minimap, None).with_sound(false),
                         ))
                         .with_children(|btn| {
                             if let Some(h) = switch_icon {
@@ -752,6 +754,7 @@ pub fn spawn_minimap_ui(
                                 BackgroundColor(BG_BTN),
                                 BorderColor::all(BORDER_DIM),
                                 MinimapWorldBtn { cave },
+                                SprButton::new("minimap_world", UiSurfaceKind::Minimap, None).with_sound(false),
                             ))
                             .with_children(|wb| {
                                 wb.spawn((
@@ -879,7 +882,7 @@ pub struct MinimapInputCtx<'w, 's> {
 pub fn update_minimap_input(
     ctx: MinimapInputCtx,
     mut toggle_q: Query<
-        (&ComputedNode, &UiGlobalTransform, &mut BackgroundColor, &mut BorderColor),
+        (&ComputedNode, &UiGlobalTransform, &SprButton, &mut BackgroundColor, &mut BorderColor),
         (
             With<MinimapToggleBtn>,
             Without<MinimapViewport>,
@@ -889,7 +892,7 @@ pub fn update_minimap_input(
         ),
     >,
     mut world_btn_q: Query<
-        (&MinimapWorldBtn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor),
+        (&MinimapWorldBtn, &ComputedNode, &UiGlobalTransform, &SprButton, &mut BackgroundColor),
         (
             Without<MinimapViewport>,
             Without<MinimapToggleBtn>,
@@ -918,7 +921,7 @@ pub fn update_minimap_input(
         ),
     >,
     go_btn_q: Query<
-        (&ComputedNode, &UiGlobalTransform),
+        (&ComputedNode, &UiGlobalTransform, &SprButton),
         (
             With<MinimapGoBtn>,
             Without<MinimapToggleBtn>,
@@ -976,7 +979,7 @@ pub fn update_minimap_input(
     let box_hot = coord_box_q
         .single()
         .ok()
-        .is_some_and(|(cn, tf)| cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt)));
+        .is_some_and(|(cn, tf)| crate::ui_kit::hit_test_opt(phys_cursor, cn, tf));
     state.coord_box_hot = box_hot;
 
     let collapsed = !state.expanded && layout.minimap_auto_collapsed;
@@ -987,12 +990,13 @@ pub fn update_minimap_input(
         && pos_btn_q
             .single()
             .ok()
-            .is_some_and(|(cn, tf)| cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt)));
+            .is_some_and(|(cn, tf)| crate::ui_kit::hit_test_opt(phys_cursor, cn, tf));
 
     let go_hot = go_btn_q
         .single()
         .ok()
-        .is_some_and(|(cn, tf)| cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt)));
+        .is_some_and(|(cn, tf, _)| crate::ui_kit::hit_test_opt(phys_cursor, cn, tf));
+    let go_clicked = go_btn_q.single().is_ok_and(|(_, _, button)| button.just_clicked);
     if go_hot && !state.go_was_hot {
         audio.play_ui(UiSound::OverOutgameBtn);
     }
@@ -1020,7 +1024,7 @@ pub fn update_minimap_input(
         return;
     }
 
-    if go_hot && released {
+    if go_clicked {
         try_submit_coord(&mut state, &mut chat, &audio);
         state.coord_consumed_key = true;
         ui_pointer.consume_left();
@@ -1077,10 +1081,10 @@ pub fn update_minimap_input(
         }
     }
 
-    for (btn, cn, tf, mut bg) in &mut world_btn_q {
-        let hot = cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
+    for (btn, cn, tf, button, mut bg) in &mut world_btn_q {
+        let hot = crate::ui_kit::hit_test_opt(phys_cursor, cn, tf);
         bg.0 = if hot { BG_BTN_HOVER } else { BG_BTN };
-        if hot && released {
+        if button.just_clicked {
             wm.open = !wm.open;
             wm.cave = btn.cave;
             ui_pointer.consume_left();
@@ -1089,15 +1093,15 @@ pub fn update_minimap_input(
         }
     }
 
-    for (cn, tf, mut bg, mut border) in &mut toggle_q {
-        let hot = cn.size.x > 0.0 && phys_cursor.is_some_and(|pt| cn.contains_point(*tf, pt));
+    for (cn, tf, button, mut bg, mut border) in &mut toggle_q {
+        let hot = crate::ui_kit::hit_test_opt(phys_cursor, cn, tf);
         if hot && !state.toggle_was_hot {
             audio.play_ui(UiSound::OverOutgameBtn);
         }
         state.toggle_was_hot = hot;
         bg.0 = if hot { BG_BTN_HOVER } else { BG_BTN };
         *border = BorderColor::all(if hot || state.expanded { BORDER_GOLD_HI } else { BORDER_DIM });
-        if hot && released {
+        if button.just_clicked {
             state.expanded = !state.expanded;
             if !state.expanded {
                 state.pan_offset = Vec2::ZERO;
@@ -1112,7 +1116,7 @@ pub fn update_minimap_input(
     // Right-click drag panning when expanded (only starts inside the minimap viewport).
     if state.expanded && mouse.just_pressed(MouseButton::Right) {
         if let (Some(pt), Ok((cn, tf))) = (phys_cursor, vp_q.single()) {
-            if cn.size.x > 0.0 && cn.size.y > 0.0 && cn.contains_point(*tf, pt) {
+            if crate::ui_kit::hit_test(cn, tf, pt) {
                 state.right_dragging = true;
                 state.right_drag_last = Some(pt);
             }
@@ -1135,7 +1139,7 @@ pub fn update_minimap_input(
 
     state.hover_coords = None;
     if let (Some(pt), Ok((cn, tf))) = (phys_cursor, vp_q.single()) {
-        if cn.size.x > 0.0 && cn.size.y > 0.0 && cn.contains_point(*tf, pt) {
+        if crate::ui_kit::hit_test(cn, tf, pt) {
             let top_left = tf.translation - cn.size * 0.5;
             let frac = ((pt - top_left) / cn.size).clamp(Vec2::ZERO, Vec2::ONE);
             let local = Vec2::new(frac.x * state.vp_w, frac.y * state.vp_h);

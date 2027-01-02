@@ -60,6 +60,16 @@ pub(crate) enum ActiveDialog {
     },
 }
 
+/// Ephemeral admin-only runtime flags set via `Công cụ thử` (`test_tool flag ...`).
+/// Never persisted to Goddess/RoleDB; automatically cleared when a new session enters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DevFlags {
+    pub god: bool,
+    pub one_hit: bool,
+    pub no_mana: bool,
+    pub no_cd: bool,
+}
+
 pub(crate) struct Role {
     pub name: String,
     pub world: i32,
@@ -118,6 +128,8 @@ pub(crate) struct Role {
     pub team_id: u32,
     /// True for addon-managed simbot roles (never saved to `goddess` or `bishop`).
     pub is_simbot: bool,
+    /// Ephemeral admin-only combat flags from `Công cụ thử`. Never saved.
+    pub dev_flags: DevFlags,
 }
 
 impl Role {
@@ -125,6 +137,9 @@ impl Role {
     /// and per-skill cooldown (`KSkillList::CheckCD` `0x080fc600`: `dwTime < NextCastTime`).
     /// Allows casting when `now == action_ready_frame` and `now == NextCastTime`.
     pub fn check_skill_cadence(&self, skill_id: u16, now: u64) -> Result<(), &'static str> {
+        if self.dev_flags.no_cd {
+            return Ok(());
+        }
         if now < self.action_ready_frame {
             return Err("too_fast");
         }
@@ -136,6 +151,14 @@ impl Role {
             return Err("cooldown");
         }
         Ok(())
+    }
+
+    pub fn can_pay_skill_cost(&self, cost_type: u8, cost: i32) -> bool {
+        self.dev_flags.no_mana || self.stats.can_pay_skill_cost(cost_type, cost)
+    }
+
+    pub fn try_pay_skill_cost(&mut self, cost_type: u8, cost: i32) -> bool {
+        self.dev_flags.no_mana || self.stats.try_pay_skill_cost(cost_type, cost)
     }
 
     /// Effective action cycle in 18 FPS frames, including active `castspeed_v` curses
@@ -157,6 +180,9 @@ impl Role {
     ///
     /// Must only be called AFTER all zone/target/weapon/horse/range/cost checks succeed.
     pub fn commit_skill_timers(&mut self, tables: &PlayerTables, skill_id: u16, now: u64) {
+        if self.dev_flags.no_cd {
+            return;
+        }
         let action_frames = self.action_frames(tables, skill_id, now).max(0) as u64;
         self.action_ready_frame = now.saturating_add(action_frames);
         let delay = self.stats.skill_delay_frames(tables, skill_id);
@@ -572,6 +598,8 @@ fn item_from_data(d: &ItemData, catalog: &ItemCatalog) -> ItemInstance {
             })
             .collect(),
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     };
     catalog.hydrate_item(&mut it);
     it
@@ -941,6 +969,7 @@ impl Role {
             last_quest_hash: 0,
             team_id: 0,
             is_simbot: false,
+            dev_flags: DevFlags::default(),
         }
     }
 }
@@ -1172,7 +1201,9 @@ pub(crate) struct World {
     /// Trap IDs whose scripts toggle SetFightState(0 <-> 1)
     toggle_gate_tids: HashSet<u32>,
     /// Live NPC & doorway coordinate index for the F12 Quest Guide
-    map_names: MapNames,
+    pub(crate) map_names: MapNames,
+    /// Worlds where NPC respawn is paused via `Công cụ thử` (`test_tool mob_no_spawn`).
+    pub(crate) no_spawn_worlds: Mutex<HashSet<i32>>,
 }
 
 impl World {
@@ -1276,6 +1307,13 @@ pub(crate) fn game_tick(world: &World, fx: &mut NpcFx) -> u64 {
                         role.status.poison_caster = None;
                     }
                     let min_hp = if role.stats.fight_state == 0 { 1 } else { 0 };
+                    if role.dev_flags.god {
+                        role.stats.life = role.stats.life_max;
+                        role.stat_dirty = true;
+                        role.pending_events
+                            .push(format!("phit {caster_hash} 0"));
+                        continue;
+                    }
                     role.stats.life = (role.stats.life - pdmg).max(min_hp);
                     role.stat_dirty = true;
                     role.pending_events
@@ -1369,6 +1407,20 @@ pub(crate) fn game_tick(world: &World, fx: &mut NpcFx) -> u64 {
                 &world.next_uid,
                 &team_leaders,
             ));
+            {
+                let paused = world.no_spawn_worlds.lock().expect("no_spawn_worlds");
+                if !paused.is_empty() {
+                    for npc in npcs.iter_mut() {
+                        if paused.contains(&npc.world) {
+                            if let crate::combat::NpcState::Dead { revive_at, .. } = &mut npc.state {
+                                if *revive_at <= now.saturating_add(1) {
+                                    *revive_at = now.saturating_add(18);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             d.extend(crate::combat::tick_npcs_with_skill_casts(
                 now,
                 Some(&root),
@@ -1670,6 +1722,7 @@ fn build_world(
         safe_zones: ByMap::new(safe_zones, late_maps.as_ref(), LateMaps::safe_zone),
         toggle_gate_tids,
         map_names,
+        no_spawn_worlds: Mutex::new(HashSet::new()),
         npcs: Mutex::new(npc_instances),
         map_objs,
         late_maps,

@@ -1197,6 +1197,8 @@ mod tests {
             gold_set_id: 0,
             gold_set_total: 0,
             magic_level_sum: 0,
+            forbit_sell: false,
+            max_stack: 1,
         };
         {
             let mut inv = c.world.resource_mut::<InventoryState>();
@@ -1720,6 +1722,8 @@ mod tests {
                 gold_set_id: 0,
                 gold_set_total: 0,
                 magic_level_sum: 0,
+                forbit_sell: false,
+                max_stack: 1,
             };
             assert!(!item.is_sellable());
             assert_eq!(item.sell_price(), 0);

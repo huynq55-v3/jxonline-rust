@@ -157,7 +157,14 @@ impl ServerModule for SimbotModule {
     }
 
     fn is_bound(&self, item: &ItemInstance) -> bool {
-        bot_card::is_bot_bound_instance(item)
+        // Player-owned Thổ Địa Phù / Thần Hành Phù follow `ForbitSell`. Only the bot card
+        // and the price-0 talismans issued to bots stay unsellable.
+        bot_card::is_bot_card(item)
+            || (item.price == 0
+                && (item.genre == crate::item::ITEM_GENRE_TOWNPORTAL
+                    || (item.genre == crate::item::ITEM_GENRE_MAGIC
+                        && item.detail == bot_card::THAN_HANH_PHU_DETAIL
+                        && item.particular == bot_card::THAN_HANH_PHU_PARTICULAR)))
     }
 
     fn admin_commands(&self) -> &'static [&'static str] {
@@ -1996,6 +2003,8 @@ mod tests {
             magic_times: Vec::new(),
             base_price: 100,
             magic: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         };
         world
             .accounts

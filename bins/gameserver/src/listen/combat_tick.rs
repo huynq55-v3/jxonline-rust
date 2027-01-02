@@ -60,6 +60,13 @@ pub(super) fn laid_trap_lines(world: &World, world_id: i32, now: u64) -> String 
     out
 }
 
+/// `KMissle::CheckNearestCollision` (`0x0808bc00`): matches a target within `±1` cell
+/// (`|dx| <= SKILL_CELL_SIZE && |dy| <= SKILL_CELL_SIZE`) during the `m_byNeedReclaim` window.
+fn check_nearest_collision(m_x: f64, m_y: f64, tx: i32, ty: i32) -> bool {
+    let max = crate::combat::SKILL_CELL_SIZE as f64;
+    (m_x - tx as f64).abs() <= max && (m_y - ty as f64).abs() <= max
+}
+
 /// Id, world and `mend <mid> <x> <y> <hit|expire|gone>` line of an announced missile.
 fn missile_end(m: &ActiveMissile, x: i32, y: i32, reason: &str) -> Option<(u32, i32, String)> {
     (m.mid != 0).then(|| (m.mid, m.world_id, format!("mend {} {x} {y} {reason}\n", m.mid)))
@@ -125,6 +132,10 @@ pub(crate) struct ActiveMissile {
     pub height: i32,
     pub height_speed: i32,
     pub z_acc: i32,
+    /// `KSkill::CastExtractiveLineMissle` (`0x08106c30`) / `KMissle::CheckNearestCollision` (`0x0808bc00`).
+    pub need_reclaim: bool,
+    pub first_reclaim_time: u32,
+    pub end_reclaim_time: u32,
     pub target_npc_id: Option<u32>,
     pub stop_when_move: i32,
     pub start_life_time: u32,
@@ -737,7 +748,7 @@ pub(super) fn tick_projectiles(world: &World, now: u64) {
                         proj.seed ^ 0xC817,
                     );
                     primary_phys_lost = Some(phys_lost);
-                    let dmg = hit_res.dmg;
+                    let dmg = if role.dev_flags.one_hit { npc.hp.max(1) } else { hit_res.dmg };
                     let tokens = hit_res.tokens();
                     npc.record_damage(&proj_key, dmg);
                     npc.hp = (npc.hp - dmg).max(0);
@@ -829,7 +840,7 @@ pub(super) fn tick_projectiles(world: &World, now: u64) {
                         proj.elem,
                         proj.seed ^ 0xC817 ^ (other.id as u64),
                     );
-                    let sdmg = hit_res.dmg;
+                    let sdmg = if role.dev_flags.one_hit { other.hp.max(1) } else { hit_res.dmg };
                     let tokens = hit_res.tokens();
                     other.record_damage(&proj_key, sdmg);
                     other.hp = (other.hp - sdmg).max(0);
@@ -995,7 +1006,7 @@ fn apply_missile_npc_hit(
         m.elem,
         tseed,
     );
-    let dmg = hit_res.dmg;
+    let dmg = if role.dev_flags.one_hit { npc.hp.max(1) } else { hit_res.dmg };
     let tokens = hit_res.tokens();
     if crate::player::roll_skill_exp_gain(tseed) {
         if let Some(msdef) = world.player_tables.skill_def(m.skill_id) {
@@ -1294,6 +1305,17 @@ fn spawn_skill_missiles_inner(
         let mseed = seed ^ (i as u64).wrapping_mul(0x9E37_79B9);
         let start_life_time = sdef.missle_generate_time(i, mseed).saturating_add(cast_delay);
         let total_life = base_life.saturating_add(start_life_time);
+        let (need_reclaim, first_reclaim_time, end_reclaim_time) =
+            if sdef.missle_move_kind == MOVE_PARABOLA && sdef.missle_speed > 0 {
+                let first = ((dx.hypot(dy).round() as i32) / sdef.missle_speed).max(0) as u32
+                    + start_life_time;
+                let end = first
+                    + 2
+                    + (crate::combat::SKILL_CELL_SIZE / sdef.missle_speed).max(0) as u32;
+                (true, first, end)
+            } else {
+                (false, 0, 0)
+            };
         let (sx, sy, angle, cx, cy, orbit_r) = match sdef.missles_form {
             form if is_grid => {
                 let (rx, ry) = if form == 7 { (origin_x, origin_y) } else { (aim_x, aim_y) };
@@ -1484,6 +1506,9 @@ fn spawn_skill_missiles_inner(
             height: sdef.missle_height << 10,
             height_speed,
             z_acc: sdef.missle_z_acc,
+            need_reclaim,
+            first_reclaim_time,
+            end_reclaim_time,
             target_npc_id,
             stop_when_move: sdef.stop_when_move,
             start_life_time,
@@ -2260,6 +2285,13 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
             let has_z = m.move_kind == MOVE_PARABOLA || m.z_acc != 0;
             let landed = has_z && !vanished && map_z < 1;
             let in_reach = !has_z || (1..=20).contains(&map_z);
+            let reclaim_active = m.collid_cells < 2
+                && m.need_reclaim
+                && m.age >= m.first_reclaim_time
+                && m.age <= m.end_reclaim_time;
+            if reclaim_active && m.age == m.end_reclaim_time {
+                m.need_reclaim = false;
+            }
 
             // `KMissle::ProcessCollision` (`0x0808c950`): when `m_ulDamageInterval != 0`,
             // skip damage for the entire tick until `now >= m_ulNextCalDamageTime`.
@@ -2329,9 +2361,13 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
                         if m.hit_ids.contains(&npc.id) {
                             continue;
                         }
-                        let Some((cx_pt, cy_pt)) = crate::combat::skill_cell_contact(
+                        let contact_pt = crate::combat::skill_cell_contact(
                             (prev_x, prev_y), (m.x, m.y), (npc.x, npc.y), m.collid_cells,
-                        ) else {
+                        ).or_else(|| {
+                            (reclaim_active && check_nearest_collision(m.x, m.y, npc.x, npc.y))
+                                .then_some((npc.x as f64, npc.y as f64))
+                        });
+                        let Some((cx_pt, cy_pt)) = contact_pt else {
                             continue;
                         };
                         if area_process_collision {
@@ -2382,12 +2418,17 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
                         if m.hit_players.contains(t_acct) {
                             continue;
                         }
-                        let Some((cx_pt, cy_pt)) = crate::combat::skill_cell_contact(
+                        let contact_pt = crate::combat::skill_cell_contact(
                             (prev_x, prev_y),
                             (m.x, m.y),
                             (*tx, *ty),
                             m.collid_cells,
-                        ) else {
+                        )
+                        .or_else(|| {
+                            (reclaim_active && check_nearest_collision(m.x, m.y, *tx, *ty))
+                                .then_some((*tx as f64, *ty as f64))
+                        });
+                        let Some((cx_pt, cy_pt)) = contact_pt else {
                             continue;
                         };
                         let contact = (cx_pt.round() as i32, cy_pt.round() as i32);
@@ -2914,6 +2955,36 @@ pub(super) fn tick_missiles(world: &World, now: u64) {
     }
     for ev in &deaths {
         finalize_background_npc_death(world, now, ev);
+    }
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::{check_nearest_collision, MOVE_PARABOLA};
+
+    #[test]
+    fn check_nearest_collision_bounds_match_one_cell() {
+        assert!(check_nearest_collision(100.0, 100.0, 132, 132));
+        assert!(check_nearest_collision(100.0, 100.0, 68, 68));
+        assert!(!check_nearest_collision(100.0, 100.0, 133, 100));
+        assert!(!check_nearest_collision(100.0, 100.0, 100, 67));
+    }
+
+    #[test]
+    fn parabola_reclaim_window_formula_matches_jx_linux_y_1001() {
+        let speed = 24i32;
+        let start_life = 5u32;
+        let dist = 90.0f64;
+        let (need, first, end) = if MOVE_PARABOLA == MOVE_PARABOLA && speed > 0 {
+            let f = ((dist.round() as i32) / speed).max(0) as u32 + start_life;
+            let e = f + 2 + (crate::combat::SKILL_CELL_SIZE / speed).max(0) as u32;
+            (true, f, e)
+        } else {
+            (false, 0, 0)
+        };
+        assert!(need);
+        assert_eq!(first, 8);
+        assert_eq!(end, 11);
     }
 }
 

@@ -414,6 +414,7 @@ mod tests {
         world.init_resource::<DialogState>();
         world.init_resource::<crate::minimap::MinimapState>();
         world.init_resource::<crate::p0_ui::P0State>();
+        world.init_resource::<crate::ui_kit::UiKeyboardFocus>();
         world.init_resource::<crate::inv_ui::InventoryState>();
         world.init_resource::<crate::hud_ui::MagicItemCatalog>();
         let top_surface = Some(match hit {
@@ -424,7 +425,7 @@ mod tests {
         let size = ComputedNode { size: Vec2::splat(10.0), ..ComputedNode::DEFAULT };
         let node = world.spawn((size, UiGlobalTransform::default(), hit)).id();
         let mut schedule = Schedule::default();
-        schedule.add_systems((update_skill_ui, crate::hud_ui::update_ui_input).chain());
+        schedule.add_systems((crate::ui_kit::sync_keyboard_focus, update_skill_ui, crate::hud_ui::update_ui_input).chain());
         Client { world, schedule, node }
     }
 

@@ -167,6 +167,8 @@ fn build_quest_item(entry: &QuestKeyEntry, uid: u32) -> ItemInstance {
         magic_level_sum: 0,
         magic: Vec::new(),
         magic_times: Vec::new(),
+        forbit_sell: false,
+        stack: jx_item::StackRule::NONE,
     }
 }
 

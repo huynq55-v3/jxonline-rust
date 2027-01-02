@@ -1115,9 +1115,7 @@ fn update_quest_input(
         return;
     }
 
-    let allow_keys = !chat.typing
-        && !minimap.blocks_keyboard()
-        && !kb_focus.as_deref().is_some_and(|k| k.is_blocked())
+    let allow_keys = !kb_focus.as_deref().is_some_and(|k| k.is_blocked())
         && ui_pointer.active_modal.is_none();
     if (allow_keys && hotkeys.pressed(crate::hotkeys::HotkeyAction::ToggleQuests)) || std::mem::take(&mut actions.toggle_quests) {
         state.open = !state.open;

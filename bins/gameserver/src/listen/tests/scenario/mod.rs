@@ -228,6 +228,7 @@ impl ScenarioWorld {
             map_rules: crate::map_rules::MapRules::of_jx(),
             safe_zones: Default::default(),
             toggle_gate_tids: Default::default(),
+            no_spawn_worlds: Default::default(),
         };
         Some(Self {
             world,
@@ -309,6 +310,7 @@ impl ScenarioWorld {
             last_quest_hash: 0,
             team_id: cfg.team_id,
             is_simbot: false,
+            dev_flags: crate::listen::DevFlags::default(),
         };
         let sid = self.next_session;
         self.next_session += 1;
@@ -1435,6 +1437,7 @@ mod simbot;
 mod tangmen;
 mod tay_son_dao;
 mod tay_tuy_dao;
+mod test_tool;
 mod tianren;
 mod tianwang;
 mod tong;

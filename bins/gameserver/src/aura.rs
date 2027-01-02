@@ -186,6 +186,11 @@ pub fn tick_auras(
                 let eff_rpois = (base_rpois
                     + trole.status.curse_res_delta(now, Some(SkillElement::Poison)))
                 .clamp(-100, 90);
+                if trole.dev_flags.god {
+                    trole.stats.life = trole.stats.life_max;
+                    trole.stat_dirty = true;
+                    continue;
+                }
                 let imm_dmg = tables.pk.scale(job.spec.poison_dmg * (100 - eff_rpois) / 100);
                 trole.stats.life = (trole.stats.life - imm_dmg).max(0);
                 trole.last_combat_tick = now;
@@ -640,6 +645,7 @@ pub(crate) mod tests {
             last_quest_hash: 0,
             team_id: 0,
             is_simbot: false,
+            dev_flags: crate::listen::DevFlags::default(),
         }
     }
 

@@ -241,6 +241,7 @@ fn fill_missing_tile_from_buf(
     src_buf: &[u8],
     src_h: i32,
     src_v: i32,
+    only_uncovered: bool,
 ) {
     let expected_len = (REGION_W * REGION_H * 4) as usize;
     if src_buf.len() < expected_len || canvas.len() < expected_len {
@@ -277,7 +278,9 @@ fn fill_missing_tile_from_buf(
             }
             let s_off = sy as usize * stride + sx as usize * 4;
             let d_off = dy as usize * stride + dx as usize * 4;
-            canvas[d_off..d_off + 4].copy_from_slice(&src_buf[s_off..s_off + 4]);
+            if !only_uncovered || canvas[d_off + 3] == 0 {
+                canvas[d_off..d_off + 4].copy_from_slice(&src_buf[s_off..s_off + 4]);
+            }
         }
     }
 }
@@ -337,27 +340,22 @@ fn patch_missing_tiles_from_neighbors(
         let n_idx = hash % neighbor_pixels.len();
         let src_h = ((hash % tiles_per_axis as usize) as i32) * 2;
         let src_v = (((hash / 3) % tiles_per_axis as usize) as i32) * 2;
-        fill_missing_tile_from_buf(canvas, h, v, neighbor_pixels[n_idx], src_h, src_v);
+        fill_missing_tile_from_buf(canvas, h, v, neighbor_pixels[n_idx], src_h, src_v, false);
     }
 }
 
 fn render_region_with_missing(files: &Files, d: &[u8]) -> Option<(Vec<u8>, Vec<(i32, i32)>)> {
     let g = section(d, 4)?; // Ground.dat
     let mut canvas = vec![0u8; (REGION_W * REGION_H * 4) as usize];
-    for px in canvas.chunks_exact_mut(4) {
-        px[3] = 255;
-    }
+    // Alpha tracks coverage while painting. Ground entries may span multiple
+    // 64px cells, and some cells have no entry at all.
     let nodes = u32_at(g, 0)?;
     let mut p = 12;
-    let mut missing_cells: Vec<(i32, i32)> = Vec::new();
-    let mut valid_tiles: Vec<(i32, i32)> = Vec::new();
     for _ in 0..nodes {
         let (h, v, frame, len) = (u16_at(g, p)?, u16_at(g, p + 2)?, u16_at(g, p + 4)?, u16_at(g, p + 6)?);
         let name = name_of(g.get(p + 8..p + 8 + len)?);
         p += 8 + len;
-        let (hi, vi) = (h as i32, v as i32);
         if is_placeholder_tile(&name) {
-            missing_cells.push((hi, vi));
             continue;
         }
         if let Some(s) = files.spr(&name) {
@@ -367,31 +365,51 @@ fn render_region_with_missing(files: &Files, d: &[u8]) -> Option<(Vec<u8>, Vec<(
                     &f.rgba,
                     f.width as i32,
                     f.height as i32,
-                    hi * CELL + f.offset_x as i32,
-                    vi * CELL + f.offset_y as i32,
+                    h as i32 * CELL + f.offset_x as i32,
+                    v as i32 * CELL + f.offset_y as i32,
                 );
-                valid_tiles.push((hi, vi));
-            } else {
-                missing_cells.push((hi, vi));
             }
-        } else {
-            missing_cells.push((hi, vi));
         }
     }
-    // If this region already has valid 64x64 terrain tiles, clone from its own nearest valid
-    // tile so partially-painted border regions stay seamless without cross-biome seams.
+
+    let missing_cells = repair_ground_coverage(&mut canvas);
+    Some((canvas, missing_cells))
+}
+
+/// Fill only unpainted pixels. A ground sprite can cover several cells and
+/// omitted entries can leave holes even when no sprite lookup failed.
+fn repair_ground_coverage(canvas: &mut [u8]) -> Vec<(i32, i32)> {
+    let mut missing_cells = Vec::new();
+    let mut valid_tiles = Vec::new();
+    for v in (0..REGION_H / CELL).step_by(2) {
+        for h in (0..REGION_W / CELL).step_by(2) {
+            let covered = (0..TILE_SIZE).all(|dy| {
+                (0..TILE_SIZE).all(|dx| {
+                    let i = (((v * CELL + dy) * REGION_W + h * CELL + dx) * 4) as usize;
+                    canvas[i + 3] != 0
+                })
+            });
+            if covered {
+                valid_tiles.push((h, v));
+            } else {
+                missing_cells.push((h, v));
+            }
+        }
+    }
+    // Fill uncovered pixels from the nearest real tile without overwriting
+    // terrain already drawn by a larger or partially transparent sprite.
     if !missing_cells.is_empty() && !valid_tiles.is_empty() {
-        let snapshot = canvas.clone();
+        let snapshot = canvas.to_vec();
         for &(h, v) in &missing_cells {
             let &(sh, sv) = valid_tiles
                 .iter()
                 .min_by_key(|&&(vh, vv)| (vh - h).pow(2) + (vv - v).pow(2))
                 .unwrap();
-            fill_missing_tile_from_buf(&mut canvas, h, v, &snapshot, sh, sv);
+            fill_missing_tile_from_buf(canvas, h, v, &snapshot, sh, sv, true);
         }
         missing_cells.clear();
     }
-    Some((canvas, missing_cells))
+    missing_cells
 }
 
 pub fn render_region(files: &Files, d: &[u8]) -> Option<Vec<u8>> {
@@ -2057,5 +2075,50 @@ pub fn stream(
         let path = region_file(&dir, k.0, k.1);
         let task = AsyncComputeTaskPool::get().spawn(async move { prepare(&files, &path) });
         view.pending.insert(k, task);
+    }
+}
+
+#[cfg(test)]
+mod xiangyang_ground_tests {
+    use super::*;
+
+    #[test]
+    fn ground_coverage_preserves_large_tiles_and_fills_implicit_holes() {
+        let mut canvas = vec![0; (REGION_W * REGION_H * 4) as usize];
+        let large = [40, 80, 120, 255].repeat(128 * 128);
+        blit(&mut canvas, &large, 128, 128, 0, 0);
+        let pixel = |buf: &[u8], x: usize, y: usize| {
+            let i = (y * REGION_W as usize + x) * 4;
+            <[u8; 4]>::try_from(&buf[i..i + 4]).unwrap()
+        };
+        assert!(repair_ground_coverage(&mut canvas).is_empty());
+        assert_eq!(pixel(&canvas, 100, 100), [40, 80, 120, 255]);
+        assert_eq!(pixel(&canvas, 500, 500), [40, 80, 120, 255]);
+        // A partially painted cell must retain its existing pixels.
+        let i = (10 * REGION_W as usize + 10) * 4;
+        canvas[i..i + 4].fill(0);
+        canvas[0..4].copy_from_slice(&[1, 2, 3, 255]);
+        assert!(repair_ground_coverage(&mut canvas).is_empty());
+        assert_eq!(pixel(&canvas, 0, 0), [1, 2, 3, 255]);
+        assert_ne!(pixel(&canvas, 10, 10)[3], 0);
+
+        let mut empty = vec![0; (REGION_W * REGION_H * 4) as usize];
+        assert_eq!(repair_ground_coverage(&mut empty).len(), 64);
+    }
+
+    #[test]
+    #[cfg_attr(no_client_data, ignore = "cần data/client")]
+    fn xiangyang_ground_regions_use_real_tiles_645() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        let files = Files::scan_with_pak(&root, None);
+        let dir = map_dir(&files, 78).expect("map Tương Dương");
+        for (x, y) in [(82, 97), (85, 97), (90, 97), (82, 110), (81, 108)] {
+            let bytes = files.read_map_file(&region_file(&dir, x, y)).expect("vùng map");
+            let (pixels, missing) = render_region_with_missing(&files, &bytes).expect("nền map");
+            let black = pixels.chunks_exact(4).filter(|p| p[..3] == [0, 0, 0]).count();
+            eprintln!("region {x}/{y}: missing={:?} black={black}", missing.len());
+            assert!(missing.is_empty(), "vùng {x}/{y}: thiếu tile {missing:?}");
+            assert!(black < (REGION_W * REGION_H / 100) as usize, "vùng {x}/{y}: {black} điểm đen");
+        }
     }
 }

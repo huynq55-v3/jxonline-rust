@@ -987,7 +987,9 @@ pub fn update_tong_ui(
 
     let toggle_requested = std::mem::take(&mut chat.tong_toggle);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let requested = ctrl
+        && !alt
         && keys.just_pressed(KeyCode::KeyP)
         && !kb_focus.is_blocked()
         && !dialog.open

@@ -12,7 +12,7 @@ use jx_item::{
     accrues, equip_slots_for_detail, grid_can_place, grid_ensure_all_placed, grid_find_first_fit, plan_exchange,
     grid_free_cells, ItemCatalog, ItemInstance, PotionTemplate, ACTIVATED_BY, BAG_GRID_H,
     BAG_GRID_W, BAG_TABS, EQUIP_SLOT_COUNT, ITEM_GENRE_EQUIP, ITEM_GENRE_MAGIC,
-    ITEM_GENRE_MEDICINE, ITEM_GENRE_TOWNPORTAL, POTION_MAX_STACK,
+    ITEM_GENRE_MEDICINE, ITEM_GENRE_TOWNPORTAL,
     STORE_BOX_GRID_H, STORE_BOX_GRID_W, STORE_BOX_TABS,
 };
 
@@ -3501,7 +3501,7 @@ impl CharacterStats {
                 && gy >= dst.grid_y
                 && gy < dst.grid_y.saturating_add(dst.height.max(1))
                 && dst.can_stack_with(src)
-                && dst.count < POTION_MAX_STACK
+                && dst.count < dst.max_stack()
         })
     }
 
@@ -3614,6 +3614,8 @@ impl CharacterStats {
                 magic_level_sum: 0,
                 magic: Vec::new(),
                 magic_times: Vec::new(),
+                forbit_sell: false,
+                stack: jx_item::StackRule::NONE,
             });
         }
     }
@@ -3631,8 +3633,8 @@ impl CharacterStats {
                 if item.count == 0 {
                     break;
                 }
-                if existing.can_stack_with(&item) && existing.count < POTION_MAX_STACK {
-                    let add = (POTION_MAX_STACK - existing.count).min(item.count);
+                if existing.can_stack_with(&item) && existing.count < existing.max_stack() {
+                    let add = (existing.max_stack() - existing.count).min(item.count);
                     existing.count += add;
                     item.count -= add;
                     last_pos = Some((existing.grid_tab, existing.grid_x, existing.grid_y));
@@ -3663,7 +3665,7 @@ impl CharacterStats {
         grid_ensure_all_placed(&mut self.bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
         let idx = self.bag.iter().position(|i| i.uid == uid).ok_or("no_item")?;
         if let Some(dst_idx) = Self::find_stack_target(&self.bag, tab, gx, gy, Some(uid), &self.bag[idx]) {
-            let space = POTION_MAX_STACK.saturating_sub(self.bag[dst_idx].count);
+            let space = self.bag[dst_idx].max_stack().saturating_sub(self.bag[dst_idx].count);
             let transfer = space.min(self.bag[idx].count);
             self.bag[dst_idx].count += transfer;
             self.bag[idx].count -= transfer;
@@ -3734,7 +3736,7 @@ impl CharacterStats {
                 return Err("invalid_tab");
             }
             if let Some(dst_idx) = Self::find_stack_target(&self.store_box, ttab, tx, ty, None, &self.bag[pos]) {
-                let space = POTION_MAX_STACK.saturating_sub(self.store_box[dst_idx].count);
+                let space = self.store_box[dst_idx].max_stack().saturating_sub(self.store_box[dst_idx].count);
                 let transfer = space.min(self.bag[pos].count);
                 self.store_box[dst_idx].count += transfer;
                 self.bag[pos].count -= transfer;
@@ -3748,8 +3750,8 @@ impl CharacterStats {
                 if self.bag[pos].count == 0 {
                     break;
                 }
-                if dst.can_stack_with(&self.bag[pos]) && dst.count < POTION_MAX_STACK {
-                    let add = (POTION_MAX_STACK - dst.count).min(self.bag[pos].count);
+                if dst.can_stack_with(&self.bag[pos]) && dst.count < dst.max_stack() {
+                    let add = (dst.max_stack() - dst.count).min(self.bag[pos].count);
                     dst.count += add;
                     self.bag[pos].count -= add;
                 }
@@ -3816,7 +3818,7 @@ impl CharacterStats {
                 return Err("invalid_tab");
             }
             if let Some(dst_idx) = Self::find_stack_target(&self.bag, ttab, tx, ty, None, &self.store_box[pos]) {
-                let space = POTION_MAX_STACK.saturating_sub(self.bag[dst_idx].count);
+                let space = self.bag[dst_idx].max_stack().saturating_sub(self.bag[dst_idx].count);
                 let transfer = space.min(self.store_box[pos].count);
                 self.bag[dst_idx].count += transfer;
                 self.store_box[pos].count -= transfer;
@@ -3830,8 +3832,8 @@ impl CharacterStats {
                 if self.store_box[pos].count == 0 {
                     break;
                 }
-                if dst.can_stack_with(&self.store_box[pos]) && dst.count < POTION_MAX_STACK {
-                    let add = (POTION_MAX_STACK - dst.count).min(self.store_box[pos].count);
+                if dst.can_stack_with(&self.store_box[pos]) && dst.count < dst.max_stack() {
+                    let add = (dst.max_stack() - dst.count).min(self.store_box[pos].count);
                     dst.count += add;
                     self.store_box[pos].count -= add;
                 }
@@ -3891,7 +3893,7 @@ impl CharacterStats {
         grid_ensure_all_placed(&mut self.store_box, STORE_BOX_TABS, STORE_BOX_GRID_W, STORE_BOX_GRID_H);
         let idx = self.store_box.iter().position(|i| i.uid == uid).ok_or("no_item")?;
         if let Some(dst_idx) = Self::find_stack_target(&self.store_box, tab, gx, gy, Some(uid), &self.store_box[idx]) {
-            let space = POTION_MAX_STACK.saturating_sub(self.store_box[dst_idx].count);
+            let space = self.store_box[dst_idx].max_stack().saturating_sub(self.store_box[dst_idx].count);
             let transfer = space.min(self.store_box[idx].count);
             self.store_box[dst_idx].count += transfer;
             self.store_box[idx].count -= transfer;
@@ -4359,15 +4361,16 @@ impl CharacterStats {
         if qty == 0 {
             return Err("bad_qty");
         }
+        let max_stack: u16 = 1; // `potion.txt` has `是否叠放 = 0` (`bStack = 0`).
         let existing_space: usize = self
             .bag
             .iter()
-            .filter(|i| i.genre == ITEM_GENRE_MEDICINE && i.detail == detail as u16 && i.level == level)
-            .map(|i| POTION_MAX_STACK.saturating_sub(i.count) as usize)
+            .filter(|i| i.genre == ITEM_GENRE_MEDICINE && i.detail == detail as u16 && i.level == level && i.is_stackable())
+            .map(|i| i.max_stack().saturating_sub(i.count) as usize)
             .sum();
         grid_ensure_all_placed(&mut self.bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
         let free_slots = grid_free_cells(&self.bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
-        if existing_space + free_slots * (POTION_MAX_STACK as usize) < qty as usize {
+        if existing_space + free_slots * (max_stack as usize) < qty as usize {
             return Err("bag_full");
         }
 
@@ -4379,15 +4382,16 @@ impl CharacterStats {
             if it.genre == ITEM_GENRE_MEDICINE
                 && it.detail == detail as u16
                 && it.level == level
-                && it.count < POTION_MAX_STACK
+                && it.is_stackable()
+                && it.count < it.max_stack()
             {
-                let add = (POTION_MAX_STACK - it.count).min(rem);
+                let add = (it.max_stack() - it.count).min(rem);
                 it.count += add;
                 rem -= add;
             }
         }
         while rem > 0 {
-            let chunk = rem.min(POTION_MAX_STACK);
+            let chunk = rem.min(max_stack);
             if let Some(stack) = catalog.make_potion(next_uid(), detail, level, chunk) {
                 if self.add_to_bag(stack).is_err() {
                     return Err("bag_full");

@@ -2,16 +2,95 @@
 //! `magicattrib.txt`, `004/goldequip.txt`, `004/magicattriblevel.txt`, `buysell.txt`,
 //! `goods.txt`, `ABradeRate.ini`, `npcdroprate.ini`).
 
+use std::collections::HashMap;
 use jx_data::{DataRoot, IniFile, TabFile};
 use jx_item::{
-    default_item_dims, DropItemParam, DropRateTable, EnchaseRow, GoldEquipTemplate, GoldMagicRow,
-    ItemCatalog, ItemTemplate, MagicAttrRow, PotionEffect, PotionTemplate, RepairParams,
-    ShopGoodSpec, SimpleItemTemplate, BAG_GRID_H, BAG_GRID_W, ITEM_GENRE_EQUIP, ITEM_GENRE_MAGIC,
-    ITEM_GENRE_QUEST, ITEM_GENRE_TOWNPORTAL,
+    default_item_dims, DropItemParam, DropRateTable, EnchaseRow, ForbitItemRule,
+    GoldEquipTemplate, GoldMagicRow, ItemCatalog, ItemTemplate, MagicAttrRow, PotionEffect,
+    PotionTemplate, RepairParams, ShopGoodSpec, SimpleItemTemplate, StackRule, BAG_GRID_H,
+    BAG_GRID_W, ITEM_GENRE_EQUIP, ITEM_GENRE_MAGIC, ITEM_GENRE_QUEST, ITEM_GENRE_TOWNPORTAL,
 };
+
+/// Parse `settings/item/004/*_stack.txt` (`KBPT_*::SetItemStackProp` `0x081f9cc0`/`0x081f9d40`).
+/// Key is 1-based data row index (`file_line - 1`); later rows overwrite earlier rows.
+pub fn parse_item_stack_table(txt: &str) -> HashMap<usize, StackRule> {
+    let mut out = HashMap::new();
+    for raw in txt.lines().skip(1) {
+        let line = raw.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').map(str::trim).collect();
+        let Some(idx) = cols.first().and_then(|s| s.parse::<usize>().ok()).filter(|&i| i >= 1) else {
+            continue;
+        };
+        let max_stack = cols.get(1).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+        if max_stack <= 1 {
+            out.remove(&idx);
+            continue;
+        }
+        let flag = |c: usize| cols.get(c).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0) != 0;
+        out.insert(
+            idx,
+            StackRule {
+                max_stack: max_stack.clamp(2, u16::MAX as i32) as u16,
+                cmp_level: flag(2),
+                cmp_series: flag(3),
+                cmp_magic_levels: [flag(5), flag(6), flag(7), flag(8), flag(9), flag(10)],
+            },
+        );
+    }
+    out
+}
 
 /// Source `buysell.txt` shop IDs merged into Kỳ Trân Các (`shop_id = 0`).
 pub const KTC_SOURCE_SHOPS: &[i32] = &[93, 142, 94];
+
+/// `KForbitItemBase::LoadFromFile` (`0x0806d0e0`) đọc `settings/forbititem.ini`.
+/// Thiếu khóa số thì mặc định 0, riêng `Level` mặc định -1. Có `*Type2 > *Type` thì bật khoảng.
+pub fn load_forbit_item_rules(root: &DataRoot) -> Vec<ForbitItemRule> {
+    let Ok(txt) = root.read_text(r"\settings\forbititem.ini") else {
+        return Vec::new();
+    };
+    parse_forbit_item_rules(&txt)
+}
+
+pub fn parse_forbit_item_rules(txt: &str) -> Vec<ForbitItemRule> {
+    let ini = IniFile::parse(txt);
+    let count = ini.get_int("Info", "Count", 0).max(0);
+    let mut rules = Vec::new();
+    for i in 0..count {
+        let sec = format!("Item_{i}");
+        if ini.get(&sec, "Genre").is_none()
+            || ini.get(&sec, "Quality").is_none()
+            || ini.get(&sec, "ParticulType").is_none()
+            || ini.get(&sec, "DetailType").is_none()
+        {
+            continue;
+        }
+        let genre = ini.get_int(&sec, "Genre", 0);
+        if !(0..=7).contains(&genre) {
+            continue;
+        }
+        let particular = ini.get_int(&sec, "ParticulType", 0);
+        let particular2 = ini.get_int(&sec, "ParticulType2", 0);
+        let detail = ini.get_int(&sec, "DetailType", 0);
+        let detail2 = ini.get_int(&sec, "DetailType2", 0);
+        rules.push(ForbitItemRule {
+            genre,
+            detail,
+            detail2,
+            particular,
+            particular2,
+            quality: ini.get_int(&sec, "Quality", 0),
+            level: ini.get_int(&sec, "Level", -1),
+            particular_range: particular != -1 && particular < particular2,
+            detail_range: detail != -1 && detail < detail2,
+            forbit_sell: ini.get_int(&sec, "ForbitSell", 0) != 0,
+        });
+    }
+    rules
+}
 
 pub fn load_repair_params(root: &DataRoot) -> RepairParams {
         let mut out = RepairParams::default();
@@ -426,12 +505,17 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
                     width,
                     height,
                     desc,
-                    stackable: true,
+                    stackable: false,
+                    stack: StackRule::NONE,
                     script: String::new(),
                     quickbar_allowed: width < 2 && height < 2,
                 });
             }
         }
+        let quest_stacks = root
+            .read_text(r"\settings\item\questkey_stack.txt")
+            .ok()
+            .map(|t| parse_item_stack_table(&t));
         if let Ok(txt) = root.read_text(r"\settings\item\questkey.txt") {
             let tab = TabFile::parse(&txt);
             for row in 2..=tab.height() {
@@ -439,15 +523,38 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
                 if name.is_empty() {
                     continue;
                 }
-                let genre = tab.get_int(row, "道具种类", ITEM_GENRE_QUEST as i32).clamp(0, 255) as u8;
-                let detail = tab.get_int(row, "具体类别", 0).clamp(0, u16::MAX as i32) as u16;
-                let particular = tab.get_int(row, "详细类别", 0).clamp(0, u16::MAX as i32) as u16;
+                let genre = tab
+                    .get(row, "ItemGenre")
+                    .or_else(|| tab.get(row, "道具种类"))
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(ITEM_GENRE_QUEST as i32)
+                    .clamp(0, 255) as u8;
+                let detail = tab
+                    .get(row, "DetailType")
+                    .or_else(|| tab.get(row, "具体类别"))
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(0)
+                    .clamp(0, u16::MAX as i32) as u16;
+                let particular = tab
+                    .get(row, "ParticularType")
+                    .or_else(|| tab.get(row, "详细类别"))
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(0)
+                    .clamp(0, u16::MAX as i32) as u16;
                 let price = tab.get_int(row, "价格", 0).max(0);
                 let icon = tab.get(row, "动画文件名").unwrap_or("").trim().to_string();
                 let obj_idx = tab.get_int(row, "对应物件索引", 41).max(1);
                 let width = tab.get_int(row, "宽度", 1).clamp(1, BAG_GRID_W as i32) as u8;
                 let height = tab.get_int(row, "高度", 1).clamp(1, BAG_GRID_H as i32) as u8;
                 let desc = tab.get(row, "说明文字").unwrap_or("").trim().to_string();
+                let data_idx = row - 1;
+                let stack = match quest_stacks.as_ref() {
+                    Some(map) => map.get(&data_idx).copied().unwrap_or(StackRule::NONE),
+                    None => {
+                        let m = tab.get_int(row, "物品最大叠放值", 0);
+                        if m > 1 { StackRule::fixed(m.min(u16::MAX as i32) as u16) } else { StackRule::NONE }
+                    }
+                };
                 simple_items.push(SimpleItemTemplate {
                     name,
                     genre,
@@ -459,12 +566,18 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
                     width,
                     height,
                     desc,
-                    stackable: false,
+                    stackable: stack.is_stackable(),
+                    stack,
                     script: String::new(),
                     quickbar_allowed: false,
                 });
             }
         }
+        let magic_stacks = root
+            .read_text(r"\settings\item\004\magicscript_stack.txt")
+            .or_else(|_| root.read_text(r"\settings\item\magicscript_stack.txt"))
+            .ok()
+            .map(|t| parse_item_stack_table(&t));
         if let Ok(txt) = root
             .read_text(r"\settings\item\004\magicscript.txt")
             .or_else(|_| root.read_text(r"\settings\item\magicscript.txt"))
@@ -488,7 +601,17 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
                 let width = tab.get_int(row, "宽度", 1).clamp(1, BAG_GRID_W as i32) as u8;
                 let height = tab.get_int(row, "高度", 1).clamp(1, BAG_GRID_H as i32) as u8;
                 let desc = tab.get(row, "说明文字").unwrap_or("").trim().to_string();
-                let stackable = tab.get_int(row, "是否叠放", 0) > 0;
+                let data_idx = row - 1;
+                let stack = match magic_stacks.as_ref() {
+                    Some(map) => map.get(&data_idx).copied().unwrap_or(StackRule::NONE),
+                    None => {
+                        if tab.get_int(row, "是否叠放", 0) > 0 {
+                            StackRule::fixed(50)
+                        } else {
+                            StackRule::NONE
+                        }
+                    }
+                };
                 let script = tab
                     .get(row, "脚本名(参数1)")
                     .unwrap_or("")
@@ -506,7 +629,8 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
                     width,
                     height,
                     desc,
-                    stackable,
+                    stackable: stack.is_stackable(),
+                    stack,
                     script,
                     quickbar_allowed,
                 });
@@ -863,6 +987,7 @@ pub fn load_item_catalog(root: &DataRoot) -> ItemCatalog {
             map_normal_drop_rates,
             default_drop_key: jx_data::normalize(r"\settings\item\npcdroprate.ini"),
             obj_lifetimes,
+            forbit_rules: load_forbit_item_rules(root),
         }
     }
 
@@ -878,6 +1003,76 @@ mod tests {
     fn server_data() -> Option<DataRoot> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/server");
         DataRoot::open(path).ok()
+    }
+
+    #[test]
+    fn parse_forbit_item_rules_reads_forbit_sell_and_ranges() {
+        let rules = parse_forbit_item_rules(
+            "[Info]\nCount=2\n\n[Item_0]\nGenre=0\nDetailType=430\nDetailType2=433\nQuality=1\nParticulType=1\n\n[Item_1]\nGenre=6\nDetailType=1\nParticulType=2279\nQuality=0\nForbitSell=1\n",
+        );
+        assert_eq!(rules.len(), 2);
+        assert!(rules[0].detail_range);
+        assert!(!rules[0].forbit_sell, "thiếu ForbitSell thì mặc định 0");
+        assert_eq!(rules[0].level, -1);
+        assert!(rules[1].forbit_sell);
+        assert!(!rules[1].detail_range);
+    }
+
+    #[test]
+    fn parse_item_stack_table_last_row_wins_and_reads_cmp_flags_1003() {
+        let tbl = parse_item_stack_table(
+            "idx\tmax\tlv\tser\tluck\tml1\tml2\tml3\tml4\tml5\tml6\n148\t10\t0\t0\t0\t0\t0\t0\t0\t0\t0\n148\t50\t1\t0\t0\t0\t0\t0\t0\t0\t0\n151\t50\t0\t1\t0\t1\t0\t0\t0\t0\t0\n",
+        );
+        assert_eq!(
+            tbl.get(&148),
+            Some(&StackRule {
+                max_stack: 50,
+                cmp_level: true,
+                cmp_series: false,
+                cmp_magic_levels: [false; 6],
+            })
+        );
+        assert_eq!(
+            tbl.get(&151),
+            Some(&StackRule {
+                max_stack: 50,
+                cmp_level: false,
+                cmp_series: true,
+                cmp_magic_levels: [true, false, false, false, false, false],
+            })
+        );
+    }
+
+    #[test]
+    #[cfg_attr(no_server_data, ignore = "cần data/server")]
+    fn catalog_stacking_matches_original_stack_tables_1003() {
+        let Some(root) = server_data() else { return };
+        let cat = load_item_catalog(&root);
+
+        // Potions and TownPortal are non-stackable (`bStack = 0`).
+        let pot = cat.make_potion(1, 0, 1, 5).expect("potion");
+        assert!(!pot.is_stackable());
+        assert_eq!(pot.max_stack(), 1);
+        assert_eq!(pot.count, 1);
+
+        let (tp, _) = cat.make_good_instance(446, 2).expect("townportal");
+        assert!(!tp.is_stackable());
+        assert_eq!(tp.max_stack(), 1);
+
+        // MagicScript in 004/magicscript_stack.txt: idx 197 (g=6 d=1 p=196) max=100;
+        // SHXT ores (`is_ore()`, g=6 d=1 p=147 Huyền Tinh) stay non-stackable for enchase slots.
+        let scroll = cat.make_lua_item(ITEM_GENRE_MAGIC, 1, 196, 1, 0, 3).expect("Mật đồ thần bí");
+        assert!(scroll.is_stackable());
+        assert_eq!(scroll.max_stack(), 100);
+
+        let ht = cat.make_lua_item(ITEM_GENRE_MAGIC, 1, 147, 1, 0, 4).expect("Huyền Tinh");
+        assert!(!ht.is_stackable());
+        assert_eq!(ht.max_stack(), 1);
+
+        // QuestKey in questkey_stack.txt: Tiền đồng (g=4 d=417 p=1) if present stacks.
+        if let Some(coin) = cat.find_simple_item(ITEM_GENRE_QUEST, 417, 1) {
+            assert!(coin.stack.is_stackable(), "questkey_stack.txt must enable stacking for Tiền đồng");
+        }
     }
 
     #[test]
@@ -1002,6 +1197,26 @@ mod tests {
         let mut tp_stack = tp_it.clone();
         tp_stack.count = 4;
         assert_eq!(tp_stack.sell_price(), 500);
+        assert!(tp_it.is_sellable(), "Thổ Địa Phù không có ForbitSell");
+        assert!(!tp_it.forbit_sell);
+        assert!(!cat.forbit_rules.is_empty(), "phải nạp forbititem.ini");
+
+        let gold = cat.make_gold_equip_by_id(1, 903, 1).expect("gold equip 1");
+        assert_eq!(gold.quality, 2);
+        assert!(gold.is_sellable(), "Hoàng Kim ForbitSell=0 vẫn bán được");
+
+        let mut forbidden = jx_item::ItemInstance {
+            genre: ITEM_GENRE_MAGIC,
+            detail: 1,
+            particular: 2279,
+            quality: 0,
+            level: 1,
+            price: 100,
+            ..Default::default()
+        };
+        cat.stamp_forbit_sell(&mut forbidden);
+        assert!(forbidden.forbit_sell, "forbititem.ini ParticulType=2279 ForbitSell=1");
+        assert!(!forbidden.is_sellable());
     }
 
     #[test]
@@ -1404,6 +1619,8 @@ mod tests {
             base_price: 200,
             magic: Vec::new(),
             magic_times: Vec::new(),
+            forbit_sell: false,
+            stack: jx_item::StackRule::NONE,
         };
         // (((200 * 50) / 100) * (60 - 30) / 60) * (16 + 8) / 16 = (100 * 30 / 60) * 24 / 16 = 50 * 24 / 16 = 75
         assert!(it.can_be_repaired());
