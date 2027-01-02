@@ -269,12 +269,135 @@ pub struct ChatState {
     /// How far the frame was moved from its place in the ini.
     moved: Vec2,
     drag: Option<Drag>,
+    /// Cooldown timestamp (seconds) for `[CH_SYSTEM]` `sound_i021.wav`.
+    last_sys_sound_at: f64,
 }
 
 impl Default for ChatState {
     fn default() -> Self {
         Self::welcome("Võ Lâm Truyền Kỳ")
     }
+}
+
+/// Classifies whether a system notice belongs to the lower `CH_SYSTEM` channel (`ChatRoom`,
+/// tab `Tất cả`, red `!` icon) rather than the upper `SysRoom` box, matching SHXT 2006:
+/// - `SysRoom` (returns `false`): personal warnings/quests/skills/Địa Đồ chí, and server-wide
+///   events/maintenance/lottery/announcements.
+/// - `CH_SYSTEM` (returns `true`): EXP gain/loss, silver gain, item pickup, level-up, stat/skill
+///   points, trade, team, bag/inventory, PK, tong, quickbar, horse, chat-ban, death.
+pub fn is_ch_system_notice(msg: &str) -> bool {
+    let lower_vi = msg.trim().to_lowercase();
+    let s = lower_vi.as_str();
+    if s.is_empty() {
+        return false;
+    }
+
+    // Explicit SysRoom categories: server events/announcements, quests, Địa Đồ chí, usage warnings.
+    if [
+        "chào mừng đến với",
+        "công bố:",
+        "địa đồ chí",
+        "thần bí đồ chí",
+        "thần bí lộ chí",
+        "mật chí",
+        "mảnh bản đồ sơn hà xã tắc",
+        "sự kiện",
+        "bảo trì",
+        "xổ số",
+        "hoa đăng",
+        "tống kim",
+        "thất thành đại chiến",
+        "nhiệm vụ",
+        "dã tẩu",
+        "bạn cần có ",
+        "không thể dùng ",
+        "không thể sử dụng ",
+    ]
+    .iter()
+    .any(|k| s.contains(k))
+    {
+        return false;
+    }
+
+    // Horse notices always go to CH_SYSTEM even if phrased as a skill-cast warning.
+    if ["lên ngựa", "xuống ngựa", "chiến mã", "thú cưỡi", "trên ngựa", "cưỡi ngựa", " ngựa"]
+        .iter()
+        .any(|k| s.contains(k))
+    {
+        return true;
+    }
+
+    // 14 authentic CH_SYSTEM categories.
+    [
+        // EXP gain/loss
+        "điểm kinh nghiệm",
+        "tổn thất",
+        // Silver/money
+        "lượng bạc",
+        "ngân lượng",
+        "vạn lượng",
+        "đồng tiền",
+        // Item pickup
+        "bạn nhận được",
+        "nhặt được",
+        // Level-up & points
+        "đẳng cấp đạt",
+        "lên cấp",
+        "điểm tiềm năng",
+        "điểm kỹ năng",
+        // Trade
+        "giao dịch",
+        "mở khóa trước khi",
+        // Team
+        "đội ngũ",
+        "tổ đội",
+        "lời mời vào nhóm",
+        "xin vào nhóm",
+        "đội trưởng",
+        "trục xuất khỏi đội",
+        // Bag / inventory / storage
+        "hành trang",
+        "túi đồ",
+        "rương",
+        "số lượng tách",
+        "xếp chồng",
+        "không đủ chỗ",
+        "sửa chữa",
+        "độ bền",
+        // PK
+        "điểm pk",
+        "chế độ pk",
+        "đồ sát",
+        "sát khí",
+        "trị pk",
+        "cừu sát",
+        "luyện công",
+        // Tong / guild
+        "bang hội",
+        "bang chủ",
+        "bang chúng",
+        "trưởng lão",
+        "đường chủ",
+        // Quickbar
+        "phím tắt",
+        "đã gán phím",
+        "ô phím",
+        // Chat ban / mute
+        "cấm chat",
+        "tắt nhận kênh",
+        "cấm nói",
+        "khóa chat",
+        // Death
+        "trọng thương",
+        "tử vong",
+        "đã chết",
+        "bị hạ gục",
+        "hồi sinh",
+        "đánh bại",
+    ]
+    .iter()
+    .any(|k| s.contains(k))
+        || s.contains(" exp")
 }
 
 impl ChatState {
@@ -304,6 +427,7 @@ impl ChatState {
             height: 140.0,
             moved: Vec2::ZERO,
             drag: None,
+            last_sys_sound_at: -10.0,
         };
         state.push_sys(&format!("Chào mừng đến với {game}!"));
         state
@@ -553,9 +677,57 @@ impl ChatState {
         }
     }
 
-    /// Pushes a system announcement to the upper `SysRoom` box (red `!` icon + red text).
-    /// `channel == 0` marks the first line of the message (draws `!` icon); `channel == 1` is continuation.
+    /// Routes a system message to its authentic SHXT box:
+    /// - 14 `CH_SYSTEM` categories (`is_ch_system_notice`) -> lower box (`self.system`, below tabs, red `!` icon).
+    /// - Warnings / quests / skills / Địa Đồ chí & server events/maintenance/lottery -> upper box (`self.chat`, above tabs, NO red `!` icon).
     pub fn push_sys(&mut self, msg: impl AsRef<str>) {
+        let raw = msg.as_ref().trim();
+        if raw.is_empty() {
+            return;
+        }
+        if is_ch_system_notice(raw) {
+            self.push_chat_sys(raw);
+            return;
+        }
+        self.push_sys_room_only(raw);
+    }
+
+    /// Forces a server/event/warning/quest message into the upper box (`self.chat`, above tabs,
+    /// red `!` icon + `Công bố: ` prefix on the first line, red text).
+    pub fn push_sys_room_only(&mut self, msg: impl AsRef<str>) {
+        let raw = msg.as_ref().trim();
+        let prefixed = if raw.to_lowercase().starts_with("công bố:") {
+            raw.to_string()
+        } else {
+            format!("Công bố: {raw}")
+        };
+        let chars = rich_text::parse(&prefixed, SYSTEM_COLOR);
+        if chars.iter().all(|c| c.0.is_whitespace()) {
+            return;
+        }
+        let wrapped = rich_text::wrap(&chars, SYS_LIST_COLUMNS.max(12));
+        let rows: Vec<ChatRow> = wrapped
+            .into_iter()
+            .enumerate()
+            .map(|(idx, line)| ChatRow {
+                sender: None,
+                // `prefix_cols == 1` marks the first wrapped line of a system announcement (draws `!` icon).
+                prefix_cols: usize::from(idx == 0),
+                whisper_tone: WhisperTone::None,
+                is_sys: true,
+                line: ChatLine {
+                    segments: vec![ChatSegment::Text(line.label(FONT, None).text)],
+                },
+            })
+            .collect();
+        let visible = tab_matches_channel(self.active_tab, 0);
+        self.chat.push_lines_filtered(0, rows, visible);
+    }
+
+    /// Pushes a `CH_SYSTEM` notification (EXP, silver, pickup, level-up, points, trade, team, bag,
+    /// PK, tong, quickbar, horse, chat-ban, death) into the lower box (`self.system`, below tabs,
+    /// with red `!` icon and red text).
+    pub fn push_chat_sys(&mut self, msg: impl AsRef<str>) {
         let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
         if chars.iter().all(|c| c.0.is_whitespace()) {
             return;
@@ -567,39 +739,55 @@ impl ChatState {
         }
     }
 
-    /// Pushes a personal system notification (EXP, pickup, level-up) to the bottom `ChatRoom`
-    /// (`Tất cả` tab) with the red `!` icon and red text, matching SHXT `KUiMsgCentrePad`.
-    pub fn push_chat_sys(&mut self, msg: impl AsRef<str>) {
-        let chars = rich_text::parse(msg.as_ref().trim(), SYSTEM_COLOR);
-        if chars.iter().all(|c| c.0.is_whitespace()) {
-            return;
+    /// Returns `true` and advances the cooldown if `[CH_SYSTEM]` sound (`sound_i021.wav`) may play.
+    pub fn can_play_sys_sound(&mut self, now_s: f64) -> bool {
+        if now_s - self.last_sys_sound_at >= 1.5 {
+            self.last_sys_sound_at = now_s;
+            true
+        } else {
+            false
         }
-        let wrapped = rich_text::wrap(&chars, SYS_LIST_COLUMNS.max(12));
-        let rows: Vec<ChatRow> = wrapped
-            .into_iter()
-            .enumerate()
-            .map(|(idx, line)| ChatRow {
-                sender: None,
-                prefix_cols: 0,
-                whisper_tone: WhisperTone::None,
-                is_sys: idx == 0,
-                line: ChatLine {
-                    segments: vec![ChatSegment::Text(line.label(FONT, None).text)],
-                },
+    }
+
+    /// Last visible message text in the upper announcement box (used to avoid duplicate news mirrors).
+    pub fn last_sys_text(&self) -> Option<String> {
+        self.chat.lines.back().and_then(|(_, row)| {
+            row.is_sys.then(|| {
+                row.line
+                    .segments
+                    .iter()
+                    .filter_map(|s| match s {
+                        ChatSegment::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>()
             })
-            .collect();
-        let visible = tab_matches_channel(self.active_tab, 0);
-        self.chat.push_lines_filtered(0, rows, visible);
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn sys_text(&self) -> String {
-        self.system
+        let mut out: Vec<String> = self
+            .system
             .lines
             .iter()
             .map(|(_, line)| line.text())
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect();
+        for (_, row) in &self.chat.lines {
+            if row.is_sys {
+                out.push(
+                    row.line
+                        .segments
+                        .iter()
+                        .filter_map(|s| match s {
+                            ChatSegment::Text(t) => Some(t.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>(),
+                );
+            }
+        }
+        out.join("\n")
     }
 
     fn rows(&self) -> usize {
@@ -1565,6 +1753,7 @@ pub fn sync_chat_ui(
     layout: Res<ChatLayout>,
     metrics: Res<UiLayoutMetrics>,
     chat: Res<ChatState>,
+    opts: Option<Res<crate::options::Options>>,
     children_q: Query<&Children>,
     mut inline_icons: Query<(&ChatInlineIcon, &mut ImageNode), Without<ChatPart>>,
     mut q: Query<(
@@ -1579,9 +1768,11 @@ pub fn sync_chat_ui(
     )>,
 ) {
     let parts = layout.parts(&chat, Vec2::new(metrics.win_w, metrics.win_h));
-    let rows = chat.rows();
+    let font_pct = opts.as_deref().map_or(100, |o| o.active_profile().font_scale_pct);
+    let msg_line_h = (LINE_H * font_pct.clamp(100, 120) as f32 / 100.0).ceil();
+    let rows = ((chat.height / msg_line_h) as usize).min(chat.rows());
     let cursor = pointer.cursor_logical.filter(|_| pointer.allows(UiSurfaceKind::Chat));
-    let row_of = |r: Rect4, i: usize| Rect4 { y: r.y + i as f32 * LINE_H, h: LINE_H, ..r };
+    let msg_row_of = |r: Rect4, i: usize| Rect4 { y: r.y + i as f32 * msg_line_h, h: msg_line_h, ..r };
     let shade = if chat.shade { SHADE } else { Color::NONE };
     let anim_tick = (time.elapsed_secs() * EMOTE_ANIM_FPS) as usize;
     let hovered_face = chat
@@ -1623,22 +1814,29 @@ pub fn sync_chat_ui(
                                 layout.row_colors(*channel, chat_row.whisper_tone)
                             };
                             if chat_row.is_sys {
-                                if let Some(icon_h) = layout.sys_icon.clone() {
-                                    commands.spawn((
-                                        Node {
-                                            width: Val::Px(SYS_ICON_PX),
-                                            height: Val::Px(SYS_ICON_PX),
-                                            margin: UiRect::right(Val::Px(2.0)),
-                                            flex_shrink: 0.0,
-                                            ..default()
-                                        },
-                                        ImageNode::new(icon_h),
-                                        ChildOf(entity),
-                                    ));
+                                if chat_row.prefix_cols > 0 {
+                                    if let Some(icon_h) = layout.sys_icon.clone() {
+                                        commands.spawn((
+                                            Node {
+                                                width: Val::Px(SYS_ICON_PX),
+                                                height: Val::Px(SYS_ICON_PX),
+                                                margin: UiRect::right(Val::Px(2.0)),
+                                                flex_shrink: 0.0,
+                                                ..default()
+                                            },
+                                            ImageNode::new(icon_h),
+                                            ChildOf(entity),
+                                        ));
+                                    } else {
+                                        commands.spawn((
+                                            Node { flex_shrink: 0.0, margin: UiRect::right(Val::Px(2.0)), ..default() },
+                                            BitmapText { text: "!".into(), size: FONT, color: SYSTEM_COLOR, border: Color::BLACK, ..default() },
+                                            ChildOf(entity),
+                                        ));
+                                    }
                                 } else {
                                     commands.spawn((
-                                        Node { flex_shrink: 0.0, margin: UiRect::right(Val::Px(2.0)), ..default() },
-                                        BitmapText { text: "!".into(), size: FONT, color: SYSTEM_COLOR, border: Color::BLACK, ..default() },
+                                        Node { width: Val::Px(SYS_ICON_PX + 2.0), flex_shrink: 0.0, ..default() },
                                         ChildOf(entity),
                                     ));
                                 }
@@ -1646,6 +1844,37 @@ pub fn sync_chat_ui(
                             for seg in &chat_row.line.segments {
                                 match seg {
                                     ChatSegment::Text(s) => {
+                                        if chat_row.is_sys && chat_row.prefix_cols > 0 {
+                                            if let Some((pfx, rest)) = s.strip_prefix("Công bố:").map(|r| ("Công bố:", r)) {
+                                                commands.spawn((
+                                                    Node { flex_shrink: 0.0, ..default() },
+                                                    BitmapText {
+                                                        text: pfx.to_string(),
+                                                        size: FONT,
+                                                        color: Color::WHITE,
+                                                        border: Color::BLACK,
+                                                        ..default()
+                                                    }
+                                                    .with_font_scale(),
+                                                    ChildOf(entity),
+                                                ));
+                                                if !rest.is_empty() {
+                                                    commands.spawn((
+                                                        Node { flex_shrink: 0.0, ..default() },
+                                                        BitmapText {
+                                                            text: rest.to_string(),
+                                                            size: FONT,
+                                                            color: body_color,
+                                                            border: border_color,
+                                                            ..default()
+                                                        }
+                                                        .with_font_scale(),
+                                                        ChildOf(entity),
+                                                    ));
+                                                }
+                                                continue;
+                                            }
+                                        }
                                         commands.spawn((
                                             Node {
                                                 flex_shrink: 0.0,
@@ -1657,7 +1886,8 @@ pub fn sync_chat_ui(
                                                 color: body_color,
                                                 border: border_color,
                                                 ..default()
-                                            },
+                                            }
+                                            .with_font_scale(),
                                             ChildOf(entity),
                                         ));
                                     }
@@ -1665,7 +1895,7 @@ pub fn sync_chat_ui(
                                         let color = crate::item_hover::chat_item_color(&item.item);
                                         commands.spawn((
                                             Node { flex_shrink: 0.0, ..default() },
-                                            BitmapText { text: format!("[{}]", item.item.name), size: FONT, color, border: border_color, ..default() },
+                                            BitmapText { text: format!("[{}]", item.item.name), size: FONT, color, border: border_color, ..default() }.with_font_scale(),
                                             ChatItemLink(item.clone()),
                                             ChildOf(entity),
                                         ));
@@ -1690,7 +1920,7 @@ pub fn sync_chat_ui(
                         }
                     }
                 }
-                line.map(|_| row_of(parts.list, i))
+                line.map(|_| msg_row_of(parts.list, i))
             }
             ChatPart::Size => Some(parts.size_btn),
             ChatPart::Bar => {
@@ -1720,8 +1950,8 @@ pub fn sync_chat_ui(
                 chat.system_open.then_some(parts.system_list)
             }
             ChatPart::SystemLine(i) => {
-                let rows = (parts.system_list.h / LINE_H) as usize;
-                let line = chat.system.row(i, rows).filter(|_| chat.system_open);
+                let sys_rows = (parts.system_list.h / msg_line_h) as usize;
+                let line = chat.system.row(i, sys_rows).filter(|_| i < sys_rows && chat.system_open);
                 if let Some(mut sview) = sys_line_view {
                     if sview.shown.as_ref() != line {
                         if let Ok(children) = children_q.get(entity) {
@@ -1759,13 +1989,13 @@ pub fn sync_chat_ui(
                             }
                             commands.spawn((
                                 Node { flex_shrink: 0.0, ..default() },
-                                rich_line.label(FONT, None),
+                                rich_line.label(FONT, None).with_font_scale(),
                                 ChildOf(entity),
                             ));
                         }
                     }
                 }
-                line.map(|_| row_of(parts.system_list, i))
+                line.map(|_| msg_row_of(parts.system_list, i))
             }
             ChatPart::SystemUp => Some(parts.system_up),
             ChatPart::SystemDown => Some(parts.system_down),
@@ -2017,6 +2247,7 @@ mod tests {
     #[test]
     fn chat_tabs_filter_messages_by_group() {
         let mut state = ChatState::default();
+        state.chat.lines.clear();
         state.push("world", "A", "msg_world");
         state.push("near", "B", "msg_near");
         state.push("whisper", "C", "msg_whisper");
@@ -2280,6 +2511,7 @@ mod tests {
         );
 
         let mut chat = ChatState::default();
+        chat.chat.lines.clear();
         chat.push_with_friend("whisper", "->Bob", "Chao Bob", true);
         chat.push_with_friend("whisper", "Bob", "Chao lai", true);
         chat.push_with_friend("whisper", "NguoiLa", "Alo", false);
@@ -2424,5 +2656,67 @@ mod item_link_draft_tests {
                 (Color::srgb_u8(255, 244, 0), Color::srgb_u8(73, 0, 0))
             );
         }
+    }
+
+    #[test]
+    fn routes_sysroom_and_ch_system_per_shxt_rules() {
+        // SysRoom: cảnh báo / nhiệm vụ / kỹ năng / Địa Đồ chí cá nhân, sự kiện / bảo trì / xổ số toàn server.
+        for sys in [
+            "Công bố: Bạn nhận được một tấm Địa Đồ chí! Hiện tại bạn có tổng cộng 3 tấm.",
+            "Công bố: Bạn nhận được một mảnh bản đồ Sơn Hà Xã Tắc!",
+            "Bảo trì máy chủ sau 5 phút.",
+            "Sự kiện Hoa Đăng đã bắt đầu!",
+            "Kết quả xổ số hôm nay: 12345.",
+            "Kỹ năng đang hồi chiêu.",
+            "Nhiệm vụ Dã Tẩu đã cập nhật.",
+            "Bạn cần có Thần Hành Phù trong hành trang để dịch chuyển!",
+            "Không thể sử dụng Thổ Địa Phù ngoài khu vực chiến đấu!",
+            "Chào mừng đến với Võ Lâm Truyền Kỳ!",
+        ] {
+            assert!(!is_ch_system_notice(sys), "expected SysRoom for: {sys}");
+        }
+
+        // CH_SYSTEM: 14 nhóm chuẩn SHXT.
+        for ch in [
+            "Bạn nhận được <color=green>650 <color>điểm kinh nghiệm",
+            "Bạn tổn thất <color=green>120 <color>điểm kinh nghiệm",
+            "Bạn nhận được <color=yellow>500 <color>lượng bạc",
+            "Bạn nhận được một cái <color=blue>Kim Sáng Dược<color>",
+            "Đẳng cấp đạt 10 cấp",
+            "Bạn có 5 điểm tiềm năng",
+            "Bạn có 1 điểm kỹ năng",
+            "Giao dịch thành công!",
+            "[An] đã gia nhập đội ngũ.",
+            "Hành trang đã đầy, không đủ chỗ trống!",
+            "Điểm PK hiện tại của bạn là 1.",
+            "Bạn đã rời khỏi bang hội.",
+            "Đã gán phím [1] cho Thần Hành Phù.",
+            "Không thể thi triển khi đang cưỡi ngựa!",
+            "Bạn đang tắt nhận kênh Mật!",
+            "Bạn đã trọng thương, bấm để về thành hồi sinh.",
+        ] {
+            assert!(is_ch_system_notice(ch), "expected CH_SYSTEM for: {ch}");
+        }
+
+        let mut chat = ChatState::welcome("VLTK");
+        let sys_box_before = chat.system.lines.len();
+        let top_box_before = chat.chat.lines.len();
+        // EXP belongs to the LOWER box (`self.system`, below tabs, with red `!` icon).
+        chat.push_sys("Bạn nhận được <color=green>100 <color>điểm kinh nghiệm");
+        assert!(chat.system.lines.len() > sys_box_before, "EXP must appear in lower box");
+        assert_eq!(chat.chat.lines.len(), top_box_before, "EXP must not appear in upper box");
+        // Maintenance belongs to the UPPER box (`self.chat`, above tabs, red `!` icon + `Công bố: `).
+        chat.push_sys("Bảo trì máy chủ sau 5 phút.");
+        assert!(chat.chat.lines.len() > top_box_before, "maintenance must appear in upper box");
+        assert!(chat.chat.lines.back().is_some_and(|(_, r)| r.is_sys && r.prefix_cols == 1));
+        assert_eq!(chat.last_sys_text().as_deref(), Some("Công bố: Bảo trì máy chủ sau 5 phút."));
+        // Forced upper-box push for `news` bypasses CH_SYSTEM heuristic even if text mentions "đánh bại".
+        let before_news = chat.chat.lines.len();
+        chat.push_sys_room_only("Đại hiệp A đã đánh bại Boss B!");
+        assert!(chat.chat.lines.len() > before_news);
+        assert_eq!(chat.last_sys_text().as_deref(), Some("Công bố: Đại hiệp A đã đánh bại Boss B!"));
+        // Avoid double "Công bố:" prefix if already present.
+        chat.push_sys_room_only("Công bố: Đã có sẵn tiền tố.");
+        assert_eq!(chat.last_sys_text().as_deref(), Some("Công bố: Đã có sẵn tiền tố."));
     }
 }

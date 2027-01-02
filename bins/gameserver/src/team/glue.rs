@@ -512,10 +512,10 @@ pub fn share_team_exp(
             continue;
         }
         if gained > 0 {
-            people.send(&acct, format!("msg Nhận được {gained} điểm kinh nghiệm."));
+            people.send(&acct, format!("chat_sys Bạn nhận được <color=green>{gained} <color>điểm kinh nghiệm"));
         }
         if levels > 0 {
-            people.send(&acct, format!("msg Chúc mừng bạn đã lên cấp {level}!"));
+            people.send(&acct, format!("chat_sys Đẳng cấp đạt {level} cấp"));
         }
     }
     if let Some((leader, gain)) = split.lead {
@@ -895,7 +895,7 @@ mod glue_tests {
         // 1000 * 130 * 25 * (100 - 50) / (100 * 10000) = 162 -> lead level 2 (threshold 100).
         assert_eq!((r(&acc, "a").stats.lead_level, r(&acc, "a").stats.lead_exp), (2, 162));
         let a_lines = drain(&mut acc, "a");
-        assert!(a_lines.contains(&"msg Nhận được 650 điểm kinh nghiệm.".to_string()), "{a_lines:?}");
+        assert!(a_lines.contains(&"chat_sys Bạn nhận được <color=green>650 <color>điểm kinh nghiệm".to_string()), "{a_lines:?}");
         assert!(a_lines.contains(&format!("lead 2 162 {}", t.lead_threshold(2))), "{a_lines:?}");
         assert!(r(&acc, "a").stat_dirty);
         // The killer's message comes from apply_npc_death_rewards, not from here.

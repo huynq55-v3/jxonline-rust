@@ -473,9 +473,18 @@ pub struct BitmapText {
     pub spans: Vec<(usize, Color)>,
     /// Breaks the text at spaces to this many half-width characters.
     pub columns: Option<usize>,
+    /// Whether this text scales with the user's `Cỡ chữ` (`100..=120%`) option.
+    /// Defaults to `false` so fixed `.spr` HUD labels never overflow their frames.
+    pub scalable: bool,
 }
 
 impl BitmapText {
+    /// Enables user `Cỡ chữ` (`100..=120%`) scaling for reflowable reading surfaces.
+    pub fn with_font_scale(mut self) -> Self {
+        self.scalable = true;
+        self
+    }
+
     /// A label in the font size nearest to `px`.
     pub fn label(text: impl Into<String>, px: f32, color: Color) -> Self {
         Self { text: text.into(), size: px.round() as u32, color, ..default() }
@@ -534,6 +543,7 @@ impl Default for BitmapText {
             highlight: None,
             spans: Vec::new(),
             columns: None,
+            scalable: false,
         }
     }
 }
@@ -639,7 +649,8 @@ pub fn sync_bitmap_texts(
             continue;
         }
         child.1 = Some((*t).clone());
-        let (target_size, pixel_mult) = resolve_scaled_font(t.size, font_pct);
+        let eff_pct = if t.scalable { font_pct } else { 100 };
+        let (target_size, pixel_mult) = resolve_scaled_font(t.size, eff_pct);
         let sampler = bitmap_sampler(scale, win_scale, pixel_mult);
         let justify = match t.align {
             Align::Left => JustifyContent::FlexStart,
@@ -662,7 +673,7 @@ pub fn sync_bitmap_texts(
             }
             let chars: Vec<char> = text.chars().collect();
             let style = |color: Color| {
-                let eff_px = (t.size as f32 * (font_pct as f32 / 100.0)).round();
+                let eff_px = (t.size as f32 * (eff_pct as f32 / 100.0)).round();
                 let font = TextFont { font: noto.0.clone().into(), font_size: FontSize::Px(eff_px), ..default() };
                 (font, TextColor(color))
             };
@@ -689,7 +700,7 @@ pub fn sync_bitmap_texts(
         };
         let rendered = font.render(&lines, t.align);
         let mut image = if pixel_mult >= 2 { upscale_nearest_2x(&rendered) } else { rendered };
-        let pct_f = font_pct.clamp(100, 120) as f32 / 100.0;
+        let pct_f = eff_pct.clamp(100, 120) as f32 / 100.0;
         let display_scale = ((t.size as f32 * pct_f) / (font.height.max(1) as f32)).clamp(0.85, 1.35);
         // Use nearest-neighbor when display size matches font bitmap pixels closely; linear only for gentle fractional scaling.
         let is_unit_display = (display_scale - 1.0).abs() < 0.04;

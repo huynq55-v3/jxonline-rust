@@ -288,17 +288,13 @@ pub(super) fn apply_npc_death_rewards(
     let _drop_owner = exp_res.drop_owner.as_deref();
     out.push_str(&format!("kill {} {gained} {levels}\n", ev.npc_id));
     if gained > 0 {
-        let display_npc = {
-            let root = world.root.lock().expect("root");
-            crate::combat::translate_npc_name_vi(&root, &ev.npc_name)
-        };
         out.push_str(&format!(
-            "chat_sys Đánh bại {display_npc}, nhận được {gained} điểm kinh nghiệm!\n"
+            "chat_sys Bạn nhận được <color=green>{gained} <color>điểm kinh nghiệm\n"
         ));
     }
     if levels > 0 {
         out.push_str(&format!(
-            "chat_sys Chúc mừng bạn đã lên cấp {}!\n",
+            "chat_sys Đẳng cấp đạt {} cấp\n",
             role.stats.level
         ));
     }
@@ -313,8 +309,6 @@ pub(super) fn apply_npc_death_rewards(
         let rolls = ev.treasure.clamp(0, 32) as u64;
         let belong_until = now.saturating_add(crate::item::OBJ_BELONG_TIME_TICKS);
         let mut drops_to_spawn = Vec::new();
-        let mut total_money = 0i32;
-        let mut dropped_names: Vec<String> = Vec::new();
         let luck = role.stats.lucky();
         for i in 0..rolls {
             let iter_seed = base_seed.wrapping_add(i.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -349,7 +343,6 @@ pub(super) fn apply_npc_death_rewards(
                     };
                     g.life_ticks = world.item_catalog.obj_lifetime(g.obj_idx());
                     drops_to_spawn.push(g);
-                    total_money = total_money.saturating_add(money_amt);
                 }
             } else {
                 let item_uid = world.next_uid.fetch_add(1, Ordering::Relaxed);
@@ -366,7 +359,6 @@ pub(super) fn apply_npc_death_rewards(
                     )
                 {
                     let life_ticks = world.item_catalog.obj_lifetime(item.obj_idx);
-                    dropped_names.push(format!("[{}]", item.name));
                     drops_to_spawn.push(GroundItem {
                         id: item_uid,
                         world: ev.npc_world,
@@ -382,23 +374,8 @@ pub(super) fn apply_npc_death_rewards(
             }
         }
         if !drops_to_spawn.is_empty() {
-            let mut parts = Vec::new();
-            if total_money > 0 {
-                parts.push(format!("{total_money} lượng bạc"));
-            }
-            if dropped_names.len() <= 3 {
-                parts.extend(dropped_names);
-            } else {
-                parts.push(format!("{} vật phẩm", dropped_names.len()));
-            }
-            let drop_notice = format!("Rơi {}", parts.join(", "));
-            {
-                let mut ground = world.ground_items.lock().expect("ground_items");
-                ground.extend(drops_to_spawn);
-            }
-            out.push_str(&format!(
-                "msg {drop_notice} — bấm chuột vào vật phẩm để nhặt!\n"
-            ));
+            let mut ground = world.ground_items.lock().expect("ground_items");
+            ground.extend(drops_to_spawn);
         }
     }
     for m in death_msgs {
@@ -480,12 +457,12 @@ pub(super) fn distribute_npc_death_exp(
         } else {
             if gained > 0 {
                 role.pending_events
-                    .push(format!("msg Nhận được {gained} điểm kinh nghiệm."));
+                    .push(format!("chat_sys Bạn nhận được <color=green>{gained} <color>điểm kinh nghiệm"));
             }
             if levels > 0 {
                 let lv = role.stats.level;
                 role.pending_events
-                    .push(format!("msg Chúc mừng bạn đã lên cấp {lv}!"));
+                    .push(format!("chat_sys Đẳng cấp đạt {lv} cấp"));
             }
         }
     }

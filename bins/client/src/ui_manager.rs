@@ -239,14 +239,15 @@ impl Default for UiLayoutMetrics {
 pub const IN_GAME_REF_W: f32 = 960.0;
 pub const IN_GAME_REF_H: f32 = 720.0;
 
-/// Base HUD scale factor for each of the 3 supported resolutions:
+/// Base HUD scale factor for each of the 4 supported resolutions:
 /// - `800×600`: fits full 960×720 reference cleanly (0.8333×).
 /// - `1024×768`: crisp 1:1 native pixels (1.0×), matching VLOFFLINE.
+/// - `1366×768`: crisp 1:1 native pixels (1.0×), matching Full HD rules.
 /// - `1920×1080`: compact, spacious layout (1.0× instead of oversized 1.5×).
 pub fn base_hud_scale(win_w: f32, win_h: f32) -> f32 {
     let w = win_w.max(1.0);
     let h = win_h.max(1.0);
-    if w >= 1600.0 && h >= 900.0 {
+    if (w >= 1600.0 && h >= 900.0) || ((w - 1366.0).abs() < 1.0 && (h - 768.0).abs() < 1.0) {
         return 1.0;
     }
     let raw = (w / IN_GAME_REF_W).min(h / IN_GAME_REF_H);
@@ -1360,6 +1361,7 @@ mod tests {
         let expected = [
             ((800, 600), 5.0 / 6.0),
             ((1024, 768), 1.0),
+            ((1366, 768), 1.0),
             ((1920, 1080), 1.0),
         ];
         assert_eq!(expected.len(), crate::options::SIZES.len());

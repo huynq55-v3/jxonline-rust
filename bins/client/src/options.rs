@@ -11,7 +11,7 @@ use bevy::window::{Monitor, MonitorSelection, OnMonitor, PrimaryWindow, WindowMo
 use crate::ui::parse_ini;
 
 /// Window sizes on offer, smallest first.
-pub const SIZES: [(u32, u32); 3] = [(800, 600), (1024, 768), (1920, 1080)];
+pub const SIZES: [(u32, u32); 4] = [(800, 600), (1024, 768), (1366, 768), (1920, 1080)];
 
 /// Allowed HUD scale range (`100%..=150%`, step `5%`).
 pub const HUD_SCALE_MIN: u16 = 100;
@@ -23,6 +23,16 @@ pub const FONT_SCALE_MAX: u16 = 120;
 pub const FONT_SCALE_STEP: u16 = 5;
 /// Allowed camera zoom percentages at `1920x1080` (`100%`, `150%`, `200%`).
 pub const ZOOM_LEVELS: [u16; 3] = [100, 150, 200];
+/// Allowed camera zoom percentages at `1366x768` (`100%`, `150%`).
+pub const ZOOM_LEVELS_1366: [u16; 2] = [100, 150];
+
+pub fn zoom_levels(size: (u32, u32)) -> &'static [u16] {
+    match size {
+        (1920, 1080) => &ZOOM_LEVELS,
+        (1366, 768) => &ZOOM_LEVELS_1366,
+        _ => &[],
+    }
+}
 
 pub fn clamp_range(val: u16, min: u16, max: u16) -> u16 {
     val.clamp(min, max)
@@ -36,17 +46,19 @@ pub fn step_range(val: u16, min: u16, max: u16, step: u16, forward: bool) -> u16
     }
 }
 
-/// Only `1920x1080` may run in fullscreen; `800x600` and `1024x768` are forced windowed.
+/// Only `1366x768` and `1920x1080` may run in fullscreen; `800x600` and `1024x768` are forced windowed.
 pub fn allows_fullscreen(size: (u32, u32)) -> bool {
-    size == (1920, 1080)
+    matches!(size, (1366, 768) | (1920, 1080))
 }
 
 /// Maps any legacy/unknown resolution to the nearest supported entry in `SIZES`.
 pub fn normalize_size(size: (u32, u32)) -> (u32, u32) {
     if SIZES.contains(&size) {
         size
-    } else if size.0 >= 1600 || size.1 >= 1000 {
+    } else if size.0 >= 1600 || size.1 >= 900 {
         (1920, 1080)
+    } else if size.0 >= 1200 {
+        (1366, 768)
     } else if size.0 >= 960 || size.1 >= 700 {
         (1024, 768)
     } else {
@@ -96,6 +108,7 @@ pub fn size_index(size: (u32, u32)) -> usize {
 pub fn size_section_name(size: (u32, u32)) -> &'static str {
     match normalize_size(size) {
         (800, 600) => "Hud_800x600",
+        (1366, 768) => "Hud_1366x768",
         (1920, 1080) => "Hud_1920x1080",
         _ => "Hud_1024x768",
     }
@@ -159,8 +172,10 @@ pub struct Options {
     pub size: (u32, u32),
     /// Virtual world resolution (`[Display] RenderWidth/RenderHeight`), independent of window size.
     pub virtual_size: (u32, u32),
-    /// Per-resolution HUD & font scale profiles (`[Hud_800x600]`, `[Hud_1024x768]`, `[Hud_1920x1080]`).
-    pub hud_profiles: [ResProfile; 3],
+    /// Per-resolution HUD & font scale profiles (`[Hud_800x600]`, `[Hud_1024x768]`, `[Hud_1366x768]`, `[Hud_1920x1080]`).
+    pub hud_profiles: [ResProfile; 4],
+    /// Saved camera zoom percentage at `1366x768` (`100`, `150`).
+    pub zoom_1366_pct: u16,
     /// Saved camera zoom percentage at `1920x1080` (`100`, `150`, `200`).
     pub zoom_1080_pct: u16,
     /// Percent.
@@ -181,7 +196,8 @@ impl Default for Options {
             fullscreen: true,
             size: (1920, 1080),
             virtual_size: (1920, 1080),
-            hud_profiles: [ResProfile::default(); 3],
+            hud_profiles: [ResProfile::default(); 4],
+            zoom_1366_pct: 100,
             zoom_1080_pct: 100,
             music: MAX_VOLUME,
             sound: MAX_VOLUME,
@@ -200,6 +216,32 @@ impl Options {
     pub fn active_profile_mut(&mut self) -> &mut ResProfile {
         let idx = size_index(self.virtual_size);
         &mut self.hud_profiles[idx]
+    }
+
+    pub fn active_zoom_pct(&self, size: (u32, u32)) -> u16 {
+        match size {
+            (1920, 1080) => snap_step(self.zoom_1080_pct, ZOOM_LEVELS),
+            (1366, 768) => if self.zoom_1366_pct >= 125 { 150 } else { 100 },
+            _ => 100,
+        }
+    }
+
+    pub fn step_zoom(&mut self, size: (u32, u32), forward: bool) -> Option<(u16, bool)> {
+        match size {
+            (1920, 1080) => {
+                let next = step_choice(self.zoom_1080_pct, ZOOM_LEVELS, forward);
+                let changed = next != self.zoom_1080_pct;
+                self.zoom_1080_pct = next;
+                Some((next, changed))
+            }
+            (1366, 768) => {
+                let next = if forward { 150 } else { 100 };
+                let changed = next != self.zoom_1366_pct;
+                self.zoom_1366_pct = next;
+                Some((next, changed))
+            }
+            _ => None,
+        }
     }
 
     fn parse(text: &str) -> Self {
@@ -221,7 +263,7 @@ impl Options {
             .unwrap_or(size);
         let fullscreen_raw = num("Display", "FullScreen").map_or(default.fullscreen, |v| v != 0);
         let fullscreen = fullscreen_raw && allows_fullscreen(virtual_size);
-        let mut hud_profiles = [ResProfile::default(); 3];
+        let mut hud_profiles = [ResProfile::default(); 4];
         for (idx, sz) in SIZES.into_iter().enumerate() {
             let sec = size_section_name(sz);
             let hud_pct = num(sec, "HudScale")
@@ -232,6 +274,9 @@ impl Options {
                 .unwrap_or(100);
             hud_profiles[idx] = ResProfile { hud_scale_pct: hud_pct, font_scale_pct: font_pct };
         }
+        let zoom_1366_pct = num("Display", "Zoom1366")
+            .map(|v| if v >= 125 { 150 } else { 100 })
+            .unwrap_or(100);
         let zoom_1080_pct = num("Display", "Zoom1080")
             .map(|v| snap_step(v as u16, ZOOM_LEVELS))
             .unwrap_or(100);
@@ -241,6 +286,7 @@ impl Options {
             size,
             virtual_size,
             hud_profiles,
+            zoom_1366_pct,
             zoom_1080_pct,
             music: volume("Music").unwrap_or(default.music),
             sound: volume("Sound").unwrap_or(default.sound),
@@ -259,12 +305,13 @@ impl Options {
 
     fn to_ini(&self) -> String {
         let mut s = format!(
-            "[Display]\nFullScreen={}\nWidth={}\nHeight={}\nRenderWidth={}\nRenderHeight={}\nZoom1080={}\n\n[Audio]\nMusic={}\nSound={}\n\n[Interface]\nShowPlayerName={}\nShowPlayerLife={}\nShortcutSet={}\n",
+            "[Display]\nFullScreen={}\nWidth={}\nHeight={}\nRenderWidth={}\nRenderHeight={}\nZoom1366={}\nZoom1080={}\n\n[Audio]\nMusic={}\nSound={}\n\n[Interface]\nShowPlayerName={}\nShowPlayerLife={}\nShortcutSet={}\n",
             (self.fullscreen && allows_fullscreen(self.virtual_size)) as u8,
             self.size.0,
             self.size.1,
             self.virtual_size.0,
             self.virtual_size.1,
+            self.zoom_1366_pct,
             self.zoom_1080_pct,
             self.music,
             self.sound,
@@ -405,8 +452,10 @@ mod tests {
             hud_profiles: [
                 ResProfile { hud_scale_pct: 100, font_scale_pct: 100 },
                 ResProfile { hud_scale_pct: 125, font_scale_pct: 110 },
+                ResProfile { hud_scale_pct: 115, font_scale_pct: 105 },
                 ResProfile { hud_scale_pct: 150, font_scale_pct: 120 },
             ],
+            zoom_1366_pct: 150,
             zoom_1080_pct: 150,
             music: 0,
             sound: 35,
@@ -421,17 +470,33 @@ mod tests {
     }
 
     #[test]
-    fn only_1920x1080_allows_fullscreen_and_legacy_sizes_normalize() {
+    fn hd_and_full_hd_allow_fullscreen_and_legacy_sizes_normalize() {
         assert!(!allows_fullscreen((800, 600)));
         assert!(!allows_fullscreen((1024, 768)));
+        assert!(allows_fullscreen((1366, 768)));
         assert!(allows_fullscreen((1920, 1080)));
-        assert_eq!(SIZES, [(800, 600), (1024, 768), (1920, 1080)]);
+        assert_eq!(SIZES, [(800, 600), (1024, 768), (1366, 768), (1920, 1080)]);
+        assert!(zoom_levels((800, 600)).is_empty());
+        assert!(zoom_levels((1024, 768)).is_empty());
+        assert_eq!(zoom_levels((1366, 768)), &[100, 150]);
+        assert_eq!(zoom_levels((1920, 1080)), &[100, 150, 200]);
+
         let legacy = Options::parse("[Display]\nFullScreen=1\nWidth=800\nHeight=600\n");
         assert!(!legacy.fullscreen);
         assert_eq!(legacy.virtual_size, (800, 600));
+        let hd = Options::parse("[Display]\nFullScreen=1\nWidth=1366\nHeight=768\nZoom1366=200\n");
+        assert!(hd.fullscreen);
+        assert_eq!(hd.size, (1366, 768));
+        assert_eq!(hd.zoom_1366_pct, 150, "1366x768 zoom caps at 150%");
         let mid = Options::parse("[Display]\nWidth=1280\nHeight=720\n");
-        assert_eq!(mid.size, (1024, 768));
-        assert!(!mid.fullscreen);
+        assert_eq!(mid.size, (1366, 768));
+        assert!(mid.fullscreen, "1366x768 allows fullscreen like Full HD");
+
+        let mut o = Options::default();
+        assert_eq!(o.step_zoom((1366, 768), true), Some((150, true)));
+        assert_eq!(o.step_zoom((1366, 768), true), Some((150, false)));
+        assert_eq!(o.step_zoom((1366, 768), false), Some((100, true)));
+        assert_eq!(o.step_zoom((1024, 768), true), None);
     }
 
     #[test]
@@ -492,7 +557,8 @@ mod tests {
     #[test]
     fn only_sizes_that_fit_the_monitor_are_offered() {
         let hd = Some((1920, 1080));
-        assert_eq!(step_size((1024, 768), true, hd), Some((1920, 1080)));
+        assert_eq!(step_size((1024, 768), true, hd), Some((1366, 768)));
+        assert_eq!(step_size((1366, 768), true, hd), Some((1920, 1080)));
         assert_eq!(step_size((1920, 1080), true, hd), None);
         assert_eq!(step_size((1920, 1080), true, None), None);
         assert_eq!(step_size((800, 600), false, hd), None);
@@ -528,7 +594,7 @@ mod tests {
             "[Display]\nWidth=1024\nHeight=768\n[Hud_1024x768]\nHudScale=50\nFontScale=200\n[Hud_1920x1080]\nHudScale=180\nFontScale=80\n",
         );
         assert_eq!(parsed.hud_profiles[1], ResProfile { hud_scale_pct: 100, font_scale_pct: 120 });
-        assert_eq!(parsed.hud_profiles[2], ResProfile { hud_scale_pct: 150, font_scale_pct: 100 });
+        assert_eq!(parsed.hud_profiles[3], ResProfile { hud_scale_pct: 150, font_scale_pct: 100 });
     }
 
     #[test]

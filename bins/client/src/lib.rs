@@ -38,6 +38,7 @@ mod jx_features;
 mod ktc_ui;
 mod minimap;
 mod module;
+mod news_ui;
 mod options;
 mod options_ui;
 mod npcres;
@@ -1109,6 +1110,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
         .insert_resource(friend_ui::FriendState::default())
         .insert_resource(sysmsg_ui::SysMsgState::default())
         .insert_resource(sysmsg_ui::SysMsgAssets::default())
+        .init_resource::<news_ui::NewsState>()
         .insert_resource(PreGameEntities::default())
         .init_resource::<AfterimageQueue>()
         .insert_resource(jx_features::WorldMapState::default())
@@ -1283,7 +1285,7 @@ fn open_window(root: PathBuf, pack: Option<jx_data::Pack>, addr: String, local: 
                             menu_state_ui::sync_menu_state_overhead,
                             team_ui::sync_team_panel,
                             tong_ui::sync_tong_ui,
-                            (team_ui::sync_team_hp, friend_ui::sync_friend_ui, friend_ui::sync_friend_overlays, sysmsg_ui::sync_sysmsg_ui).chain(),
+                            (team_ui::sync_team_hp, friend_ui::sync_friend_ui, friend_ui::sync_friend_overlays, sysmsg_ui::sync_sysmsg_ui, news_ui::sync_news_ui).chain(),
                             nearby_ui::sync.run_if(resource_exists::<nearby_ui::NearbyLayout>),
                             (
                                 view_equip_ui::sync_view_equip_ui,
@@ -1653,6 +1655,7 @@ fn network(
     mut dialog: ResMut<dialog_ui::DialogState>,
     mut shop: ResMut<jx_features::ShopState>,
     mut chat: ResMut<chat_ui::ChatState>,
+    mut news: ResMut<news_ui::NewsState>,
     mut p0: ResMut<p0_ui::P0State>,
     mut ui_state: ResMut<hud_ui::InGameUiState>,
     extras: NetExtras,
@@ -2069,6 +2072,25 @@ fn network(
         if let Some(rest) = msg.strip_prefix("msg ") {
             let vi_msg = vi::sys_msg(rest);
             chat.push_sys(&vi_msg);
+            if chat.can_play_sys_sound(now_s) {
+                audio.play_ui(audio::UiSound::SysMsg);
+            }
+            continue;
+        }
+        if let Some(rest) = msg.strip_prefix("news ") {
+            if let Some(plain) = news.push_protocol(rest, now_s) {
+                let vi_msg = vi::sys_msg(&plain);
+                let dup = chat
+                    .last_sys_text()
+                    .as_deref()
+                    .is_some_and(|s| s.strip_prefix("Công bố: ").unwrap_or(s) == vi_msg);
+                if !dup {
+                    chat.push_sys_room_only(&vi_msg);
+                }
+                if chat.can_play_sys_sound(now_s) {
+                    audio.play_ui(audio::UiSound::SysMsg);
+                }
+            }
             continue;
         }
         if let Some(rest) = msg.strip_prefix("chat_sys ") {
@@ -2664,6 +2686,7 @@ fn enter_game(
     team_ui::spawn_team_hp(&mut commands);
     friend_ui::spawn_friend_ui(&mut commands, &files, &mut images);
     sysmsg_ui::spawn_sysmsg_ui(&mut commands, &files, &mut images);
+    news_ui::spawn_news_ui(&mut commands, &files);
     wm.current_world = wid;
     commands.spawn((
         Sprite::from_color(Color::srgba(0.98, 0.80, 0.25, 0.45), Vec2::new(42.0, 22.0)),
@@ -6491,6 +6514,7 @@ fn return_to_login(world: &mut World) {
     world.insert_resource(jx_features::WorldMapState::default());
     world.insert_resource(jx_features::ShopState::default());
     world.insert_resource(chat_ui::ChatState::default());
+    world.insert_resource(news_ui::NewsState::default());
     world.insert_resource(p0_ui::P0State::default());
     world.insert_resource(ui_manager::UiPointerState::default());
     world.insert_resource(window_drag::MovedWindows::default());
