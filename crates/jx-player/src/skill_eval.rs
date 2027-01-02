@@ -116,6 +116,18 @@ fn parse_skill_level_triple(raw: &str) -> Option<(i32, i32, i32)> {
     let v3 = parts
         .next()
         .and_then(|s| s.trim().parse::<i32>().ok())
-        .unwrap_or(v1);
+        .unwrap_or(0);
     Some((v1, v2, v3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_skill_level_triple;
+
+    #[test]
+    fn parse_skill_level_triple_defaults_missing_fields_to_zero() {
+        assert_eq!(parse_skill_level_triple("50"), Some((50, 0, 0)));
+        assert_eq!(parse_skill_level_triple("50,18"), Some((50, 18, 0)));
+        assert_eq!(parse_skill_level_triple("\"50,18,6\""), Some((50, 18, 6)));
+    }
 }

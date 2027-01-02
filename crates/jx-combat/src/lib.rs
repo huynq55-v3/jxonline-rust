@@ -1908,6 +1908,12 @@ pub fn resolve_five_channel_hit(input: FiveChannelHitInput<'_>) -> FiveChannelHi
     if input.attacker_phys_dmg_p != 0 && ch[0] > 0 {
         ch[0] = (i64::from(ch[0]) * (100 + i64::from(input.attacker_phys_dmg_p)).max(0) / 100) as i32;
     }
+    // `KNpc::ReceiveDamage` (`0x080a1dd0`, `KNpc_combat.c:1798-1812`): roll deadly strike
+    // BEFORE `CalcDamage(damage_physics)` (before dynamic shield, resist, and armor).
+    let raw_phys = ch[0];
+    let crit_raw_phys = apply_deadly_strike(raw_phys, input.deadly_pct, input.crit_seed);
+    let crit = crit_raw_phys > raw_phys;
+    ch[0] = crit_raw_phys;
     let total_non_poison = ch[0].saturating_add(ch[1]).saturating_add(ch[2]).saturating_add(ch[3]);
     let mitigate = |amount: i32, idx: usize, elem: Option<SkillElement>| -> i32 {
         if amount <= 0 {
@@ -1936,9 +1942,7 @@ pub fn resolve_five_channel_hit(input: FiveChannelHitInput<'_>) -> FiveChannelHi
         );
         apply_elemental_armor(after_res, input.armors[idx]).0
     };
-    let m_phys = mitigate(ch[0], 0, None);
-    let crit_phys = apply_deadly_strike(m_phys, input.deadly_pct, input.crit_seed);
-    let crit = crit_phys > m_phys;
+    let crit_phys = mitigate(ch[0], 0, None);
     let m_cold = mitigate(ch[1], 1, Some(SkillElement::Cold));
     let m_fire = mitigate(ch[2], 2, Some(SkillElement::Fire));
     let m_light = mitigate(ch[3], 3, Some(SkillElement::Light));
@@ -2484,6 +2488,54 @@ mod five_channel_tests {
         });
         assert_eq!(shielded.channels, [80, 80, 80, 80, 100]);
         assert_eq!(shielded.total, 420);
+
+        // MED-08: deadly strike doubles raw physical damage BEFORE armor/dynamic shield.
+        // With raw phys = 100 and physics_armor_v = 30: (100 * 2) - 30 = 170 (NOT (100 - 30) * 2 = 140).
+        let phys_only = jx_player::EvaluatedSkillDamage {
+            phys_dmg: 100,
+            is_outer: true,
+            ..Default::default()
+        };
+        let crit_armored = resolve_five_channel_hit(FiveChannelHitInput {
+            eval: &phys_only,
+            attacker_phys_dmg_p: 0,
+            attacker_series: 0,
+            defender_series: 0,
+            defender_hp: 1000,
+            res_pairs: [(0, 75); 5],
+            res_deltas: [0; 5],
+            armors: [30, 0, 0, 0, 0],
+            min_res_floor: MIN_RESIST_FLOOR,
+            dynamic_magic_shield: 0,
+            deadly_pct: 100,
+            fatally_strike_pct: 0,
+            fatally_strike_res: 0,
+            crit_seed: 1,
+            fatal_seed: 2,
+        });
+        assert!(crit_armored.crit);
+        assert_eq!(crit_armored.channels[0], 170);
+        // With raw phys = 100, dynamic_magic_shield = 40, no armor:
+        // doubled raw = 200 -> shield absorbs 40 -> 160 (NOT (100 - 40) * 2 = 120).
+        let crit_shielded = resolve_five_channel_hit(FiveChannelHitInput {
+            eval: &phys_only,
+            attacker_phys_dmg_p: 0,
+            attacker_series: 0,
+            defender_series: 0,
+            defender_hp: 1000,
+            res_pairs: [(0, 75); 5],
+            res_deltas: [0; 5],
+            armors: [0; 5],
+            min_res_floor: MIN_RESIST_FLOOR,
+            dynamic_magic_shield: 40,
+            deadly_pct: 100,
+            fatally_strike_pct: 0,
+            fatally_strike_res: 0,
+            crit_seed: 1,
+            fatal_seed: 2,
+        });
+        assert!(crit_shielded.crit);
+        assert_eq!(crit_shielded.channels[0], 160);
     }
 }
 

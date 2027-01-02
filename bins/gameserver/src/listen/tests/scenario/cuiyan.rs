@@ -651,3 +651,70 @@ fn scenario_cuiyan_table_passives_buffs_and_intervals_131() {
     println!("{}", report.to_markdown());
     report.assert_all_passed();
 }
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn scenario_high_22_cuiyan_102_no_addcoldmagic_780() {
+    let Some(sc) = ScenarioWorld::from_server_data(53) else {
+        return;
+    };
+    let mut report = ScenarioReport::new(
+        "HIGH-22 (#780): addcoldmagic_v chỉ cộng khi kỹ năng có colddamage_v > 0 (102 Thúy Yên)",
+    );
+
+    let root = sc.world.root.lock().unwrap();
+    let tables = &sc.world.player_tables;
+    let passives_97 = [
+        PlayerSkill { id: 97, level: 20, exp: 0 }, // Thúy Yên Song Đao (chỉ có addcoldmagic_v)
+    ];
+    let passives = [
+        PlayerSkill { id: 97, level: 20, exp: 0 },  // Thúy Yên Song Đao
+        PlayerSkill { id: 114, level: 20, exp: 0 }, // Băng Cốt Tuyết Tâm (có thêm addphysicsmagic_v)
+    ];
+    let s102 = tables.skill_def(102).expect("skill 102");
+    let s108 = tables.skill_def(108).expect("skill 108");
+
+    let ev102_base = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+        &*root, Some(tables), &[], Some(s102), 102, 100, 10, 0, Some(1), 42,
+    );
+    let ev102_97 = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+        &*root, Some(tables), &passives_97, Some(s102), 102, 100, 10, 0, Some(1), 42,
+    );
+    let ev102_pass = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+        &*root, Some(tables), &passives, Some(s102), 102, 100, 10, 0, Some(1), 42,
+    );
+    report.record(
+        "102 Phong Quyển Tàn Tuyết không cộng addcoldmagic_v từ bị động 97/114",
+        format!("97: cold=0 elem={}, 97+114: cold=0", ev102_base.elem_dmg),
+        format!(
+            "97: cold={} elem={}, 97+114: cold={} phys={} elem={}",
+            ev102_97.elem_channels[1],
+            ev102_97.elem_dmg,
+            ev102_pass.elem_channels[1],
+            ev102_pass.elem_channels[0],
+            ev102_pass.elem_dmg
+        ),
+        ev102_97.elem_channels[1] == 0
+            && ev102_97.elem_dmg == ev102_base.elem_dmg
+            && ev102_pass.elem_channels[1] == 0,
+        String::new(),
+    );
+
+    let ev108_base = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+        &*root, Some(tables), &[], Some(s108), 108, 100, 10, 0, Some(1), 42,
+    );
+    let ev108_pass = crate::player::SkillDef::evaluate_skill_damage_with_passives_and_weapon(
+        &*root, Some(tables), &passives, Some(s108), 108, 100, 10, 0, Some(1), 42,
+    );
+    let cold_gain = ev108_pass.elem_channels[1] - ev108_base.elem_channels[1];
+    report.record(
+        "108 Mục Dã Lưu Tinh (có colddamage_v > 0) vẫn nhận addcoldmagic_v từ 97/114",
+        "> 0",
+        format!("cold_gain=+{cold_gain}"),
+        cold_gain > 0,
+        String::new(),
+    );
+
+    println!("{}", report.to_markdown());
+    report.assert_all_passed();
+}

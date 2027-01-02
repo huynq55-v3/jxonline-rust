@@ -675,7 +675,7 @@ Trích trực tiếp từ bảng `TLua_Funcs` (cặp `{const char *name, lua_CFu
 | `KNpcAttribModify::KnockBackP` | `0x080ae4d0` | `0x45`/`0x91` (69/145): `m_CurrentKnockBack += nValue[0]`; roll tại `KNpc::ReceiveDamage` (`0xc4`) |
 | `KNpcAttribModify::ColdEnhanceP` | `0x080adbc0` | `0xa1` (161): `m_CurrentColdEnhance += nValue[0]` |
 | `KNpcAttribModify::LightingEnhanceP` | `0x080adb60` | `0xa3` (163): `m_CurrentLightingEnhance += nValue[0]` |
-| `KNpc::CalcColdAttribDamage` | `0x08092810` | `m_CurrentColdEnhance` cộng thẳng vào **thời gian làm chậm** (`nValue[1]`), **không** nhân `%` sát thương băng (`bIsPhysical != 0` dùng `max(nValue[1], eq_cold.nValue[1] + enh)`) |
+| `KNpc::CalcColdAttribDamage` | `0x08092810` | `m_CurrentColdEnhance` cộng thẳng vào **thời gian làm chậm** (`nValue[1]`), **không** nhân `%` sát thương băng (`bIsPhysical != 0` dùng `max(nValue[1], eq_cold.nValue[1] + enh)`); nhánh nội công chỉ cộng `addcoldmagic_v` + `GetEngergyDamage()` khi `colddamage_v.nValue[0] > 0` (`0x0809283d..0x08092842`, `#780` `HIGH-22`) |
 | `KNpc::CalcLightAttribDamage` | `0x08092960` | `m_CurrentLightEnhance` kéo **min** lên sát **max**: `min = min + (max - min) * enh / 100`, **không** nhân `%` toàn bộ sát thương |
 | `KNpc::CalcFireAttribDamage` | `0x08092c10` | `m_CurrentFireEnhance` nhân `%` vào **max** sát thương hỏa: `max = max + (max * enh) / 100` |
 | `KNpc::AppendSkillEffect` | `0x08092d30` | Snapshot `KnockBack` (`0x45`/`0xc4`), `FatallyStrike` (`0x47`/`0xe4`), `StunStrike` (`0x48`/`0xf4`) cho cả kỹ năng nội/ngoại công |
