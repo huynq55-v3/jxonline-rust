@@ -1013,8 +1013,10 @@ fn zero_ne4_ring_cast_uses_resolved_layout_and_weapon_gate() {
         });
     };
     equip(None);
+    world.accounts.lock().unwrap().get_mut("acc").unwrap().role.as_mut().unwrap().stats.fight_state = 1;
     assert!(command("cast 141", &mut account, 1, &world).contains("fail wrong_weapon"));
     equip(Some(1));
+    world.accounts.lock().unwrap().get_mut("acc").unwrap().role.as_mut().unwrap().stats.fight_state = 1;
     assert!(command("cast 141", &mut account, 1, &world).contains("fail wrong_weapon"));
     equip(Some(3));
     assert_eq!(command("cast 141", &mut account, 1, &world), "fail safe_zone\n");
