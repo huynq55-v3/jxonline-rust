@@ -2,18 +2,18 @@
 use super::*;
 use crate::quest_walk::{data, Walk};
 
-const NPC50: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\twnpc09\twnpc09.lua";
-const MASTER: &str = r"\script\luong_ho_khu\thien_vuong_bang\tam_cung\npc\twnpc10\twnpc10.lua";
-const WATER: &str = r"\script\luong_ho_khu\thien_vuong_bang\dong_dinh_ho_de_son_dong_2\npc\twenemy05\twenemy05.lua";
-const BOAT: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\npc\thien_vuong_bang_ma_dau_bang_chung_doi_thoai.lua";
-const RETURN_BOAT: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\npc\twnpc11\twnpc11.lua";
-const ISLAND: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\npc\twenemy06_1\twenemy06_1.lua";
-const CAVE: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao_son_dong\npc\twenemy06_2\twenemy06_2.lua";
-const CHEST: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\obj\twobj01.lua";
-const ENTER_CAVE: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao\trap\thanh_loa_dao_to_thanh_loa_dao_son_dong.lua";
-const EXIT_CAVE: &str = r"\script\luong_ho_khu\thien_vuong_bang\thanh_loa_dao_son_dong\trap\thanh_loa_dao_son_dong_to_thanh_loa_dao.lua";
-const ENTER_PALACE: &str = r"\script\luong_ho_khu\thien_vuong_bang\thien_vuong_bang\trap\thien_vuong_bang_to_tam_cung.lua";
-const EXIT_PALACE: &str = r"\script\luong_ho_khu\thien_vuong_bang\tam_cung\trap\tam_cung_to_thien_vuong_bang.lua";
+const NPC50: &str = r"\script\两湖区\天王帮\天王帮\npc\twnpc09\twnpc09.lua";
+const MASTER: &str = r"\script\两湖区\天王帮\寝宫\npc\twnpc10\twnpc10.lua";
+const WATER: &str = r"\script\两湖区\天王帮\洞庭湖底山洞2\npc\twenemy05\twenemy05.lua";
+const BOAT: &str = r"\script\两湖区\天王帮\天王帮\npc\天王帮_码头帮众对话.lua";
+const RETURN_BOAT: &str = r"\script\两湖区\天王帮\青螺岛\npc\twnpc11\twnpc11.lua";
+const ISLAND: &str = r"\script\两湖区\天王帮\青螺岛\npc\twenemy06_1\twenemy06_1.lua";
+const CAVE: &str = r"\script\两湖区\天王帮\青螺岛山洞\npc\twenemy06_2\twenemy06_2.lua";
+const CHEST: &str = r"\script\两湖区\天王帮\青螺岛\obj\twobj01.lua";
+const ENTER_CAVE: &str = r"\script\两湖区\天王帮\青螺岛\trap\青螺岛to青螺岛山洞.lua";
+const EXIT_CAVE: &str = r"\script\两湖区\天王帮\青螺岛山洞\trap\青螺岛山洞to青螺岛.lua";
+const ENTER_PALACE: &str = r"\script\两湖区\天王帮\天王帮\trap\天王帮to寝宫.lua";
+const EXIT_PALACE: &str = r"\script\两湖区\天王帮\寝宫\trap\寝宫to天王帮.lua";
 
 fn disciple(level: i32, step: i32) -> Walk {
     let root = data(&[

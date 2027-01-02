@@ -36,7 +36,7 @@ pub(crate) const FLAT_TEXT_LABEL: Color = Color::srgb_u8(188, 208, 194);
 pub(crate) const FLAT_TEXT_MAIN: Color = Color::srgb_u8(232, 244, 236);
 pub(crate) const FLAT_TEXT_MUTED: Color = Color::srgb_u8(144, 166, 152);
 
-const TAB_LABELS: [&str; 4] = ["Hồi", "Nhặt", "Đánh", "Khác"];
+const TAB_LABELS: [&str; 5] = ["Hồi", "Nhặt", "Đánh", "Khác", "D.Tẩu"];
 
 pub fn auto_is_bare_at(p: Vec2) -> bool {
     if p.x < 0.0 || p.y < 0.0 || p.x >= AUTO_PANEL_SIZE.x || p.y >= AUTO_PANEL_SIZE.y {
@@ -368,7 +368,7 @@ pub(crate) fn spawn_auto_panel(
                         .with_children(|c| {
                             c.spawn(BitmapText {
                                 align: Align::Center,
-                                ..BitmapText::label(TAB_LABELS[idx], 10.5, fg)
+                                ..BitmapText::label(TAB_LABELS[idx], 9.5, fg)
                             });
                         });
                 }
@@ -690,6 +690,96 @@ pub(crate) fn spawn_auto_panel(
                             page.spawn(BitmapText::label(a.last_notice.clone(), 9.5, FLAT_TEXT_GOLD).wrapped(body_w));
                         }
                     }
+                    AutoPlayTab::DaTau => {
+                        let dt_cfg = &a.config.datau;
+                        let dt = &p0.datau;
+                        section_header(page, "Auto Dã Tẩu", 0.0);
+                        compact_row(
+                            page,
+                            vec![
+                                ("Chạy", if dt_cfg.enabled { "Bật".into() } else { "Tắt".into() }, P0Btn::AutoDatauToggle, dt_cfg.enabled),
+                                ("", "Tới Dã Tẩu".into(), P0Btn::AutoDatauGoto, true),
+                            ],
+                        );
+                        row_item(
+                            page,
+                            "Tiền tối đa:",
+                            format!("{} vạn", dt_cfg.budget_van),
+                            P0Btn::AutoDatauCycleBudget,
+                            dt_cfg.budget_van > 0,
+                        );
+                        compact_row(
+                            page,
+                            vec![
+                                ("Về bãi", on_off(dt_cfg.fallback_train), P0Btn::AutoDatauToggleFallback, dt_cfg.fallback_train),
+                                ("", "Lưu bãi".into(), P0Btn::AutoDatauSaveFallback, dt_cfg.fallback_spot.is_some()),
+                            ],
+                        );
+                        let spot_txt = match dt_cfg.fallback_spot {
+                            Some((w, x, y)) => format!("Bãi dự phòng: map {w} ({}, {})", x / 256, y / 512),
+                            None => "Bãi dự phòng: chưa lưu (bấm Lưu bãi).".to_string(),
+                        };
+                        page.spawn(BitmapText::label(spot_txt, 9.0, FLAT_TEXT_MUTED).wrapped(body_w));
+                        row_item(
+                            page,
+                            "Tự hủy (mất chuỗi):",
+                            on_off(dt_cfg.auto_cancel),
+                            P0Btn::AutoDatauToggleAutoCancel,
+                            dt_cfg.auto_cancel,
+                        );
+
+                        section_header(page, "Ưu tiên 6 phần thưởng (bấm ↑)", 4.0);
+                        for (idx, rk) in dt_cfg.reward_priority.iter().enumerate() {
+                            row_item(
+                                page,
+                                &format!("{}. {}", idx + 1, rk.label()),
+                                if idx == 0 { "Cao nhất".into() } else { "Đẩy ↑".into() },
+                                P0Btn::AutoDatauMoveRewardUp(idx as u8),
+                                idx == 0,
+                            );
+                        }
+
+                        section_header(page, "Trạng thái hiện tại", 4.0);
+                        page.spawn(
+                            BitmapText::label(
+                                format!(
+                                    "Ngày: {}/{} · Chuỗi: {} · Hủy còn: {}",
+                                    dt.daily_done,
+                                    jx_auto::datau::DATAU_DAILY_LIMIT,
+                                    dt.streak,
+                                    dt.done,
+                                ),
+                                9.5,
+                                FLAT_TEXT_LABEL,
+                            )
+                            .wrapped(body_w),
+                        );
+                        let obj_txt = if dt.reward_ready {
+                            "Đã xong! Chờ chọn phần thưởng.".to_string()
+                        } else if dt.kind == 1 && !dt.task_summary.is_empty() {
+                            let price_note = if dt.shop_price > 0 {
+                                format!(" (~{}l)", dt.shop_price)
+                            } else {
+                                String::new()
+                            };
+                            format!("{}{price_note}", dt.task_summary)
+                        } else if dt.kind == 0 || dt.kind == 3 {
+                            "Chưa có nhiệm vụ đang chạy.".to_string()
+                        } else {
+                            format!("Đang làm nhiệm vụ loại {}.", dt.task_kind)
+                        };
+                        page.spawn(BitmapText::label(obj_txt, 9.5, FLAT_TEXT_GOLD).wrapped(body_w));
+                        if !dt.auto_status.is_empty() {
+                            page.spawn(
+                                BitmapText::label(
+                                    format!("Auto: {}", dt.auto_status),
+                                    9.5,
+                                    Color::srgb_u8(186, 232, 162),
+                                )
+                                .wrapped(body_w),
+                            );
+                        }
+                    }
                 }
                 page.spawn(
                     BitmapText::label("Mẹo: F2-F8/chuột phải để gán chiêu, [Z] bật/tắt ngoài thành.", 9.5, FLAT_TEXT_MUTED)
@@ -749,5 +839,6 @@ mod tests {
         assert_eq!(tab_bar_state(AutoPlayTab::Pick).active, 1);
         assert_eq!(tab_bar_state(AutoPlayTab::Fight).active, 2);
         assert_eq!(tab_bar_state(AutoPlayTab::Other).active, 3);
+        assert_eq!(tab_bar_state(AutoPlayTab::DaTau).active, 4);
     }
 }

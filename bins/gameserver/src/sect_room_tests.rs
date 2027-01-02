@@ -37,7 +37,7 @@ fn restored_active_sect_rooms_load_and_connect_both_ways() {
         let slot = slots[0];
         assert!(matches!(slot.state, WorldState::Loaded { .. }), "map {id}: {:?}", slot.state);
         if let Some(folder) = manifest["maps"][id.to_string()].as_str() {
-            assert_eq!(slot.folder.replace('\\', "/"), jx_data::ten_file::to_new(folder));
+            assert_eq!(slot.folder.replace('\\', "/"), folder);
         }
         let map = load_map(&root, slot).unwrap();
         assert!(!map.real_regions.is_empty(), "map {id} không có vùng thực");
@@ -51,20 +51,20 @@ fn restored_active_sect_rooms_load_and_connect_both_ways() {
         stats: CharacterStats::new_wood(&tables),
     };
     for (parent, room, area, faction, name) in [
-        (103, 107, "trung_nguyen_bac_khu", "thieu_lam_phai", "de_tu_phong_1"),
-        (103, 108, "trung_nguyen_bac_khu", "thieu_lam_phai", "de_tu_phong_2"),
-        (154, 156, "tay_nam_nam_khu", "thuy_yen_mon", "de_tu_phong_1"),
-        (154, 157, "tay_nam_nam_khu", "thuy_yen_mon", "de_tu_phong_2"),
+        (103, 107, "中原北区", "少林派", "弟子房1"),
+        (103, 108, "中原北区", "少林派", "弟子房2"),
+        (154, 156, "西南南区", "翠烟门", "弟子房1"),
+        (154, 157, "西南南区", "翠烟门", "弟子房2"),
     ] {
         for (from, to, folder, stem) in [
-            (parent, room, faction, format!("{faction}_to_{name}")),
-            (room, parent, name, format!("{name}_to_{faction}")),
+            (parent, room, faction, format!("{faction}to{name}")),
+            (room, parent, name, format!("{name}to{faction}")),
         ] {
             let script = format!("script/{area}/{faction}/{folder}/trap/{stem}.lua");
             let text = root.read_text(&script).expect(&script);
             assert_eq!(parse_newworld_target(&text), Some(to), "{script}");
             let vpath = format!("\\{}", script.replace('/', "\\"));
-            let trap = jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath)));
+            let trap = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
             let (&(gx, gy), _) = maps[&from].traps.iter().find(|(_, tid)| **tid == trap)
                 .unwrap_or_else(|| panic!("map {from} thiếu trap {script}"));
             player.world = from;

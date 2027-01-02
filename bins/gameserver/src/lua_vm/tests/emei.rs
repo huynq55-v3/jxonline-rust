@@ -184,7 +184,7 @@ SkillId\tIsAura\tSkillStyle\tLvlSetScript\tLvlSetting1\tLvlData1\tLvlSetting2\tL
 #[cfg_attr(no_server_data, ignore = "cần data/server")]
 fn emei_join_grants_only_entry_skills_at_any_level() {
     let root = server_data().expect("cần data/server");
-    let script = r"\script\global\cac_phai_tiep_dan_de_tu\nga_my_tiep_dan_de_tu.lua";
+    let script = r"\script\global\各派接引弟子\峨嵋接引弟子.lua";
     let source = root.read(script).expect("cần script tiếp dẫn Nga My");
     let text = String::from_utf8(source).expect("script UTF-8");
     let patched = if text.contains("add_em(10)") && !text.contains("add_em(GetLevel())") {
@@ -194,7 +194,7 @@ fn emei_join_grants_only_entry_skills_at_any_level() {
         text.replace("add_em(GetLevel())", "add_em(10)")
     };
     let dir = std::env::temp_dir().join(format!("jx-emei-join-{}", std::process::id()));
-    let path = dir.join("script/global/cac_phai_tiep_dan_de_tu/nga_my_tiep_dan_de_tu.lua");
+    let path = dir.join("script/global/各派接引弟子/峨嵋接引弟子.lua");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, patched).unwrap();
     let overlay = DataRoot::open_layers(vec![

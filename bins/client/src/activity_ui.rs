@@ -42,8 +42,8 @@ const PANEL_SPR: &str = r"\Spr\Ui3\vltk_vi\ktc_panel.spr";
 const TAB_SPR: &str = r"\Spr\Ui3\vltk_vi\ktc_tab.spr";
 const CLOSE_SPR: &str = r"\Spr\Ui3\vltk_vi\rank_close.spr";
 const BTN_SPR: &str = r"\Spr\Ui3\vltk_vi\quest_btn.spr";
-const EQUIP_MALE_SPR: &str = r"\spr\ui3\trang_thai_du_trang_bi\khan_doi_phuong_trang_bi-nam.spr";
-const EQUIP_FEMALE_SPR: &str = r"\spr\ui3\trang_thai_du_trang_bi\khan_doi_phuong_trang_bi-nu.spr";
+const EQUIP_MALE_SPR: &str = r"\spr\ui3\状态与装备\看对方装备－男.spr";
+const EQUIP_FEMALE_SPR: &str = r"\spr\ui3\状态与装备\看对方装备－女.spr";
 
 const BTN_W: f32 = 28.0;
 const BTN_H: f32 = 26.0;
@@ -88,7 +88,7 @@ const HD_BLACK: Color = Color::srgb_u8(6, 6, 5);
 const TAB_LABELS: [&str; 3] = ["Lịch trình hoạt động", "Tra cứu", "Ngũ hành"];
 const TAB_WIDTHS: [f32; 3] = [146.0, 104.0, 104.0];
 
-// Vị trí 10 ô trang bị khớp `data/client/ui/ui3/khan_doi_phuong_ngoan_gia_trang_bi.ini`
+// Vị trí 10 ô trang bị khớp `data/client/ui/ui3/看对方玩家装备.ini`
 // theo thứ tự slot server `0..10` (trừ `PAPERDOLL_CROP_Y = 104.0`).
 const PAPERDOLL_W: f32 = 205.0;
 const PAPERDOLL_H: f32 = 290.0;

@@ -94,7 +94,7 @@ impl MapView {
     }
 }
 
-/// `MapList.ini`: `53=luong_ho_khu\ba_lang_huyen` -> `maps/luong_ho_khu/ba_lang_huyen`
+/// `MapList.ini`: `53=两湖区\巴陵县` -> `maps/两湖区/巴陵县`
 pub fn map_dir(files: &Files, world: i32) -> Option<PathBuf> {
     let text = files.text("settings/MapList.ini")?;
     let want = format!("{world}=");
@@ -103,12 +103,11 @@ pub fn map_dir(files: &Files, world: i32) -> Option<PathBuf> {
     let rel_low = rel.to_ascii_lowercase();
     let dir_low = files.root.join("maps").join(&rel_low);
     let dir = files.root.join("maps").join(&rel);
-    let dir_new = files.root.join("maps").join(jx_data::ten_file::to_new(&rel_low).as_ref());
-    if let Some(on_disk) = [&dir_new, &dir_low, &dir].into_iter().find(|d| d.is_dir()) {
+    if let Some(on_disk) = [&dir_low, &dir].into_iter().find(|d| d.is_dir()) {
         return Some(on_disk.clone());
     }
-    if files.has_map_dir(&dir_new) {
-        return Some(dir_new);
+    if files.has_map_dir(&dir_low) {
+        return Some(dir_low);
     }
     (files.pak_count() > 0).then_some(dir_low)
 }
@@ -854,7 +853,7 @@ fn joints_close(u: (i32, i32), v: (i32, i32)) -> bool {
 /// split one continuous piecewise-linear wall across several slices meeting at convex
 /// or concave corners. Extrapolating a single slice's slope past its `[a.0, b.0]`
 /// interval across a convex V-corner reverses front/back classification for trees,
-/// props, NPCs, and players standing beside the adjacent wall (e.g. `phu_dung_thu\1.spr`
+/// props, NPCs, and players standing beside the adjacent wall (e.g. `芙蓉树\1.spr`
 /// beside `house072\1.spr f=10`, which previously pushed `f=10` in front of both the
 /// tree and `Đệ tử Cái Bang`). Walking connected segments and clamping at the
 /// outermost polyline endpoints matches original JX1's `KIpotBranch` partitioning.
@@ -1388,10 +1387,10 @@ mod animation_tests {
         };
         // Variant/directional atlases must stay static on their map-selected frame.
         for rel in [
-            r"du_hy_tu_nguyen\my_thuat_do_to\thanh_thi\thong_dung\that_ngoai\dao_lo\road002.spr",
-            r"du_hy_tu_nguyen\my_thuat_do_to\thanh_thi\thong_dung\that_ngoai\bai_phuong\building013\tga(fz)\b013_v2_top.spr",
-            r"du_hy_tu_nguyen\my_thuat_do_to\da_ngoai\hoa_hoa_thao_thao\grass_1025_04.spr",
-            r"du_hy_tu_nguyen\my_thuat_do_to\da_ngoai\thu_moc\trung_thu.spr",
+            r"游戏资源\美术图素\城市\通用\室外\道路\road002.spr",
+            r"游戏资源\美术图素\城市\通用\室外\牌坊\building013\tga(fz)\b013_v2_top.spr",
+            r"游戏资源\美术图素\野外\花花草草\grass_1025_04.spr",
+            r"游戏资源\美术图素\野外\树木\中树.spr",
         ] {
             if let Some(s) = spr(rel) {
                 assert!(!is_loop_anim(&s), "variant atlas must be static: {rel}");
@@ -1399,10 +1398,10 @@ mod animation_tests {
         }
         // Genuine loop animations stay animated.
         for rel in [
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\thuy_ba\thuy_ba_00.spr",
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\hoa\cau_hoa.spr",
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\dung_nham\doc_yen.spr",
-            r"du_hy_tu_nguyen\dia_do_dong_hoa\thanh_thi_thon_tran\city-moc004_004.spr",
+            r"游戏资源\地图动画\水波\水波_00.spr",
+            r"游戏资源\地图动画\火\篝火.spr",
+            r"游戏资源\地图动画\熔岩\毒烟.spr",
+            r"游戏资源\地图动画\城市村镇\city-moc004_004.spr",
         ] {
             if let Some(s) = spr(rel) {
                 assert!(is_loop_anim(&s), "loop animation must animate: {rel}");
@@ -1465,7 +1464,7 @@ mod animation_tests {
     fn line_wall_depth_sorts_behind_overlapping_front_prop() {
         // Exact Ba Lang Huyen grocery coordinates:
         // house067_2\3.spr f=2: op1=(51127, 101254) -> op2=(51340, 101458), bbox=(51127, 50364, 51340, 50730), base_foot=50678.0
-        // dung.spr f=5: op1=(51083, 101328), bbox=(51083, 50567, 51189, 50665), foot=50664.0 (strictly in front of line)
+        // 桶.spr f=5: op1=(51083, 101328), bbox=(51083, 50567, 51189, 50665), foot=50664.0 (strictly in front of line)
         let barrel = SortCandidate {
             entity: None,
             is_line: false,
@@ -1647,7 +1646,7 @@ mod animation_tests {
             }
         };
 
-        // 1. Ba Lang Huyen Yamen gate left wing (`house092\a.spr` f=4) vs stone lion (`thach_su_dai_huu.spr` f=0,1).
+        // 1. Ba Lang Huyen Yamen gate left wing (`house092\a.spr` f=4) vs stone lion (`石狮大右.spr` f=0,1).
         let left_wing = mk_line((52175, 101369), (52453, 101625), (52175, 50463, 52453, 50813), 50748.5);
         let lion_f0 = mk_line((52146, 101395), (52185, 101433), (52146, 50614, 52185, 50717), 50707.0);
         let lion_f1 = mk_line((52185, 101433), (52233, 101385), (52185, 50614, 52233, 50717), 50704.5);
@@ -1674,7 +1673,7 @@ mod animation_tests {
             lion_f1.foot
         );
 
-        // 2. Right wing (`house092\a.spr` f=5) vs back white wall (`bach_tuong\135.spr` f=2) and front tree.
+        // 2. Right wing (`house092\a.spr` f=5) vs back white wall (`白墙\135.spr` f=2) and front tree.
         let right_wing = mk_line((52453, 101625), (52739, 101365), (52453, 50463, 52739, 50813), 50747.5);
         let back_wall = mk_line((52452, 101562), (52493, 101603), (52452, 50668, 52493, 50802), 50791.2);
         let front_tree = mk_point((52568, 101595), (52498, 50615, 52652, 50807), 50797.5);
@@ -1831,7 +1830,7 @@ mod animation_tests {
         let furong = view.region_bios[&(99, 97)]
             .iter()
             .find(|b| !b.is_line && b.op1 == (50929, 99998))
-            .expect("phu_dung_thu\\1.spr");
+            .expect("芙蓉树\\1.spr");
         let f11 = view.region_bios[&(100, 97)]
             .iter()
             .find(|b| b.op1 == (51318, 99802) && b.op2 == (51552, 99580))
@@ -1841,7 +1840,7 @@ mod animation_tests {
         assert!(view.entity_depth(51371.0, 99857.0) > depth(f11.cur_foot), "Chủ Tửu Lâu must draw in front of Tửu Lâu f=11");
         assert!(view.entity_depth(51520.0, 99630.0) > depth(f11.cur_foot), "Player on upper-right step must draw in front of Tửu Lâu f=11");
 
-        // Case 2 (Tạp Hóa #166): house067_2\3.spr f=2 (100,98) behind dung.spr (99,98)
+        // Case 2 (Tạp Hóa #166): house067_2\3.spr f=2 (100,98) behind 桶.spr (99,98)
         let grocery_f2 = view.region_bios[&(100, 98)]
             .iter()
             .find(|b| b.op1 == (51127, 101254) && b.op2 == (51340, 101458))
@@ -1849,10 +1848,10 @@ mod animation_tests {
         let barrel = view.region_bios[&(99, 98)]
             .iter()
             .find(|b| !b.is_line && b.op1 == (51083, 101328))
-            .expect("dung.spr");
+            .expect("桶.spr");
         assert!(grocery_f2.cur_foot < barrel.cur_foot, "grocery wall ({}) must draw behind barrel ({})", grocery_f2.cur_foot, barrel.cur_foot);
 
-        // Case 3 (Cổng Nha Môn #589): house092\a.spr f=4 (102,98) behind thach_su_dai_huu.spr (101,98)
+        // Case 3 (Cổng Nha Môn #589): house092\a.spr f=4 (102,98) behind 石狮大右.spr (101,98)
         let yamen_f4 = view.region_bios[&(102, 98)]
             .iter()
             .find(|b| b.op1 == (52175, 101369) && b.op2 == (52453, 101625))
@@ -1860,7 +1859,7 @@ mod animation_tests {
         let lion = view.region_bios[&(101, 98)]
             .iter()
             .find(|b| b.is_line && b.op1 == (52185, 101433) && b.op2 == (52233, 101385))
-            .expect("thach_su_dai_huu.spr f=1");
+            .expect("石狮大右.spr f=1");
         assert!(yamen_f4.cur_foot < lion.cur_foot, "Yamen gate ({}) must draw behind stone lion ({})", yamen_f4.cur_foot, lion.cur_foot);
     }
 

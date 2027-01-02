@@ -70,7 +70,7 @@ impl SkillBtn {
             SkillBtn::Fight => b(r"\Spr\Ui3\vltk_vi\skills_tab_fight.spr", (7.0, 42.0, 95.0, 14.0), 1, 0, None),
             SkillBtn::Page(0) => b(r"\Spr\Ui3\vltk_vi\skills_page_1.spr", (page_l, page_t + 258.0, 36.0, 20.0), 1, 0, None),
             SkillBtn::Page(_) => b(r"\Spr\Ui3\vltk_vi\skills_page_2.spr", (page_l + 37.0, page_t + 258.0, 31.0, 16.0), 1, 0, None),
-            SkillBtn::Close => b(r"\spr\Ui3\ky_nang\ky_nang-quan_be.spr", (53.0, 342.0, 97.0, 29.0), 0, 1, Some(2)),
+            SkillBtn::Close => b(r"\spr\Ui3\技能\技能－关闭.spr", (53.0, 342.0, 97.0, 29.0), 0, 1, Some(2)),
         }
     }
 }

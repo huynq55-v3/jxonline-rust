@@ -5,21 +5,21 @@
 
 use super::*;
 
-const RECRUITER: &str = r"\script\global\cac_phai_tiep_dan_de_tu\thien_nhan_tiep_dan_de_tu.lua";
+const RECRUITER: &str = r"\script\global\各派接引弟子\天忍接引弟子.lua";
 const SKILLS_TABLE: &str = r"\script\global\skills_table.lua";
-const TRNPC02: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_noi_3\npc\trnpc02\trnpc02.lua";
-const TRNPC03: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\npc\trnpc03\trnpc03.lua";
-const TRNPC04: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\npc\trnpc04\trnpc04.lua";
-const TROBJ05: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\obj\trobj05\trobj05.lua";
-const TROBJ06: &str = r"\script\trung_nguyen_bac_khu\thien_nhan_giao\thien_nhan_giao_that_ngoai\obj\trobj06\trobj06.lua";
+const TRNPC02: &str = r"\script\中原北区\天忍教\天忍教室内3\npc\trnpc02\trnpc02.lua";
+const TRNPC03: &str = r"\script\中原北区\天忍教\天忍教室外\npc\trnpc03\trnpc03.lua";
+const TRNPC04: &str = r"\script\中原北区\天忍教\天忍教室外\npc\trnpc04\trnpc04.lua";
+const TROBJ05: &str = r"\script\中原北区\天忍教\天忍教室外\obj\trobj05\trobj05.lua";
+const TROBJ06: &str = r"\script\中原北区\天忍教\天忍教室外\obj\trobj06\trobj06.lua";
 const TRENEMY02: [&str; 7] = [
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_1\trenemy02_1.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_2\trenemy02_2.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_3\trenemy02_3.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_4\trenemy02_4.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_5\trenemy02_5.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_6\trenemy02_6.lua",
-    r"\script\trung_nguyen_bac_khu\thien_nhan_giao\that_sat_dong_me_cung\npc\trenemy02_7\trenemy02_7.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_1\trenemy02_1.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_2\trenemy02_2.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_3\trenemy02_3.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_4\trenemy02_4.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_5\trenemy02_5.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_6\trenemy02_6.lua",
+    r"\script\中原北区\天忍教\七杀洞迷宫\npc\trenemy02_7\trenemy02_7.lua",
 ];
 
 fn fire_player(tables: &PlayerTables, level: i32, world: i32) -> ScriptPlayerView {

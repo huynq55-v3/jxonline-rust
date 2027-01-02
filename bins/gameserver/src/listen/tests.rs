@@ -183,8 +183,11 @@ fail admin_card_denied
     assert_eq!((stats().level, stats().skill_points, stats().attr_points), (200, 199, 995));
     open_page(8);
     let down = run("choose 0");
-    // Skill 710 is post-SHXT (120); verify level-down resets 9x skill 339 instead.
-    assert!(down.contains("level=60 ") && down.contains("skill 339 0 20"), "{down}");
+    // KSkillList::ClearSkillLevel preserves IsExpSkill (9x proficiency like 339) and resets normal skills (351).
+    assert!(
+        down.contains("level=60 ") && down.contains("skill 339 20 20") && down.contains("skill 351 0 20"),
+        "{down}"
+    );
     open_page(8);
     run("choose 9");
     assert_eq!(stats().level, 61);
@@ -1961,28 +1964,28 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
     };
     let board1 = objs
         .iter()
-        .find(|o| o.world == 53 && o.script.contains("ba_lang_huyen-cao_thi_bai_1.lua"))
-        .expect("map 53 phải có vật thể cáo thị ba_lang_huyen-cao_thi_bai_1.lua")
+        .find(|o| o.world == 53 && o.script.contains("巴陵县-告示牌1.lua"))
+        .expect("map 53 phải có vật thể cáo thị 巴陵县-告示牌1.lua")
         .clone();
     let board2 = objs
         .iter()
-        .find(|o| o.world == 53 && o.script.contains("ba_lang_huyen-cao_thi_bai_2.lua"))
-        .expect("map 53 phải có vật thể cáo thị ba_lang_huyen-cao_thi_bai_2.lua")
+        .find(|o| o.world == 53 && o.script.contains("巴陵县-告示牌2.lua"))
+        .expect("map 53 phải có vật thể cáo thị 巴陵县-告示牌2.lua")
         .clone();
     world.map_objs = objs;
 
     let mut next_id = world.map_objs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
     let extra_cases = [
         (
-            r"\script\luong_ho_khu\nam_nhac_tran\obj\nam_nhac_tran-cao_thi_bai_1.lua",
+            r"\script\两湖区\南岳镇\obj\南岳镇-告示牌1.lua",
             "ladder_open 4 15",
         ),
         (
-            r"\script\tay_nam_bac_khu\duong_mon\duong_mon\obj\tay_nam_bac_khu-duong_mon-cao_thi_bai_5.lua",
+            r"\script\西南北区\唐门\唐门\obj\西南北区-唐门-告示牌5.lua",
             "ladder_open 7 18",
         ),
         (
-            r"\script\tay_nam_bac_khu\giang_tan_thon\dia_do_obj\tay_nam_bac_khu-giang_tan_thon-cao_thi_bai_4.lua",
+            r"\script\西南北区\江津村\地图obj\西南北区-江津村-告示牌4.lua",
             "ladder_open 2 3 7 9 18 20",
         ),
     ];
@@ -2016,7 +2019,7 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
     assert!(
         board2_resp.lines().next() == Some("ladder_open 2 3 6 17")
             && board2_resp.ends_with("dlg_close\nok useobj\n"),
-        "unexpected response for ba_lang_huyen-cao_thi_bai_2.lua:\n{board2_resp}"
+        "unexpected response for 巴陵县-告示牌2.lua:\n{board2_resp}"
     );
     for (id, expected, script) in extra_objs {
         let resp = ask(&format!("useobj {id}"));
@@ -2038,7 +2041,7 @@ fn useobj_original_showladder_signboards_emit_expected_boards() {
         board1_resp.contains("dlg_text Nha môn thông cáo\n")
             && board1_resp.contains("dlg_end\n")
             && board1_resp.ends_with("ok useobj\n"),
-        "unexpected response for ba_lang_huyen-cao_thi_bai_1.lua:\n{board1_resp}"
+        "unexpected response for 巴陵县-告示牌1.lua:\n{board1_resp}"
     );
 
     let mut boards = vec![Vec::new(); LADDER_COUNT];
@@ -2111,7 +2114,7 @@ fn free_warp_is_disabled_and_shenxingfu_works_via_admin_card() {
         .expect("Thần Hành Phù (6, 1, 1266) must exist in 004/magicscript.txt");
     assert_eq!(item.genre, ITEM_GENRE_MAGIC);
     assert_eq!((item.detail, item.particular), (1, 1266));
-    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal.spr");
+    assert_eq!(item.icon.to_ascii_lowercase(), r"\spr\item\special\obj_townportal_l.spr");
 
     // Verify shenxingfu.lua loads and opens main dialog in Lua VM for a level 10 player.
     let mut pv = crate::lua_vm::ScriptPlayerView {
@@ -3814,6 +3817,150 @@ fn datau_all_6_quest_types_cancel_and_link_completion() {
     }
     let award_out = call_lua("PayPlayerLinkAward", vec![]);
     assert!(!award_out.added_items.is_empty() || !award_out.messages.is_empty(), "PayPlayerLinkAward should grant milestone reward");
+}
+
+#[test]
+#[cfg_attr(no_server_data, ignore = "cần data/server")]
+fn datau_task_protocol_syncs_all_6_types() {
+    let Some(world) = world_with_role("acc") else { return };
+    let parse_task_line = |out: &str| -> Vec<String> {
+        out.lines()
+            .find_map(|l| l.strip_prefix("datau_task "))
+            .expect("must emit datau_task line")
+            .split('|')
+            .map(str::to_string)
+            .collect()
+    };
+    let emit_for = |setup: &dyn Fn(&mut Role)| -> Vec<String> {
+        let mut out = String::new();
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.stats.bag.clear();
+        role.stats.tasks.clear();
+        setup(role);
+        super::commands::emit_datau_lines(
+            role,
+            false,
+            &world.modules,
+            Some(&world.root),
+            &world.player_tables,
+            &world.item_catalog,
+            &mut out,
+        );
+        assert!(out.contains("datau "), "must retain legacy datau line: {out}");
+        parse_task_line(&out)
+    };
+
+    // Inactive (course = 0)
+    let f0 = emit_for(&|_| {});
+    assert_eq!(f0.len(), 17);
+    assert_eq!(f0[0], "0");
+
+    // Type 1: buygoods (row 2 -> Thanh Phong Kiếm (Kim), Tương Dương 78)
+    let f1 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 1);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f1[0], "1");
+    assert_eq!(f1[1], "2");
+    assert_eq!(f1[4], "1"); // need
+    assert_eq!(f1[5], "78"); // Tương Dương
+    assert_eq!((f1[6].as_str(), f1[7].as_str(), f1[8].as_str()), ("0", "0", "0"));
+    assert_eq!((f1[9].as_str(), f1[10].as_str()), ("3", "0"));
+    assert_eq!(f1[15], "0"); // not in bag yet
+    assert!(f1[16].contains("Mua "), "type 1 summary: {}", f1[16]);
+
+    // Type 1 ready once matching item is in bag
+    let f1_ready = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 1);
+        role.stats.tasks.insert(1030, 2);
+        let mut sword = world
+            .item_catalog
+            .make_lua_item(0, 0, 0, 3, 0, 880_001)
+            .expect("sword");
+        sword.level = 3;
+        sword.series = 0;
+        role.stats.add_to_bag(sword).unwrap();
+    });
+    assert_eq!((f1_ready[3].as_str(), f1_ready[15].as_str()), ("1", "1"));
+
+    // Type 2: findgoods (row 2 -> Giới Chỉ (Kim), 0/3/0)
+    let f2 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 2);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f2[0], "2");
+    assert_eq!((f2[6].as_str(), f2[7].as_str(), f2[8].as_str()), ("0", "3", "0"));
+    assert_eq!(f2[10], "0");
+    assert!(f2[16].contains("Tìm vật phẩm:"), "type 2 summary: {}", f2[16]);
+
+    // Type 3: showgoods (row 2 -> attr 85 tăng sinh lực 1..=50)
+    let f3 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 3);
+        role.stats.tasks.insert(1030, 2);
+    });
+    assert_eq!(f3[0], "3");
+    assert_eq!((f3[11].as_str(), f3[12].as_str(), f3[13].as_str()), ("85", "1", "50"));
+    assert_eq!(f3[15], "0");
+    assert!(f3[16].contains("Cho xem:"), "type 3 summary: {}", f3[16]);
+
+    // Type 3 ready with matching magic line
+    let f3_ready = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 3);
+        role.stats.tasks.insert(1030, 2);
+        let mut eq = world.item_catalog.make_lua_item(0, 0, 0, 3, 0, 880_002).unwrap();
+        eq.magic.push(crate::item::MagicLine { attr_id: 85, val: 20, param3: 0 });
+        role.stats.add_to_bag(eq).unwrap();
+    });
+    assert_eq!((f3_ready[3].as_str(), f3_ready[15].as_str()), ("1", "1"));
+
+    // Type 4: findmaps (map 193, 2/5 -> active; 5/5 -> ready)
+    let f4 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 4);
+        role.stats.tasks.insert(1030, 2);
+        role.stats.tasks.insert(1031, 193);
+        role.stats.tasks.insert(1032, (5 << 8) | 1);
+        role.stats.tasks.insert(1025, 2);
+    });
+    assert_eq!(f4[0], "4");
+    assert_eq!((f4[3].as_str(), f4[4].as_str(), f4[5].as_str()), ("2", "5", "193"));
+    assert_eq!(f4[15], "0");
+    assert!(f4[16].contains("Địa Đồ Chí"), "type 4 summary: {}", f4[16]);
+
+    // Type 5: upground (row 2 -> NumericType=2 EXP, NumericValue=5000)
+    let f5 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 5);
+        role.stats.tasks.insert(1030, 2);
+        role.stats.level = 10;
+        role.stats.exp = 2000;
+        role.stats.tasks.insert(1033, 10);
+        role.stats.tasks.insert(1034, 500);
+        role.stats.tasks.insert(2574, 0);
+    });
+    assert_eq!(f5[0], "5");
+    assert_eq!(f5[11], "2"); // NumericType = EXP
+    assert_eq!((f5[3].as_str(), f5[4].as_str()), ("1500", "5000"));
+    assert_eq!(f5[15], "0");
+    assert!(f5[16].contains("Kinh nghiệm"), "type 5 summary: {}", f5[16]);
+
+    // Type 6: worldmaps (row 3 -> TaskID 6002, 5 shards, 3 collected)
+    let f6 = emit_for(&|role| {
+        role.stats.tasks.insert(1028, 1);
+        role.stats.tasks.insert(1021, 6);
+        role.stats.tasks.insert(1030, 3);
+        role.stats.tasks.insert(1027, 3);
+    });
+    assert_eq!(f6[0], "6");
+    assert_eq!((f6[3].as_str(), f6[4].as_str()), ("3", "5"));
+    assert_eq!(f6[15], "0");
+    assert!(f6[16].contains("Mảnh SHXT"), "type 6 summary: {}", f6[16]);
 }
 
 #[test]
@@ -7748,19 +7895,19 @@ fn find_safe_quest_tp_landing_never_jumps_across_wall_to_wider_room() {
 #[test]
 fn wudang_quest_obj_names_override_reused_data_ids() {
     let chests = [
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj01.lua", "Bảo rương 1"),
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj02.lua", "Bảo rương 2"),
-        (r"\script\trung_nguyen_nam_khu\vo_dang_phai\vo_dang_phai\obj\wdobj03.lua", "Bảo rương 3"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj01.lua", "Bảo rương 1"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj02.lua", "Bảo rương 2"),
+        (r"\script\中原南区\武当派\武当派\obj\wdobj03.lua", "Bảo rương 3"),
     ];
     for (script, expected) in chests {
         assert_eq!(crate::listen::world_data::wudang_quest_obj_name(script), Some(expected));
     }
     let herbs = [
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj04.lua", "Đương Quy"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj05.lua", "Hợp Hoan"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj06.lua", "Huyền Sâm"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj07.lua", "Phòng Kỷ"),
-        (r"\script\trung_nguyen_nam_khu\phuc_nguu_son\phuc_nguu_son_dong\obj\wdobj08.lua", "Chu Sa"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj04.lua", "Đương Quy"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj05.lua", "Hợp Hoan"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj06.lua", "Huyền Sâm"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj07.lua", "Phòng Kỷ"),
+        (r"\script\中原南区\伏牛山\伏牛山东\obj\wdobj08.lua", "Chu Sa"),
     ];
     for (script, expected) in herbs {
         assert_eq!(crate::listen::world_data::wudang_quest_obj_name(script), Some(expected));
@@ -7802,7 +7949,7 @@ fn quest_tp_safe_landing_clears_walls_at_wudang_fumu_and_jiguan_cave() {
             193 * 512 + 256,
             "Võ Đang Sơn -> Phụ Mẫu Điện",
             true, // expect lgx > 1620 (courtyard)
-            "maps/trung_nguyen_nam_khu/vo_dang_phai/vo_dang_phai",
+            "maps/中原南区/武当派/武当派",
         ),
         (
             90,
@@ -7810,7 +7957,7 @@ fn quest_tp_safe_landing_clears_walls_at_wudang_fumu_and_jiguan_cave() {
             199 * 512 + 256,
             "Phục Ngưu Sơn Đông -> Kê Quán động",
             false, // expect lgx < 1620 (playable path)
-            "maps/trung_nguyen_nam_khu/phuc_nguu_son/phuc_nguu_son_dong",
+            "maps/中原南区/伏牛山/伏牛山东",
         ),
     ];
     let client_data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
@@ -7899,7 +8046,7 @@ fn quest_tp_wudang_lv60_blacksmith_yamen_and_three_chests_exact_landing() {
                 continue;
             }
             let vpath = format!("\\{}", rel.trim_start_matches('/').replace('/', "\\"));
-            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&jx_data::ten_file::to_original(&vpath)));
+            let id = jx_pak::file_name_to_id(&jx_data::encode_gbk(&vpath));
             trap_scripts.entry(id).or_insert(vpath);
         }
         (world.revive_positions, world.default_revive) = load_revive_positions(&root);

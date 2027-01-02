@@ -1507,21 +1507,21 @@ mod tests {
         }
         let files = crate::files::Files::scan(&root);
         let want: [(&str, u16, u16, usize); 15] = [
-            (r"\spr\ui3\dao_cu\daojumianban.spr", 214, 474, 1),
-            (r"\Spr\Ui3\dao_cu\name.spr", 202, 30, 1),
-            (r"\spr\ui3\dao_cu\yingliangtubiao.spr", 18, 18, 1),
+            (r"\spr\ui3\道具\daojumianban.spr", 214, 474, 1),
+            (r"\Spr\Ui3\道具\name.spr", 202, 30, 1),
+            (r"\spr\ui3\道具\yingliangtubiao.spr", 18, 18, 1),
             (r"\spr\item\tongqian.spr", 24, 24, 1),
             (r"\Spr\Ui3\vltk_vi\bag_getmoney.spr", 64, 28, 3),
             (r"\Spr\Ui3\vltk_vi\bag_equip.spr", 72, 28, 3),
             (r"\Spr\Ui3\vltk_vi\bag_close.spr", 65, 28, 3),
-            (r"\spr\Ui3\dao_cu\dao_cu-bai_than_quang_cao.spr", 64, 20, 3),
-            (r"\spr\Ui3\dao_cu\dao_cu-bai_than_tieu_gia.spr", 64, 20, 3),
-            (r"\spr\Ui3\dao_cu\dao_cu-bai_than_khai_quan.spr", 64, 20, 2),
+            (r"\spr\Ui3\道具\道具－摆摊广告.spr", 64, 20, 3),
+            (r"\spr\Ui3\道具\道具－摆摊标价.spr", 64, 20, 3),
+            (r"\spr\Ui3\道具\道具－摆摊开关.spr", 64, 20, 2),
             (r"\Spr\thuoctinh\f3nam.spr", 428, 430, 1),
             (r"\Spr\thuoctinh\f3nu.spr", 428, 430, 1),
             (r"\Spr\Ui3\vltk_vi\status_item.spr", 207, 29, 3),
-            (r"\spr\Ui3\trang_thai_du_trang_bi\trang_bi_hoa_thuoc_tinh-quan_be.spr", 207, 29, 3),
-            (r"\Spr\Ui3\trang_thai_du_trang_bi\trang_thai_gia_diem_nut_cai.spr", 14, 14, 3),
+            (r"\spr\Ui3\状态与装备\装备和属性－关闭.spr", 207, 29, 3),
+            (r"\Spr\Ui3\状态与装备\状态加点按钮改.spr", 14, 14, 3),
         ];
         for (path, w, h, frames) in want {
             let spr = files.spr(path).unwrap_or_else(|| panic!("{path} is missing"));

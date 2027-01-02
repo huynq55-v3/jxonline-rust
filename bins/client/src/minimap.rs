@@ -341,73 +341,73 @@ fn load_map_jpg(
 }
 
 pub fn display_map_name_str(raw: &str) -> String {
-    match jx_data::ten_file::to_new(raw).as_ref() {
+    match raw {
         "" => "Giang Hồ".to_string(),
-        "ba_lang_huyen" => "Ba Lăng Huyện".to_string(),
-        "nam_nhac_tran" => "Nam Nhạc Trấn".to_string(),
-        "dao_hoa_nguyen" => "Đào Hoa Nguyên".to_string(),
-        "dao_huong_thon" => "Đạo Hương Thôn".to_string(),
-        "giang_tan_thon" => "Giang Tân Thôn".to_string(),
-        "vinh_lac_tran" => "Vĩnh Lạc Trấn".to_string(),
-        "chu_tien_tran" => "Chu Tiên Trấn".to_string(),
-        "long_tuyen_thon" => "Long Tuyền Thôn".to_string(),
-        "la_tieu_son" => "La Tiêu Sơn".to_string(),
-        "nhan_dang_son" => "Nhạn Đãng Sơn".to_string(),
-        "vu_di_son" => "Vũ Di Sơn".to_string(),
-        "ngoc_hoa_dong_me_cung" => "Ngọc Hoa Động".to_string(),
-        "nghiet_long_dong_me_cung" => "Nghiệt Long Động".to_string(),
-        "thanh_thanh_son" => "Thanh Thành Sơn".to_string(),
-        "mong_canh" => "Tẩy Tủy Đảo".to_string(),
-        "duong_chau" => "Dương Châu".to_string(),
-        "tuong_duong" => "Tương Dương".to_string(),
+        "巴陵县" => "Ba Lăng Huyện".to_string(),
+        "南岳镇" => "Nam Nhạc Trấn".to_string(),
+        "桃花源" => "Đào Hoa Nguyên".to_string(),
+        "稻香村" => "Đạo Hương Thôn".to_string(),
+        "江津村" => "Giang Tân Thôn".to_string(),
+        "永乐镇" => "Vĩnh Lạc Trấn".to_string(),
+        "朱仙镇" => "Chu Tiên Trấn".to_string(),
+        "龙泉村" => "Long Tuyền Thôn".to_string(),
+        "罗霄山" => "La Tiêu Sơn".to_string(),
+        "雁荡山" => "Nhạn Đãng Sơn".to_string(),
+        "武夷山" => "Vũ Di Sơn".to_string(),
+        "玉华洞迷宫" => "Ngọc Hoa Động".to_string(),
+        "孽龙洞迷宫" => "Nghiệt Long Động".to_string(),
+        "青城山" => "Thanh Thành Sơn".to_string(),
+        "梦境" => "Tẩy Tủy Đảo".to_string(),
+        "扬州" => "Dương Châu".to_string(),
+        "襄阳" => "Tương Dương".to_string(),
         // 10 sect outdoor maps
-        "ngu_doc" => "Ngũ Độc Giáo".to_string(),
-        "thieu_lam_phai" => "Thiếu Lâm Tự".to_string(),
-        "thien_vuong_bang" => "Thiên Vương Đảo".to_string(),
-        "duong_mon" => "Đường Môn".to_string(),
-        "nga_my_phai" => "Nga Mi Sơn".to_string(),
-        "thuy_yen" => "Thúy Yên Môn".to_string(),
-        "cai_bang" => "Cái Bang".to_string(),
-        "thien_nhan_giao_that_ngoai" => "Thiên Nhẫn Giáo".to_string(),
-        "vo_dang_phai" => "Võ Đang Sơn".to_string(),
-        "con_lon_phai" => "Côn Lôn Sơn".to_string(),
+        "五毒" => "Ngũ Độc Giáo".to_string(),
+        "少林派" => "Thiếu Lâm Tự".to_string(),
+        "天王帮" => "Thiên Vương Đảo".to_string(),
+        "唐门" => "Đường Môn".to_string(),
+        "峨嵋派" => "Nga Mi Sơn".to_string(),
+        "翠烟" => "Thúy Yên Môn".to_string(),
+        "丐帮" => "Cái Bang".to_string(),
+        "天忍教室外" => "Thiên Nhẫn Giáo".to_string(),
+        "武当派" => "Võ Đang Sơn".to_string(),
+        "昆仑派" => "Côn Lôn Sơn".to_string(),
         // Ngũ Độc sub-maps
-        "mac_thu_trai" => "Mặc Thù Trại".to_string(),
-        "xich_yet_trai" => "Xích Yết Trại".to_string(),
-        "kim_xa_trai" => "Kim Xà Trại".to_string(),
-        "thanh_ngo_trai" => "Thanh Ngô Trại".to_string(),
-        "ngan_thiem_trai" => "Ngân Thiềm Trại".to_string(),
-        "tong_trai" => "Tổng Trại".to_string(),
-        "nhap_mon_me_cung" => "Nhập Môn Mê Cung".to_string(),
+        "墨蛛寨" => "Mặc Thù Trại".to_string(),
+        "赤蝎寨" => "Xích Yết Trại".to_string(),
+        "金蛇寨" => "Kim Xà Trại".to_string(),
+        "青蜈寨" => "Thanh Ngô Trại".to_string(),
+        "银蟾寨" => "Ngân Thiềm Trại".to_string(),
+        "总寨" => "Tổng Trại".to_string(),
+        "入门迷宫" => "Nhập Môn Mê Cung".to_string(),
         // Common sect indoor halls
-        "phuong_truong_thien_that" => "Phương Trượng Thiền Thất".to_string(),
-        "dat_ma_duong" => "Đạt Ma Đường".to_string(),
-        "tang_kinh_cac" => "Tàng Kinh Các".to_string(),
-        "la_han_duong" => "La Hán Đường".to_string(),
-        "tien_dien" => "Tiền Điện".to_string(),
-        "thien_vuong_dai_dien" => "Thiên Vương Đại Điện".to_string(),
-        "tam_cung" => "Tẩm Cung".to_string(),
-        "vo_cong_phong" => "Võ Công Phòng".to_string(),
-        "nghi_su_dai_sanh" => "Nghị Sự Đại Sảnh".to_string(),
-        "te_to_duong" => "Tế Tổ Sảnh".to_string(),
-        "y_duoc_phong" => "Y Dược Phòng".to_string(),
-        "am_khi_phong" => "Ám Khí Phòng".to_string(),
-        "hoi_khach_dai_sanh" => "Hội Khách Đại Sảnh".to_string(),
-        "giang_kinh_duong" => "Giảng Kinh Đường".to_string(),
-        "chinh_dien" => "Chính Điện".to_string(),
-        "ta_thien_dien" => "Tả Thiên Điện".to_string(),
-        "bach_hoa_dinh" => "Bách Hoa Sảnh".to_string(),
-        "thien_nhan_giao_that_noi_1" => "Thiên Nhẫn (Tầng 1)".to_string(),
-        "thien_nhan_giao_that_noi_ta_2" => "Thiên Nhẫn (Tầng 2 Trái)".to_string(),
-        "thien_nhan_giao_that_noi_huu_2" => "Thiên Nhẫn (Tầng 2 Phải)".to_string(),
-        "thien_nhan_giao_that_noi_3" => "Thiên Nhẫn (Tầng 3)".to_string(),
-        "tu_tieu_dai_dien" => "Tử Tiêu Đại Điện".to_string(),
-        "phu_mau_dien" => "Phụ Mẫu Điện".to_string(),
-        "thap_phuong_dien" => "Thập Phương Điện".to_string(),
-        "long_ho_dien" => "Long Hổ Điện".to_string(),
-        "tu_vi_dien" => "Tử Vi Điện".to_string(),
-        "thien_vi_dien" => "Thiên Vi Điện".to_string(),
-        other => crate::vi::map_name(&jx_data::ten_file::to_original(other)),
+        "方丈禅室" => "Phương Trượng Thiền Thất".to_string(),
+        "达摩堂" => "Đạt Ma Đường".to_string(),
+        "藏经阁" => "Tàng Kinh Các".to_string(),
+        "罗汉堂" => "La Hán Đường".to_string(),
+        "前殿" => "Tiền Điện".to_string(),
+        "天王大殿" => "Thiên Vương Đại Điện".to_string(),
+        "寝宫" => "Tẩm Cung".to_string(),
+        "武功房" => "Võ Công Phòng".to_string(),
+        "议事大厅" => "Nghị Sự Đại Sảnh".to_string(),
+        "祭祖厅" => "Tế Tổ Sảnh".to_string(),
+        "医药房" => "Y Dược Phòng".to_string(),
+        "暗器房" => "Ám Khí Phòng".to_string(),
+        "会客大厅" => "Hội Khách Đại Sảnh".to_string(),
+        "讲经堂" => "Giảng Kinh Đường".to_string(),
+        "正殿" => "Chính Điện".to_string(),
+        "左偏殿" => "Tả Thiên Điện".to_string(),
+        "百花厅" => "Bách Hoa Sảnh".to_string(),
+        "天忍教室内1" => "Thiên Nhẫn (Tầng 1)".to_string(),
+        "天忍教室内左2" => "Thiên Nhẫn (Tầng 2 Trái)".to_string(),
+        "天忍教室内右2" => "Thiên Nhẫn (Tầng 2 Phải)".to_string(),
+        "天忍教室内3" => "Thiên Nhẫn (Tầng 3)".to_string(),
+        "紫霄大殿" => "Tử Tiêu Đại Điện".to_string(),
+        "父母殿" => "Phụ Mẫu Điện".to_string(),
+        "十方殿" => "Thập Phương Điện".to_string(),
+        "龙虎殿" => "Long Hổ Điện".to_string(),
+        "紫微殿" => "Tử Vi Điện".to_string(),
+        "天微殿" => "Thiên Vi Điện".to_string(),
+        other => crate::vi::map_name(other),
     }
 }
 
@@ -425,22 +425,22 @@ pub fn spawn_minimap_ui(
     images: &mut Assets<Image>,
 ) {
     let minimap_ini = files
-        .text(r"\Ui\ui3\tieu_dia_do_tieu.ini")
+        .text(r"\Ui\ui3\小地图_小.ini")
         .or_else(|| files.text(r"\Ui\ui3\UiMiniMapSmall.ini"))
         .unwrap_or_default();
     let ini_secs = crate::ui::parse_ini(&minimap_ini);
     let ini_sec = |name: &str| ini_secs.iter().find(|s| s.name.eq_ignore_ascii_case(name));
     let switch_path = ini_sec("SwitchBtn")
         .and_then(|s| s.str("Image"))
-        .unwrap_or(r"\Spr\Ui3\tieu_dia_do\tieu_dia_do-thiet_hoan_nut_0.spr");
+        .unwrap_or(r"\Spr\Ui3\小地图\小地图－切换按钮0.spr");
     let world_path = ini_sec("WorldMapBtn")
         .and_then(|s| s.str("Image"))
-        .unwrap_or(r"\Spr\Ui3\tieu_dia_do\tieu_dia_do-the_gioi_dai_dia_do_nut.spr");
+        .unwrap_or(r"\Spr\Ui3\小地图\小地图－世界大地图按钮.spr");
     let switch_icon = crate::ui::load_spr_frame(files, images, switch_path, 0);
     let world_icon = crate::ui::load_spr_frame(files, images, world_path, 0);
     let cave_path = ini_sec("CaveMapBtn")
         .and_then(|s| s.str("Image"))
-        .unwrap_or(r"\Spr\Ui3\tieu_dia_do\tieu_dia_do-dong_quat.spr");
+        .unwrap_or(r"\Spr\Ui3\小地图\小地图－洞窟.spr");
     // No button for a data tree without the cave map picture.
     let cave_icon = crate::cave_map::available(files)
         .then(|| crate::ui::load_spr_frame(files, images, cave_path, 0))
@@ -1665,7 +1665,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn loads_baling_minimap_jpg_from_client_tree() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/luong_ho_khu/ba_lang_huyen")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/两湖区/巴陵县")) else {
             return;
         };
         let mut images = Assets::<Image>::default();
@@ -1699,7 +1699,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn loads_vu_di_son_minimap_jpg_from_client_tree() {
         let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
-        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/giang_nam_khu/vu_di_son/vu_di_son")) else {
+        let Some(dir) = jx_data::DataRoot::open(client).ok().and_then(|r| r.dir("maps/江南区/武夷山/武夷山")) else {
             return;
         };
         let mut images = Assets::<Image>::default();
@@ -1719,7 +1719,7 @@ mod tests {
     #[cfg_attr(no_client_data, ignore = "cần data/client")]
     fn small_minimap_ini_contains_scenepos_color() {
         let files = crate::files::Files::scan_with_pak(Path::new("../../data/client"), None);
-        let Some(txt) = files.text(r"\Ui\ui3\tieu_dia_do_tieu.ini") else { return };
+        let Some(txt) = files.text(r"\Ui\ui3\小地图_小.ini") else { return };
         let secs = crate::ui::parse_ini(&txt);
         let sp = secs.iter().find(|s| s.name.eq_ignore_ascii_case("ScenePos")).expect("ScenePos section");
         assert_eq!(sp.color("Color"), Some(Color::srgb_u8(0, 255, 0)));

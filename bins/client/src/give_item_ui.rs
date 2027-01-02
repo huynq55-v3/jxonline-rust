@@ -31,10 +31,10 @@ pub const GIVE_MAIN_W: f32 = 214.0;
 pub const GIVE_MAIN_H: f32 = 367.0;
 pub const GIVE_PANEL_SIZE: Vec2 = Vec2::new(GIVE_MAIN_W * SCALE, GIVE_MAIN_H * SCALE);
 
-const SPR_MAIN: &str = r"\Spr\Ui3\cap_du_gioi_dien\cap_du.spr";
-const SPR_OK: &str = r"\Spr\Ui3\cap_du_gioi_dien\xac_dinh.spr";
-const SPR_CANCEL: &str = r"\Spr\Ui3\cap_du_gioi_dien\thu_tieu.spr";
-const SPR_THUMB: &str = r"\Spr\Ui3\cap_du_gioi_dien\du_tieu.spr";
+const SPR_MAIN: &str = r"\spr\ui3\给予界面\给予.spr";
+const SPR_OK: &str = r"\spr\ui3\给予界面\确定.spr";
+const SPR_CANCEL: &str = r"\spr\ui3\给予界面\取消.spr";
+const SPR_THUMB: &str = r"\spr\ui3\给予界面\游标.spr";
 
 const DEFAULT_TITLE_RECT: Rect4 = Rect4 { x: 0.0, y: 73.0, w: 210.0, h: 17.0 };
 const DEFAULT_GRID_RECT: Rect4 = Rect4 { x: 23.0, y: 191.0, w: 168.0, h: 112.0 };

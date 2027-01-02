@@ -225,7 +225,7 @@ fn sale_preview_rounds_low_price_partial_stack_like_server_353_475() {
 fn original_sale_repair_heading_art_exists() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
     let files = crate::files::Files::scan(&root);
-    let ini = crate::ui::Ini::load(&files, "mai_mai_xac_nhan");
+    let ini = crate::ui::Ini::load(&files, "买卖确认");
     for section in ["SaleImg", "RepairImg"] {
         let path = ini.find(section).unwrap().str("Image").unwrap();
         assert!(files.spr(path).is_some(), "{path}");

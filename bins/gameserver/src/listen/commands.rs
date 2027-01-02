@@ -461,7 +461,15 @@ pub(crate) fn run_quest_tp(
         let mut out = String::new();
         out.push_str(&format!("warp {dest_world} {wx} {wy}\n"));
         out.push_str(&role.stats.stat_line(&world.player_tables));
-        emit_datau_lines(role, false, &mut out);
+        emit_datau_lines(
+            role,
+            false,
+            &world.modules,
+            Some(&world.root),
+            &world.player_tables,
+            &world.item_catalog,
+            &mut out,
+        );
         push_quest_lines_and_hash(world, role, &mut out);
         out.push_str(&format!(
             "msg Đã dùng Thần Hành Phù dịch chuyển đến {map_name} ({hx}, {hy})!\n"
@@ -501,7 +509,15 @@ pub(super) fn emit_store_box_lines(role: &Role, out: &mut String) {
     out.push_str("box_end\n");
 }
 
-pub(super) fn emit_datau_lines(role: &Role, open_ui: bool, out: &mut String) {
+pub(super) fn emit_datau_lines(
+    role: &Role,
+    open_ui: bool,
+    modules: &crate::module::Modules,
+    root: Option<&Mutex<DataRoot>>,
+    tables: &PlayerTables,
+    item_catalog: &ItemCatalog,
+    out: &mut String,
+) {
     let packed = role.stats.tasks.get(&1020).copied().unwrap_or(0) as u32;
     let times = (packed & 0xFF) as i32;
     let links = ((packed >> 8) & 0xFF) as i32;
@@ -514,6 +530,10 @@ pub(super) fn emit_datau_lines(role: &Role, open_ui: bool, out: &mut String) {
         out.push_str("datau_open\n");
     }
     out.push_str(&format!("datau {streak} {course} {links} {loops} {cancels} {ready}\n"));
+    let task_line = modules.datau_task_line(root, &role.stats, tables, item_catalog);
+    if !task_line.is_empty() {
+        out.push_str(&task_line);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -746,7 +766,7 @@ fn emit_script_outcome_inner(
         role.open_ktc = false;
         out.push_str(&format!("warp {w} {x} {y}\n"));
         migrate_legacy_datau_tasks(role);
-        emit_datau_lines(role, false, out);
+        emit_datau_lines(role, false, modules, Some(root), tables, item_catalog, out);
     }
     if let Some(shop_id) = outcome.open_shop {
         role.open_shop_at = Some((role.world, role.x, role.y));
@@ -769,13 +789,13 @@ fn emit_script_outcome_inner(
         out.push_str("tong_none\n");
     }
     if outcome.open_datau {
-        emit_datau_lines(role, true, out);
+        emit_datau_lines(role, true, modules, Some(root), tables, item_catalog, out);
     }
     for (obj_id, w, x, y, label) in &outcome.minimap_objs {
         out.push_str(&format!("minimap_obj {obj_id} {w} {x} {y} {}\n", clean_line(label)));
     }
     if script.to_ascii_lowercase().contains("seasonnpc") {
-        emit_datau_lines(role, false, out);
+        emit_datau_lines(role, false, modules, Some(root), tables, item_catalog, out);
     }
     let qlines = modules.status_lines(role);
     role.last_quest_hash = crate::listen::fnv1a_64(&qlines);
@@ -3843,6 +3863,17 @@ pub(super) fn enter_role(world: &World, acct_name: &str, role_name: &str, sessio
                 );
                 r.pending_events.push(format!("tt_flags 0 0 0 0 {no_spawn}"));
                 r.pending_events.extend(sync_lines);
+                let mut datau_out = String::new();
+                emit_datau_lines(
+                    r,
+                    false,
+                    &world.modules,
+                    Some(&world.root),
+                    &world.player_tables,
+                    &world.item_catalog,
+                    &mut datau_out,
+                );
+                r.pending_events.extend(datau_out.lines().map(str::to_string));
                 // Deliver queued offline whispers AFTER `friend_sync_*` so the client already knows
                 // whether each sender is a friend (pink `TextColorFriend` vs `TextColorUnknown`).
                 let whisper_muted = (r.muted_channels & (1u32 << 4)) != 0;
@@ -4437,8 +4468,8 @@ pub(super) fn attack_player_target(world: &World, attacker_name: &str, target_ha
     if struck.is_some() && !is_pure_curse && crate::player::roll_skill_exp_gain(seed) {
         let leveled = sdef.and_then(|d| {
             let root = world.root.lock().expect("root");
-            let gain = d.skill_exp_gain_at_level(&root, skill_lv);
-            attacker.stats.add_skill_exp_with_root(skill_id, gain, &world.player_tables, &root)
+            let (exp_skill_id, gain) = d.skill_exp_award_at_level(&root, skill_lv);
+            attacker.stats.add_skill_exp_with_root(exp_skill_id, gain, &world.player_tables, &root)
         });
         if let Some((new_lv, true)) = leveled {
             attacker
@@ -7320,9 +7351,9 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                             if let Some(dsdef) = sdef {
                                 let leveled = {
                                     let root = world.root.lock().expect("root");
-                                    let gain = dsdef.skill_exp_gain_at_level(&root, skill_lv);
+                                    let (exp_skill_id, gain) = dsdef.skill_exp_award_at_level(&root, skill_lv);
                                     role.stats.add_skill_exp_with_root(
-                                        skill_id,
+                                        exp_skill_id,
                                         gain,
                                         &world.player_tables,
                                         &root,
@@ -11108,19 +11139,33 @@ pub(crate) fn command(line: &str, account: &mut Option<String>, session_id: u64,
                         let spent = unit_price.saturating_mul(bought as i32);
                         role.stats.cash -= spent;
                         role.stat_dirty = false;
-                        if bought > 1 {
+                        let mut out = if bought > 1 {
                             format!(
-                                "msg Đã mua x{bought} [{iname}] (-{spent} lượng).\n{}{}ok buy {item_key}\n",
+                                "msg Đã mua x{bought} [{iname}] (-{spent} lượng).\n{}{}",
                                 role.stats.stat_line(&world.player_tables),
                                 role.stats.inv_lines()
                             )
                         } else {
                             format!(
-                                "msg Đã mua [{iname}] (-{spent} lượng).\n{}{}ok buy {item_key}\n",
+                                "msg Đã mua [{iname}] (-{spent} lượng).\n{}{}",
                                 role.stats.stat_line(&world.player_tables),
                                 role.stats.inv_lines()
                             )
+                        };
+                        push_quest_lines_and_hash(world, role, &mut out);
+                        if role.stats.tasks.get(&1028).copied() == Some(1) {
+                            emit_datau_lines(
+                                role,
+                                false,
+                                &world.modules,
+                                Some(&world.root),
+                                &world.player_tables,
+                                &world.item_catalog,
+                                &mut out,
+                            );
                         }
+                        out.push_str(&format!("ok buy {item_key}\n"));
+                        out
                     }
                 }
             };

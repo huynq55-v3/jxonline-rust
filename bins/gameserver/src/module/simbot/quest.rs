@@ -123,6 +123,7 @@ impl Ctx<'_> {
 pub struct Quests {
     da_tau: Option<DaTau>,
     sect: Option<jx_simbot::sect::Plan>,
+    kunlun: Option<jx_simbot::sect::Plan>,
     runs: HashMap<u32, Run>,
     /// Number of bots with a quest at the start of this tick.
     active: usize,
@@ -133,6 +134,7 @@ pub struct Quests {
 impl Quests {
     pub fn prepare(&mut self, world: &World) {
         self.da_tau.get_or_insert_with(|| DaTau::load(world));
+        self.kunlun.get_or_insert_with(|| jx_simbot::sect::kunlun().expect("invalid built-in Côn Lôn route"));
         self.sect.get_or_insert_with(|| jx_simbot::sect::tianwang().expect("invalid built-in Thiên Vương route"));
     }
 
@@ -174,7 +176,9 @@ impl Quests {
 
     /// Does the server have this quest?
     pub fn exists(&self, id: &str) -> bool {
-        (id == da_tau::ID && self.da_tau.is_some()) || (id == "tianwang_10_40" && self.sect.is_some())
+        (id == da_tau::ID && self.da_tau.is_some())
+            || (id == "tianwang_10_40" && self.sect.is_some())
+            || (id == "kunlun_10_40" && self.kunlun.is_some())
     }
 }
 
@@ -218,13 +222,20 @@ impl Life {
         let now_unix = unix_now();
         if me.bot.quests.active.is_none() {
             let look = (scene.now + u64::from(id)) % (LOOK_SECONDS * 18) < me.pace;
-            let sect_ready = scene.cfg.quests.enabled && self.quests.active < scene.cfg.quests.max_concurrent
-                && me.bot.start_factionless && me.bot.faction == "tianwang" && super::sect::eligible(me.role)
-                && me.role.stats.level >= 10
-                && me.role.stats.level >= me.role.stats.tasks.get(&3).copied().unwrap_or(0) / 256
-                && me.role.stats.tasks.get(&3).copied().unwrap_or(0) < 50 * 256
-                && !me.bot.quests.wait_until.get("tianwang_10_40").is_some_and(|t| *t > now_unix);
-            let chosen = if sect_ready { "tianwang_10_40" } else { da_tau::ID };
+            let sect_plan = match me.bot.faction.as_str() {
+                "tianwang" => Some(("tianwang_10_40", 3)),
+                "kunlun" => Some(("kunlun_10_40", 9)),
+                _ => None,
+            };
+            let sect_ready = sect_plan.filter(|(quest_id, task)| {
+                let state = me.role.stats.tasks.get(task).copied().unwrap_or(0);
+                scene.cfg.quests.enabled && self.quests.active < scene.cfg.quests.max_concurrent
+                    && me.bot.start_factionless && super::sect::eligible(me.role, &me.bot.faction)
+                    && me.role.stats.level >= 10 && me.role.stats.level >= state / 256
+                    && state < 50 * 256
+                    && !me.bot.quests.wait_until.get(*quest_id).is_some_and(|t| *t > now_unix)
+            });
+            let chosen = sect_ready.map_or(da_tau::ID, |(id, _)| id);
             if !look || (chosen == da_tau::ID && !may_start(scene, me, da_tau::ID, self.quests.active, now_unix)) {
                 return Act::Pass;
             }
@@ -243,7 +254,9 @@ impl Life {
         let ctx = Ctx { scene, role: me.role, bot: id, shops: self.shops(), now_unix };
         let step = match (run.failure.take(), self.quests.da_tau.as_ref()) {
             (Some((reason, detail)), _) => Step::Stuck(reason, detail),
-            (None, _) if active.id == "tianwang_10_40" => match self.quests.sect.as_ref() {
+            (None, _) if matches!(active.id.as_str(), "tianwang_10_40" | "kunlun_10_40") => match
+                if active.id == "kunlun_10_40" { self.quests.kunlun.as_ref() } else { self.quests.sect.as_ref() }
+            {
                 Some(plan) => super::sect::next(plan, scene, me.role),
                 None => Step::Stuck(Reason::ScriptError, "Thiếu dữ liệu nhiệm vụ".into()),
             },

@@ -387,7 +387,7 @@ mod tests {
     fn loads_shxt_close_button_frames_from_ini_section() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
         let files = Files::scan(&root);
-        let ini = crate::ui::Ini::load(&files, "khan_doi_phuong_ngoan_gia_trang_bi");
+        let ini = crate::ui::Ini::load(&files, "看对方玩家装备");
         let sec = ini.find("Close").expect("Close section in SHXT ini");
         let mut images = Assets::<Image>::default();
         let frames = SprButtonFrames::from_section(&files, &mut images, sec)

@@ -17,6 +17,76 @@ pub enum DaTauRewardKind {
     Random,
 }
 
+impl DaTauRewardKind {
+    pub const ALL: [Self; 6] = [
+        Self::Exp,
+        Self::Item,
+        Self::Ore,
+        Self::Money,
+        Self::ReputeOrLuck,
+        Self::Random,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exp => "Kinh nghiệm",
+            Self::Item => "Vật phẩm",
+            Self::Ore => "Khoáng thạch",
+            Self::Money => "Ngân lượng",
+            Self::ReputeOrLuck => "Danh vọng / Phúc duyên",
+            Self::Random => "Ngẫu nhiên",
+        }
+    }
+}
+
+/// Map a `Prise` option `(label, icon_id)` from `seasonnpc.lua` (`3=Money`, `4=Exp`,
+/// `5=Item/Ore`, `6=Random`, `7=ReputeOrLuck/Cancel`) to [`DaTauRewardKind`].
+pub fn classify_prise_option(label: &str, icon_id: u8) -> DaTauRewardKind {
+    match icon_id {
+        3 => DaTauRewardKind::Money,
+        4 => DaTauRewardKind::Exp,
+        5 => {
+            let lower = label.to_lowercase();
+            if lower.contains("khoáng")
+                || lower.contains("khoang")
+                || lower.contains("huyền tinh")
+                || lower.contains("huyen tinh")
+                || lower.contains("thủy tinh")
+                || lower.contains("thuy tinh")
+                || lower.contains("nguyên thạch")
+                || lower.contains("nguyen thach")
+            {
+                DaTauRewardKind::Ore
+            } else {
+                DaTauRewardKind::Item
+            }
+        }
+        6 => DaTauRewardKind::Random,
+        7 => DaTauRewardKind::ReputeOrLuck,
+        _ => DaTauRewardKind::Random,
+    }
+}
+
+/// Choose the index into `options` (from `prise_open`) matching the highest-priority reward.
+pub fn choose_prise_option(
+    priority: &[DaTauRewardKind; 6],
+    options: &[(String, u8)],
+) -> Option<usize> {
+    if options.is_empty() {
+        return None;
+    }
+    let kinds: Vec<DaTauRewardKind> = options
+        .iter()
+        .map(|(lbl, ic)| classify_prise_option(lbl, *ic))
+        .collect();
+    for pref in priority {
+        if let Some(idx) = kinds.iter().position(|k| k == pref) {
+            return Some(idx);
+        }
+    }
+    Some(0)
+}
+
 /// Dã Tẩu quest categories exposed to the planner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DaTauTaskKind {
@@ -381,5 +451,40 @@ mod tests {
             plan_datau_step(&cfg, &st_manual, &[]),
             DaTauAction::FallbackToTrain(Some((53, 1000, 1000)))
         );
+    }
+
+    #[test]
+    fn choose_prise_option_maps_seasonnpc_icons_and_respects_priority() {
+        let opts = vec![
+            ("Nhận được 10000 lượng".to_string(), 3),
+            ("Nhận được 50000 kinh nghiệm".to_string(), 4),
+            ("Nhận được Huyền Tinh khoáng thạch".to_string(), 5),
+        ];
+        assert_eq!(classify_prise_option(&opts[0].0, opts[0].1), DaTauRewardKind::Money);
+        assert_eq!(classify_prise_option(&opts[1].0, opts[1].1), DaTauRewardKind::Exp);
+        assert_eq!(classify_prise_option(&opts[2].0, opts[2].1), DaTauRewardKind::Ore);
+        assert_eq!(classify_prise_option("Nhận được Trang bị", 5), DaTauRewardKind::Item);
+        assert_eq!(classify_prise_option("Ngẫu nhiên", 6), DaTauRewardKind::Random);
+        assert_eq!(classify_prise_option("Cơ hội hủy bỏ", 7), DaTauRewardKind::ReputeOrLuck);
+
+        let prio_ore = [
+            DaTauRewardKind::Ore,
+            DaTauRewardKind::Exp,
+            DaTauRewardKind::Money,
+            DaTauRewardKind::Item,
+            DaTauRewardKind::ReputeOrLuck,
+            DaTauRewardKind::Random,
+        ];
+        assert_eq!(choose_prise_option(&prio_ore, &opts), Some(2));
+        let prio_money = [
+            DaTauRewardKind::Money,
+            DaTauRewardKind::Item,
+            DaTauRewardKind::Ore,
+            DaTauRewardKind::Exp,
+            DaTauRewardKind::ReputeOrLuck,
+            DaTauRewardKind::Random,
+        ];
+        assert_eq!(choose_prise_option(&prio_money, &opts), Some(0));
+        assert_eq!(choose_prise_option(&prio_money, &[]), None);
     }
 }

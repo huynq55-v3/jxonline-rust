@@ -45,8 +45,8 @@ cũng bị từ chối. Công cụ chỉ tìm nguồn server khi thật sự c�
 thư mục sự kiện/skill đời sau để lấp dependency. Chưa chứng minh closure đệ quy
 của mọi Include hoặc đầy đủ callback bằng một lần kiểm kê tĩnh.
 
-Riêng `script/tay_nam_bac_khu/duong_mon/te_to_duong/npc/tmnpc08/tmnpc08.lua` và
-`script/trung_nguyen_bac_khu/thien_nhan_giao/thien_nhan_giao_that_noi_3/npc/trnpc08/trnpc08.lua` phải dùng bản đã sửa
+Riêng `script/西南北区/唐门/祭祖厅/npc/tmnpc08/tmnpc08.lua` và
+`script/中原北区/天忍教/天忍教室内3/npc/trnpc08/trnpc08.lua` phải dùng bản đã sửa
 trong repo dữ liệu. Bản server 6.0 còn Include `script/task/150skilltask/g_task.lua`
 đời sau; không bổ sung thư viện skill 150 để làm kiểm kê đạt. Chuẩn bị hai bản
 đã sửa tại đích trước khi chạy công cụ; công cụ giữ nguyên file đích.
@@ -71,8 +71,8 @@ sang Rust hoặc thay dữ liệu phái khác trong PR nền.
 
 Cửa sổ `bins/client/src/cave_map.rs` cần ba file trong `data/client`, `pak-export client` rồi `spr` xuất từ pak client:
 
-- `ui/ui3/tieu_dia_do_son_dong_dia_do_ban.ini`: kích thước và đường dẫn ảnh.
-- `spr/Ui3/tieu_dia_do/da_quai_huong_dao_son_dong_do.spr`: ảnh "Phân bố các mê cung sơn động".
+- `ui/ui3/小地图_山洞地图版.ini`: kích thước và đường dẫn ảnh.
+- `spr/Ui3/小地图/打怪向导山洞图.spr`: ảnh "Phân bố các mê cung sơn động".
 - `settings/cavelist.ini`: vị trí mũi tên theo map, `<map_id>_MapPos=x,y`.
 
 Thiếu ảnh thì client ẩn nút; thiếu `cavelist.ini` thì chỉ mất mũi tên.
@@ -104,8 +104,8 @@ cargo test -p gameserver sect_room_tests
 ```
 
 Nguồn được tìm trong client SHXT trước. Đã có nguồn cho bốn phòng:
-`trung_nguyen_bac_khu/thieu_lam_phai/de_tu_phong_1`, `弟子房2` và
-`tay_nam_nam_khu/thuy_yen_mon/de_tu_phong_1`, `弟子房2` (đường dẫn dưới `maps/`).
+`中原北区/少林派/弟子房1`, `弟子房2` và
+`西南南区/翠烟门/弟子房1`, `弟子房2` (đường dẫn dưới `maps/`).
 `.wor` và 25 Region_C lấy từ snapshot cây client đã giải nén; 23 Region_S lấy
 từ snapshot cây server 6.0 đã giải nén vì client không có vùng NPC/trap server.
 Đây là các file đã đối chiếu định dạng và chạy loader, không phải xác nhận lại
@@ -114,8 +114,8 @@ các file đích đã có, gồm `.wor` client, được giữ nguyên. Không d
 che khuất file đã theo dõi ở đích khi chạy công cụ, vì file vắng trên đĩa sẽ
 được coi là thiếu nguồn/đích như đối với cây dữ liệu thường.
 
-**Còn thiếu nguồn 63/64/88/89:** `luong_ho_khu/thien_vuong_bang/bang_chung_gia_1`, `帮众家2`,
-`trung_nguyen_nam_khu/vo_dang_phai/nha_that_1`, `雅室2`. Mặc định công cụ yêu cầu đủ tám phòng và từ chối
+**Còn thiếu nguồn 63/64/88/89:** `两湖区/天王帮/帮众家1`, `帮众家2`,
+`中原南区/武当派/雅室1`, `雅室2`. Mặc định công cụ yêu cầu đủ tám phòng và từ chối
 ghi nếu thiếu. Chỉ khi chủ động chọn tập đã có nguồn mới chạy từng phần:
 
 ```sh
@@ -146,13 +146,13 @@ tên. Tất cả đường dẫn chính xác nằm trong manifest; JSON kiểm k
 nguồn được chọn, SHA-256 của bytes gốc và mức kiểm tra. Việc giữ file đích không
 chứng minh file ấy còn nguyên bản; kiểm kê không đồng nghĩa đã chạy callback.
 
-**Nguồn còn thiếu:** `script/giang_nam_khu/lam_an/ngu_hoa_vien/npc/lo_nhan_tao_cong_cong.lua`.
-File cùng tên ở `script/giang_nam_khu/lam_an/ngu_hoa_vien_son_dong/npc/lo_nhan_tao_cong_cong.lua` có tồn tại,
+**Nguồn còn thiếu:** `script/江南区/临安/御花园/npc/路人_曹公公.lua`.
+File cùng tên ở `script/江南区/临安/御花园山洞/npc/路人_曹公公.lua` có tồn tại,
 nhưng không phải bằng chứng cho script ở Ngự Hoa Viên: không sao chép thay thế,
 đổi đường dẫn NPC hoặc tạo stub. Tìm nguồn client SHXT trước, sau đó server hợp
 lệ; khi chưa có, công cụ trả mã lỗi và issue phải giữ mở.
 
-Snapshot `script/trung_nguyen_nam_khu/cai_bang/cai_bang/npc/lo_nhan_ha_nhan_nga.lua` còn Include
+Snapshot `script/中原南区/丐帮/丐帮/npc/路人_何人我.lua` còn Include
 `script/task/lv120skill/head.lua` và `script/misc/daiyitoushi/toushi_function.lua`.
 Các đường dẫn này và `150skilltask`/`global/pgaming` bị chặn trước khi ghi, kể cả
 khi thư viện đã có ở đích. Phần sửa lựa chọn/hook nhiệm vụ SHXT thuộc task con;
@@ -259,19 +259,19 @@ runtime không nằm trong PR code: mỗi máy cần chạy hai lệnh trên sau
 | `Spr/Ui3/vltk_vi/trade_*.spr` | Hình cửa sổ giao dịch (`yaia`) | `SHXT 2006` | Lấy từ pak của client, giống hình trong VLOFFLINE |
 | `Ui/ui3/{UiSuperShop,UiShopPing}.ini`, `Spr/Ui3/vltk_vi/{ktc,cart}_*.spr` | Cửa sổ Kỳ Trân Các và hộp mua (`yfwc`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này. File ini chỉ dùng trong test |
 | `Spr/item/{obj_item_heart,obj_item_mantle}.spr`, `Spr/item/magic/icon_item_baozhu.spr`, `Spr/item/medecine/baijuwan.spr`, `Spr/item/questkey/obj_item_lection.spr` | Hình 33 món hàng của Kỳ Trân Các (`yfwc`) | `SHXT 2006` | Lấy từ pak của client |
-| `Ui/ui3/UiEnchase.ini`, `Ui/ui3/trang_{hop_thanh,de_thu,da_tao,tuong_khiem,do_pho}.ini`, `Spr/Ui3/chu_tao_trang_bi/*.spr` | Cửa sổ khảm nạm: vị trí, hướng dẫn, thông báo, hình (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này |
+| `Ui/ui3/UiEnchase.ini`, `Ui/ui3/trang_{hop_thanh,de_thu,da_tao,tuong_khiem,do_pho}.ini`, `Spr/Ui3/铸造装备/*.spr` | Cửa sổ khảm nạm: vị trí, hướng dẫn, thông báo, hình (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có cửa sổ này |
 | `Spr/item/script/item_*.spr` (7 file) | Hình Huyền Tinh và khoáng thạch (`9hqy`) | `Client VLOFFLINE` | Client SHXT 2006 không có |
 | `Spr/item/medecine/fuyuanlu_*.spr`, `Spr/item/christmas/perfect.spr` | Hình Phúc Duyên Lộ và Thần bí khoáng thạch (`9hqy`) | `SHXT 2006` | Lấy từ pak của client |
 | `settings/npc/player/BaseValue.ini` | Chỉ số cơ bản nhân vật | `SHXT 2006` | |
-| `settings/npcres/*` | Mapping sprite NPC/nhân vật (`nhan_vat_loai_hinh.txt`, `trang_thai_do_hinh_doi_chieu_bieu.txt`, `普通npc资源*.txt`, `主角动作*.txt`, ...) | `SHXT 2006` | Đã gộp `NpcRes/` → `npcres/` |
+| `settings/npcres/*` | Mapping sprite NPC/nhân vật (`人物类型.txt`, `状态图形对照表.txt`, `普通npc资源*.txt`, `主角动作*.txt`, ...) | `SHXT 2006` | Đã gộp `NpcRes/` → `npcres/` |
 | `settings/obj/ObjData.txt` | Vật thể trên map | `SHXT 2006` | |
-| `settings/vu_khi_vat_ly_cong_kich_doi_chieu_bieu.txt` | Bảng sát thương vật lý vũ khí | `SHXT 2006` | |
+| `settings/武器物理攻击对照表.txt` | Bảng sát thương vật lý vũ khí | `SHXT 2006` | |
 | `settings/vi_dict.tsv` | Từ điển Việt hóa duy nhất (`skill`, `skill_desc`, `npc`, `item`, `map`) | `Tự tạo/Repo` | Đã gộp `skill_names_vi.txt` vào `vi_dict.tsv` (PR #124) |
-| `ui/ngu_hanh.ini`, `ui/tap_hoi.ini`, `ui/ui3/*.ini` | Bố cục UI gốc (`npc_mai_mai_gioi_dien.ini`, `mai_mai_xac_nhan.ini`, `UiPubLicSetting.ini`, `UiOptions.ini`, ...) | `SHXT 2006` | Đã đổi `Ui/` → `ui/` |
+| `ui/五行.ini`, `ui/杂烩.ini`, `ui/ui3/*.ini` | Bố cục UI gốc (`npc买卖界面.ini`, `买卖确认.ini`, `UiPubLicSetting.ini`, `UiOptions.ini`, ...) | `SHXT 2006` | Đã đổi `Ui/` → `ui/` |
 | `font/` | 5 file bitmap font (`gbk_fs12/14/16.fnt`, `vt_readable17/18.fnt`) + `NotoSansSC-Regular.otf` | `SHXT 2006` + `Tự tạo/Repo` | Đã gộp `Font/` + `fonts/` → `font/` khớp `ALLOWED_DIRS` & `UiPubLicSetting.ini` |
 | `cursors/*.cur` | 8 con trỏ (`normal`, `attack`, `talk`, `pickup`, `use`, `buy`, `sell`, `repair`) | `SHXT 2006` | `repair.cur` unpack từ `update01.pak` |
 | `spr/` (~1.2 GB) | Toàn bộ sprite: `npcres/` (~941M), `skill/` (~142M), `ui3/` (~30M), `obj/` (~22M), `item/` (~3.2M), `ui/` (~1.6M) | `SHXT 2006` | Đã gộp `Spr/` + `spr/Ui/` → `spr/` |
-| `du_hy_tu_nguyen/` (~284 MB) | Tile/animation bản đồ | `SHXT 2006` | |
+| `游戏资源/` (~284 MB) | Tile/animation bản đồ | `SHXT 2006` | |
 | `maps/` (~433 MB) | Bản đồ client (`*.wor`, `*_Region_C.dat`) | `SHXT 2006` | |
 | `music/` (~45 MB), `sound/` (~24 MB) | Nhạc nền MP3 & hiệu ứng WAV | `SHXT 2006` | Đã gộp `Music/` → `music/`, `Sound/` → `sound/` |
 | `script/npclevelscript/*.lua` | Công thức chỉ số quái 4 tham số (49 file) | `SHXT 2006` | Đồng bộ với server |
@@ -290,14 +290,14 @@ runtime không nằm trong PR code: mỗi máy cần chạy hai lệnh trên sau
 | `settings/Station*.txt`, `WayPoint*.txt`, `Wharf*.txt` | Xa phu, điểm truyền tống, thuyền phu | `SHXT 2006` / `Server 6.0` | |
 | `settings/buysell.txt`, `goods.txt` | Dữ liệu shop NPC & KTC | `SHXT 2006` | |
 | `settings/droprate/*.ini`, `settings/item/npcdroprate.ini`, `armydroprate.ini` | Tỉ lệ rơi đồ/tiền | `SHXT 2006` / `Server 6.0` | |
-| `settings/faction/mon_phai_thiet_dinh.ini` | Thiết lập 10 môn phái | `SHXT 2006` | |
+| `settings/faction/门派设定.ini` | Thiết lập 10 môn phái | `SHXT 2006` | |
 | `settings/item/*.txt`, `AbradeRate.ini`, `004/goldequip.txt`, `004/magicattrib_ge.txt`, `004/magicattriblevel.txt` (đồ tím; client SHXT 2006 không có, chép từ `settings/item/004/` của server 6.0) | Bảng item, thuộc tính ma pháp, HKMP, độ bền | `SHXT 2006` / `Server 6.0` | |
 | `settings/item/compoundscript.txt`, `itemvaluescript.txt`, `foundryresdemand.ini`, `004/magicattriblevel_index.txt`, `004/itemvalue/*.txt` | Khảm nạm: script của từng thao tác, script giá trị, nguyên liệu của từng ô, bảng giá trị | `Server 6.0` | Client SHXT 2006 không có |
 | `script/item/compound/*.lua`, `script/item/itemvalue/*.lua`, `script/item/{prop_ore,primitive_ore,xuanjing_kuangshi}.lua` | Luật khảm nạm, giá trị vật phẩm, mô tả Huyền Tinh và khoáng thạch | `Server 6.0` | Client SHXT 2006 không có |
 | `settings/npc/NpcGoldTemplate.txt`, `PKRate.ini`, `player/*` | Quái Hoàng Kim, tỉ lệ PK, `BaseValue.ini`, `NewPlayerBaseAttribute.ini`, `PKPunish.txt`, `level_add.txt`, `level_exp.txt`, `level_lead_exp.txt` | `SHXT 2006` / `Server 6.0` | |
-| `settings/npcres/nhan_vat_loai_hinh.txt` | Loại hình nhân vật | `SHXT 2006` | |
+| `settings/npcres/人物类型.txt` | Loại hình nhân vật | `SHXT 2006` | |
 | `settings/obj/MoneyObj.txt`, `ObjData.txt` | Vật thể tiền & obj trên map | `SHXT 2006` | |
-| `settings/Weather/Weather.ini`, `tong/TongSet.ini`, `vu_khi_vat_ly_cong_kich_doi_chieu_bieu.txt` | Thời tiết, bang hội, bảng vũ khí | `SHXT 2006` / `Server 6.0` | |
+| `settings/Weather/Weather.ini`, `tong/TongSet.ini`, `武器物理攻击对照表.txt` | Thời tiết, bang hội, bảng vũ khí | `SHXT 2006` / `Server 6.0` | |
 | `maps/` (~309 MB) | `WorldSet.ini`, `*.wor`, `*_Region_S.dat` | `SHXT 2006` / `Server 6.0` | |
 | `script/npclevelscript/*.lua` (~696 KB) | Công thức chỉ số quái 4 tham số (49 file) | `SHXT 2006` | Đồng bộ với client |
 | `script/skill/*.lua` (~1.3 MB) | Công thức kỹ năng server (≤ 9x) | `SHXT 2006` | |
@@ -344,7 +344,7 @@ BOM/CRLF, bảng `settings/` và role đã lưu; từ chối dạng dữ liệu 
 > Kết quả quét hash `g_FileName2Id` (GBK, signed char) đối chiếu với **98.312 ID** trong toàn bộ `~/SHXT 2006/data/*.pak`.
 
 ### 5.1 Nhóm `settings/` (chỉ thiếu 36 file — hầu hết settings khác đều có trong SHXT 2006)
-- **Có đủ 100% trong SHXT 2006:** `buysell.txt`, `goods.txt`, `maplist.ini`, `missles.txt`, `skills.txt`, `npcs.txt`, `revivepos.ini`, `station*.txt`, `waypoint*.txt`, `wharf*.txt`, `timertask.txt`, `faction/`, `npc/` (8/8), `npcres/` (1/1), `obj/` (2/2), `tong/` (1/1), `weather/` (1/1), `vu_khi_vat_ly_cong_kich_doi_chieu_bieu.txt`, và **36/36** file `settings/item/` *(lưu ý: `goldequip.txt`, `magicattrib_ge.txt`, `magicscript.txt` nằm trong thư mục con `settings/item/004/` bên trong `update.pak`/`update01.pak`)*.
+- **Có đủ 100% trong SHXT 2006:** `buysell.txt`, `goods.txt`, `maplist.ini`, `missles.txt`, `skills.txt`, `npcs.txt`, `revivepos.ini`, `station*.txt`, `waypoint*.txt`, `wharf*.txt`, `timertask.txt`, `faction/`, `npc/` (8/8), `npcres/` (1/1), `obj/` (2/2), `tong/` (1/1), `weather/` (1/1), `武器物理攻击对照表.txt`, và **36/36** file `settings/item/` *(lưu ý: `goldequip.txt`, `magicattrib_ge.txt`, `magicscript.txt` nằm trong thư mục con `settings/item/004/` bên trong `update.pak`/`update01.pak`)*.
 - **Không có trong SHXT 2006 (36 file):**
   - `settings/vi_dict.tsv` *(tự tạo/repo)*
   - `settings/task/` (5): `killmostert.txt`, `partner_task_def.txt`, `player_task_def.txt`, `player_tmp_task_def.txt`, `world_task_def.txt`
@@ -356,7 +356,7 @@ BOM/CRLF, bảng `settings/` và role đã lưu; từ chối dạng dữ liệu 
 
 ### 5.2 Nhóm `maps/` (tổng hợp theo khu vực — file server `*_region_s.dat` & `worldset.ini`)
 - `maps/worldset.ini` (1 file, chỉ server)
-- `maps/luong_ho_khu` (5.193 thiếu / 22 có) · `maps/trung_nguyen_bac_khu` (4.936 / 2.512) · `maps/trung_nguyen_nam_khu` (6.451 / 1.334) · `maps/giang_nam_khu` (7.888 / 5.712) · `maps/dac_thu_dung_dia` (517 / 618) · `maps/tay_bac_bac_khu` (0 / 1.171) · `maps/tay_bac_nam_khu` (1.935 / 4) · `maps/tay_nam_bac_khu` (4.504 / 3.587) · `maps/tay_nam_nam_khu` (3.894 / 1.473).
+- `maps/两湖区` (5.193 thiếu / 22 có) · `maps/中原北区` (4.936 / 2.512) · `maps/中原南区` (6.451 / 1.334) · `maps/江南区` (7.888 / 5.712) · `maps/特殊用地` (517 / 618) · `maps/西北北区` (0 / 1.171) · `maps/西北南区` (1.935 / 4) · `maps/西南北区` (4.504 / 3.587) · `maps/西南南区` (3.894 / 1.473).
 
 ### 5.3 Nhóm `script/` có đủ 100% trong SHXT 2006
 - `script/npclevelscript/` (49/49)
@@ -368,7 +368,7 @@ BOM/CRLF, bảng `settings/` và role đã lưu; từ chối dạng dữ liệu 
 - **8 khu vực bản đồ** (script NPC thoại, chiến đấu, `trap/`, `obj/` — tổng **1.654** file không có trong pak client):
   - `东北区` (1), `两湖区` (249), `中原北区` (255), `中原南区` (341), `江南区` (218), `西北北区` (54), `西北南区` (118), `西南北区` (288), `西南南区` (124).
 - `script/serverscript.lua` (1)
-- `script/global/` (các file còn thiếu theo kiểm kê cũ): `equip_system.lua`, `global_tiejiang.lua`, `global_zahuodian.lua`, `head_qianzhuang.lua`, `itemset.lua`, `judgeoffline_special.lua`, `recoin_goldenequip.lua`, `systemconfig.lua`, `cac_phai_tiep_dan_de_tu/sect_common.lua`, `dac_thu_dung_dia/tong_kim_bao_danh_diem/obj/jin_box.lua`, `song_box.lua`, `tu_sac_cap_hoang_kim_trang_bi_chu_tao.lua`, `lo_nhan_dich_dung_thuat_si.lua`, `lo_nhan_nha_mon_ve_binh.lua`
+- `script/global/` (các file còn thiếu theo kiểm kê cũ): `equip_system.lua`, `global_tiejiang.lua`, `global_zahuodian.lua`, `head_qianzhuang.lua`, `itemset.lua`, `judgeoffline_special.lua`, `recoin_goldenequip.lua`, `systemconfig.lua`, `各派接引弟子/sect_common.lua`, `特殊用地/宋金报名点/obj/jin_box.lua`, `song_box.lua`, `紫色及黄金装备铸造.lua`, `路人_易容术士.lua`, `路人_衙门卫兵.lua`
 - `script/item/` (2/11 thiếu): `battles/songjinskill.lua`, `class/virtualitem.lua`
 - `script/lib/` (16/24 thiếu): `awardtemplet.lua`, `baseclass.lua`, `composeclass.lua`, `composeex.lua`, `compose_jinnang.lua`, `composelistclass.lua`, `coordinate.lua`, `droptemplet.lua`, `file.lua`, `log.lua`, `objbuffer_head.lua`, `pay.lua`, `pfunction.lua`, `progressbar.lua`, `sharedata.lua`, `timerlist.lua`
 - `script/missions/` (13/29 thiếu): `basemission/lib.lua`, `boss/bigboss.lua`, `bw/{bwhead,bwmanager_chengdu,bwmanager}.lua`, `championship/obj/box.lua`, `citywar_global/{citywar_function,infocenter_head,ladder}.lua`, `freshman_match/{freshman_data,freshman_info,head,obj/box}.lua`
@@ -407,8 +407,8 @@ gameserver (bins/gameserver/src/)
 │   ├── settings/npcs.txt                  ──► 46 file script/npclevelscript/*.lua
 │   │                                      ──► 49 file settings/droprate/*.ini
 │   │                                      ──► 9 file settings/item/*droprate.ini
-│   ├── settings/npcres/nhan_vat_loai_hinh.txt
-│   ├── settings/vu_khi_vat_ly_cong_kich_doi_chieu_bieu.txt
+│   ├── settings/npcres/人物类型.txt
+│   ├── settings/武器物理攻击对照表.txt
 │   ├── settings/item/                     ──► meleeweapon, rangeweapon, armor, helm, boot, belt,
 │   │                                          amulet, ring, cuff, pendant, horse, potion, questkey,
 │   │                                          townportal, magicattrib, meleeres, rangeres, armorres,
@@ -418,7 +418,7 @@ gameserver (bins/gameserver/src/)
 │   │                                          basevalue.ini, newplayerbaseattribute.ini
 │   ├── settings/tong/tongset.ini
 │   ├── settings/buysell.txt, goods.txt
-│   ├── settings/faction/mon_phai_thiet_dinh.ini
+│   ├── settings/faction/门派设定.ini
 │   ├── settings/obj/                      ──► objdata.txt, moneyobj.txt
 │   ├── settings/maplist.ini               ──► 22 file settings/droprate/*.ini (NormalDropRate)
 │   ├── settings/revivepos.ini
@@ -447,7 +447,7 @@ gameserver (bins/gameserver/src/)
 ├── listen.rs
 │   └── settings/obj/objdata.txt, settings/revivepos.ini
 └── map_spawns.rs (hardcode vị trí/script nhiệm vụ & NPC môn phái — 52+ file)
-    ├── script/global/lo_nhan_vo_lam_minh_truyen_nhan.lua   ──► kéo theo chuỗi Include sâu nhất (depth 7, xem mục 6.3)
+    ├── script/global/路人_武林盟传人.lua   ──► kéo theo chuỗi Include sâu nhất (depth 7, xem mục 6.3)
     ├── script/task/newtask/branch/{zhengpai,xiepai,zhongli}/enemy_*.lua
     └── script/{luong_ho_khu,trung_nguyen_bac_khu,trung_nguyen_nam_khu,giang_nam_khu,tay_bac_bac_khu,tay_bac_nam_khu,tay_nam_bac_khu,tay_nam_nam_khu}/.../*.lua
 ```
@@ -455,7 +455,7 @@ gameserver (bins/gameserver/src/)
 ### 6.3 Cây đệ quy Lua `Include` / `dofile` / `OpenTabFile` (từ các script gốc)
 
 ```text
-script/global/lo_nhan_vo_lam_minh_truyen_nhan.lua                          [từ map_spawns.rs]
+script/global/路人_武林盟传人.lua                          [từ map_spawns.rs]
 ├── script/event/mid_autumn/autumn_portal.lua
 ├── script/event/nanfangjiefangri/event.lua
 ├── script/event/tongwar/head.lua
@@ -514,24 +514,24 @@ settings/timertask.txt                                     [từ boot.rs]
 ├── script/missions/clearskill/timer.lua
 │   └── script/missions/clearskill/testhole.lua
 │       └── script/missions/clearskill/head.lua
-├── script/missions/tong_kim_chien_truong_pk_chien/tong_kim_chien_truong_tieu_tuc_xuc_phat_khi.lua
-├── script/missions/tong_kim_chien_truong_pk_chien/tai_trinh_tong_thi_gian_xuc_phat_khi.lua
-├── script/luong_ho_khu/ba_lang_huyen/npc/tw_ontime.lua
-├── script/trung_nguyen_nam_khu/vo_dang_phai/thap_phuong_dien/npc/wd_ontime.lua
-├── script/trung_nguyen_nam_khu/dao_huong_thon/npc/dao_huong_thon_hop_duoc_ky_thi_khi.lua
-├── script/giang_nam_khu/long_tuyen_thon/npc/tu_dao_nhiem_vu_ky_thi_khi.lua
-└── script/tay_nam_nam_khu/thuy_yen_mon/thu_ngoc_sanh/npc/cy20_ontimer.lua
+├── script/missions/宋金战场pk战/宋金战场消息触发器.lua
+├── script/missions/宋金战场pk战/赛程总时间触发器.lua
+├── script/两湖区/巴陵县/npc/tw_ontime.lua
+├── script/中原南区/武当派/十方殿/npc/wd_ontime.lua
+├── script/中原南区/稻香村/npc/稻香村_合药记时器.lua
+├── script/江南区/龙泉村/npc/修刀任务记时器.lua
+└── script/西南南区/翠烟门/守玉厅/npc/cy20_ontimer.lua
     └── script/global/timerhead.lua
 
 settings/task/missions.txt                                 [từ boot.rs]
 ├── script/missions/clearskill/mission.lua
 │   └── script/missions/clearskill/testhole.lua (đã liệt kê)
-└── script/missions/tong_kim_chien_truong_pk_chien/tong_kim_chien_truong_pk_dai_chien.lua
+└── script/missions/宋金战场pk战/宋金战场pk大战.lua
 ```
 
 ### 6.4 Lưu ý quan trọng khi dọn dữ liệu
 
-- Cây nạp trên giải thích chính xác vì sao **`vng_event/`**, **`vng_lib/`**, **`dailogsys/`**, **`activitysys/`**, **`tong/`** vẫn còn bị kéo vào: chuỗi gốc xuất phát từ **`script/global/lo_nhan_vo_lam_minh_truyen_nhan.lua`** (được tham chiếu bởi `map_spawns.rs`).
+- Cây nạp trên giải thích chính xác vì sao **`vng_event/`**, **`vng_lib/`**, **`dailogsys/`**, **`activitysys/`**, **`tong/`** vẫn còn bị kéo vào: chuỗi gốc xuất phát từ **`script/global/路人_武林盟传人.lua`** (được tham chiếu bởi `map_spawns.rs`).
 - Ngoài **591** file tĩnh ở mục 6.1, server còn nạp động script NPC / `obj` / `trap` được nhúng bên trong **35.843** file `*_region_s.dat` của 129 bản đồ đang bật trong `maps/worldset.ini`.
 
 ---
@@ -554,11 +554,11 @@ Lệnh này cần `data/client` và `data/server` có sẵn, và chạy lại nh
   ```
 
 - **`maps/WorldSet.ini`**: thêm 160, 161, 163, 165, 166, 168-173, 230 (164 và 167 đã có) và tăng `Count` từ 167 lên 179.
-- **Script** lấy từ Server 6.0, đổi sang UTF-8 BOM. Client không có script khu vực (mục 5.4). Tất cả nằm trong `script/tay_nam_nam_khu/`:
-  - `dai_ly_phu/`: `dai_ly_phu/{trap,obj}`, `ac_ba_gia_dia_dao/`, `thien_tam_thap_tang_1/`, `thien_tam_thap_tang_2/`, `thien_tam_thap_tang_3/`, `dai_ly_nhai_canh/`.
-  - `diem_thuong_son/`: `diem_thuong_son/{trap,obj}`, `tho_phi_me_cung/`, `long_nhan_dong_me_cung/`, `phung_nhan_dong_me_cung/`, `diem_thuong_son_dong_tang_1/`, `diem_thuong_son_dong_tang_2/`, `diem_thuong_son_dong_tang_3/`.
+- **Script** lấy từ Server 6.0, đổi sang UTF-8 BOM. Client không có script khu vực (mục 5.4). Tất cả nằm trong `script/西南南区/`:
+  - `大理府/`: `大理府/{trap,obj}`, `恶霸家地道/`, `千寻塔一层/`, `千寻塔二层/`, `千寻塔三层/`, `大理街景/`.
+  - `点苍山/`: `点苍山/{trap,obj}`, `土匪迷宫/`, `龙眼洞迷宫/`, `凤眼洞迷宫/`, `点苍山洞一层/`, `点苍山洞二层/`, `点苍山洞三层/`.
 - **Script sửa tay**, theo bản 6.0:
-  - `script/Global/cac_phai_tiep_dan_de_tu/thuy_yen_tiep_dan_de_tu.lua`: gọi `add_cy(10)` thay cho `add_cy(GetLevel())`.
+  - `script/Global/各派接引弟子/翠烟接引弟子.lua`: gọi `add_cy(10)` thay cho `add_cy(GetLevel())`.
   - `script/Global/skills_table.lua`, `add_cy(90)`: 336 và 337 ở cấp 1, bỏ 713, 1063, 1065.
 
 ---
@@ -575,19 +575,19 @@ python3 scripts/sync_vo_dang.py "$HOME/SHXT 2006" $HOME/jxser_6_bachkim/server1
 - **NPC của map 81 và 85**: thay `*_region_s.dat` bằng bản Server 6.0. Bản cũ thiếu Lý Thiên Mục (người giao nhiệm vụ 90) và Từ Trung Nguyên.
 - **`maps/WorldSet.ini`**: thêm 42 và 232 (41 đã có tên nhưng thiếu file).
 - **Script** lấy từ Server 6.0, vì client không có script khu vực. Các script này **ghi đè** bản cũ trong `data/`, vì bản cũ dùng số bước đời trước (24, 32, 62) và tên vật phẩm chữ Hán, nên không nối được với script trong Võ Đang phái:
-  - `script/trung_nguyen_nam_khu/phuc_nguu_son/`, `script/trung_nguyen_bac_khu/phuc_nguu_son/`, `script/trung_nguyen_nam_khu/tuong_duong/tuong_duong_thanh_nha_mon_bi_dao/`.
-  - `script/trung_nguyen_nam_khu/tuong_duong/tuong_duong/`: Đặng gia tẩu, hai vệ binh nha môn, `obj/wdobj09-11`, và ba chủ tiệm (tạp hóa, dược điếm, thợ rèn). Ba chủ tiệm lấy từ `script/global/pgaming/npc/*/thanhthi/tuongduong.lua`, bỏ phần cấu hình riêng của máy chủ đó.
+  - `script/中原南区/伏牛山/`, `script/中原北区/伏牛山/`, `script/中原南区/襄阳/襄阳城衙门秘道/`.
+  - `script/中原南区/襄阳/襄阳/`: Đặng gia tẩu, hai vệ binh nha môn, `obj/wdobj09-11`, và ba chủ tiệm (tạp hóa, dược điếm, thợ rèn). Ba chủ tiệm lấy từ `script/global/pgaming/npc/*/thanhthi/tuongduong.lua`, bỏ phần cấu hình riêng của máy chủ đó.
 - **Script sửa tay**:
-  - `vo_dang_tiep_dan_de_tu.lua`: gọi `add_wd(10)` thay cho `add_wd(GetLevel())`, theo bản 6.0.
+  - `武当接引弟子.lua`: gọi `add_wd(10)` thay cho `add_wd(GetLevel())`, theo bản 6.0.
   - `skills_table.lua`, `add_wd(90)`: 365 và 368 ở cấp 1, bỏ 716, 1078, 1079 (sau SHXT).
   - `wdnpc06.lua`: bỏ lựa chọn "Nhiệm vụ kỹ năng cấp 150".
 
 ## Xác nhận cửa hàng và người chơi gần đó (#68)
 
-- Hộp bán/sửa dùng bố cục `ui/ui3/mai_mai_xac_nhan.ini` của client SHXT 2006,
+- Hộp bán/sửa dùng bố cục `ui/ui3/买卖确认.ini` của client SHXT 2006,
   các phần `SaleImg`, `RepairImg`, `BuyNumber`, `Price`, `OkBtn`, `CancelBtn`.
   Khung và các nút mua sẵn có giữ bộ hình `vltk_vi` mà cửa hàng hiện tại dùng.
-- Danh sách gần đó lấy bố cục và hình từ `ui/ui3/tuyen_trach_phu_can_ngoan_gia.ini`:
+- Danh sách gần đó lấy bố cục và hình từ `ui/ui3/选择附近玩家.ini`:
   Main 433×300, ba cột, danh sách tại (19,24), cỡ 381×176. Sprite chính cao
   314 và nút cuối đến y=310, nên vùng nhận chuột chứa cả hàng nút cuối.
 - Tin danh sách vẫn là `team_nearby`. Những hành động đã có trong server
@@ -606,16 +606,16 @@ python3 scripts/sync_vo_dang.py "$HOME/SHXT 2006" $HOME/jxser_6_bachkim/server1
 ## Phong Lăng Độ: file tọa độ quái và làm sạch script SHXT (#551)
 
 ```sh
-python scripts/sync_fengling_ferry.py --spawn-source "<đường dẫn do_thuyen_loat_quai_diem.txt>"
+python scripts/sync_fengling_ferry.py --spawn-source "<đường dẫn 渡船刷怪点.txt>"
 python scripts/sync_fengling_ferry.py --check
 python -m unittest scripts/test_sync_fengling_ferry.py
 cargo test -p gameserver fengling_ferry_data_tests
 ```
 
-- **Nguồn `settings/maps/trung_nguyen_bac_khu/do_thuyen/do_thuyen_loat_quai_diem.txt` (ngoài client SHXT 2006):**
+- **Nguồn `settings/maps/中原北区/渡船/渡船刷怪点.txt` (ngoài client SHXT 2006):**
   file này không có trong client SHXT 2006, được đồng bộ từ bản server dump cục
   bộ `D:\Games\VLOFFLINE\Server\settings\maps\ԭ\ɴ\ɴˢֵ.txt` (tên
-  gốc GBK `trung_nguyen_bac_khu\do_thuyen\do_thuyen_loat_quai_diem.txt`, 893 bytes, header `XPOS\tYPOS` + 63
+  gốc GBK `中原北区\渡船\渡船刷怪点.txt`, 893 bytes, header `XPOS\tYPOS` + 63
   dòng tọa độ; 51/63 điểm nằm trong 19 vùng `_Region_S.dat` đã nạp và không có
   điểm nào bị chặn obstacle).
 - **Script và bảng cấu hình:** dọn sạch theo phạm vi SHXT 2006 (xem bảng quyết
@@ -627,8 +627,8 @@ cargo test -p gameserver fengling_ferry_data_tests
 
 ## Đồng bộ Tây Sơn thôn và Lưỡng Thủy động (#366)
 
-Phạm vi: map `175` (`giang_nam_khu/tay_son_thon`, không đặt cấp quái) và map `181`
-(`giang_nam_khu/la_tieu_son/luong_thuy_dong_me_cung`, cấp quái `85`). Không mở map `180` (`#242`) và
+Phạm vi: map `175` (`江南区/西山村`, không đặt cấp quái) và map `181`
+(`江南区/罗霄山/两水洞迷宫`, cấp quái `85`). Không mở map `180` (`#242`) và
 `196` (`#298`).
 
 ```sh
@@ -640,8 +640,8 @@ cargo test -p gameserver xishan_liangshui_map_tests
 
 - **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` từ client SHXT
   2006 (`data/client/`). Các file `_Region_S.dat` (`175`: 56 vùng, `181`: 247
-  vùng) và script lối đi (`script/giang_nam_khu/tay_son_thon/`,
-  `script/giang_nam_khu/la_tieu_son/luong_thuy_dong_me_cung/`, cùng các trap nối ở La Tiêu sơn, Vũ Di
+  vùng) và script lối đi (`script/江南区/西山村/`,
+  `script/江南区/罗霄山/两水洞迷宫/`, cùng các trap nối ở La Tiêu sơn, Vũ Di
   sơn, Nhạn Đãng sơn) lấy từ `data/server/` (bản 6.0).
 - **Rà soát NPC Tây Sơn thôn (`175`):** `_Region_S.dat` có 0 NPC. 10 NPC được nạp
   bởi `script/global/addxishancunnpc.lua` (`李欣 2005-01-26`), toàn bộ thuộc thời
@@ -670,18 +670,18 @@ cargo test -p gameserver kunlun_data_tests
 
 - **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` lấy từ client
   SHXT 2006 (`data/client/`). Client không có `_Region_S.dat` và 94 script khu
-  vực/tiếp dẫn (`script/global/cac_phai_tiep_dan_de_tu/con_lon_tiep_dan_de_tu.lua`,
-  `script/tay_bac_bac_khu/con_lon_phai/`, `script/tay_bac_bac_khu/duoc_vuong_coc/` và
-  `script/tay_bac_bac_khu/hoang_ha_nguyen_dau/` thuộc phạm vi Côn Lôn), nên các file này lấy từ
+  vực/tiếp dẫn (`script/global/各派接引弟子/昆仑接引弟子.lua`,
+  `script/西北北区/昆仑派/`, `script/西北北区/药王谷/` và
+  `script/西北北区/黄河源头/` thuộc phạm vi Côn Lôn), nên các file này lấy từ
   `data/server/` (bản 6.0).
-- **Lưu ý Include ngoài manifest:** `lo_nhan_tuyen_co_tu.lua` còn `Include` tĩnh tới
+- **Lưu ý Include ngoài manifest:** `路人_璇玑子.lua` còn `Include` tĩnh tới
   `script/task/lv120skill/head.lua` và `script/task/150skilltask/g_task.lua`,
-  `lo_nhan_khau_anh.lua` tới `script/event/springfestival08/allbrother/findnpctask.lua`,
-  và `lo_nhan_dong_tich_nhan.lua` tới `script/misc/eventsys/eventsys.lua` (có sẵn ở đích);
+  `路人_丘英.lua` tới `script/event/springfestival08/allbrother/findnpctask.lua`,
+  và `路人_童夕颜.lua` tới `script/misc/eventsys/eventsys.lua` (có sẵn ở đích);
   các task con làm nhiệm vụ Côn Lôn cần lọc bỏ menu đời sau, giữ nguyên phạm vi
   `#560` không sửa logic nhiệm vụ.
-- **Map `228` (Hậu sơn Côn Lôn):** vào qua NPC `lo_nhan_thieu_ngoc_phi.lua` / `lo_nhan_ngu_to_chan.lua`
-  tại map `131`, rời về `131` qua trap `con_lon_hau_son/trap/ly_khai.lua`.
+- **Map `228` (Hậu sơn Côn Lôn):** vào qua NPC `路人_邵玉飞.lua` / `路人_鱼素真.lua`
+  tại map `131`, rời về `131` qua trap `昆仑后山/trap/离开.lua`.
 
 ---
 
@@ -699,13 +699,13 @@ cargo test -p gameserver tong_kim_map_tests
 
 - **Map `44`, `323-331`, `344-355`, `360-380`, `384-386`, `516-517`:** đã có trong
   `WorldSet.ini`, đủ `_Region_S.dat` và `_Region_C.dat`.
-- **Map `357-359` (`dac_thu_dung_dia/binh_nguyen_don_khieu_chien_truong`, rect `95,95,100,99`):** server có sẵn
+- **Map `357-359` (`特殊用地/平原单挑战场`, rect `95,95,100,99`):** server có sẵn
   21 `_Region_S.dat`. Client đã được bổ sung đủ **25 `_Region_C.dat`** trích xuất
   từ `SHXT 2006\data\update01.pak` (17.609 entries) qua `pak-unpack` theo rect
-  chuẩn `95,95,100,99` từ `server/maps/dac_thu_dung_dia/binh_nguyen_don_khieu_chien_truong.wor` (đồng thời sửa
-  `client/maps/dac_thu_dung_dia/binh_nguyen_don_khieu_chien_truong.wor` vốn bị `rect=95,94,100,80` đảo ngược
+  chuẩn `95,95,100,99` từ `server/maps/特殊用地/平原单挑战场.wor` (đồng thời sửa
+  `client/maps/特殊用地/平原单挑战场.wor` vốn bị `rect=95,94,100,80` đảo ngược
   trong `update01.pak`); phủ 100% cả 21 tọa độ vùng của server.
-- **Map `381-383` (`dac_thu_dung_dia/mat_lam_chien_truong`, rect `97,78,132,102`) — blocker nguồn dữ liệu:**
+- **Map `381-383` (`特殊用地/密林战场`, rect `97,78,132,102`) — blocker nguồn dữ liệu:**
   client có đủ 420 `_Region_C.dat`, nhưng server **không có** `_Region_S.dat` và
   chưa đăng ký vào `WorldSet.ini`. Bản server 6.0 `maps.pak` chỉ có `新密林战场`
   (330 file) thay cho `密林战场`; `update03.pak`/`update3.pak` chỉ có 7 file
@@ -733,30 +733,30 @@ cargo test -p gameserver huanghe_yaowang_map_tests
 - **An toàn lối sang `125-130`:** `cb_new_world` kiểm tra map đã tải; khi `125`
   chưa nạp, người chơi giữ nguyên ở map `122` và nhận thông báo chưa tải map.
 - **Danh sách 93 script khu vực lấy từ server 6.0** (không có ở client SHXT 2006):
-  - `script/tay_bac_bac_khu/hoang_ha_nguyen_dau/` (44 file):
-    - `luu_tien_dong_tang_1/npc/chien_dau_kll60_trung_nguyen_son_tac_thu_linh.lua`, `luu_tien_dong_tang_1/trap/luu_tien_dong_tang_1_1_to_hoang_ha_nguyen_dau_4.lua`, `luu_tien_dong_tang_1/trap/luu_tien_dong_tang_1_2_to_hoang_ha_nguyen_dau_5.lua`, `luu_tien_dong_tang_1/trap/luu_tien_dong_tang_1_4_to_luu_tien_dong_tang_2_1.lua`, `luu_tien_dong_tang_1/trap/luu_tien_dong_tang_1_5_to_luu_tien_dong_tang_2_2.lua`, `luu_tien_dong_tang_1/trap/luu_tien_dong_tang_1_6_to_luu_tien_dong_tang_2_3.lua`
-    - `luu_tien_dong_tang_2/npc/chien_dau_kll60_tay_nam_son_tac_thu_linh.lua`, `luu_tien_dong_tang_2/trap/luu_tien_dong_tang_2_1_to_luu_tien_dong_tang_1_4.lua`, `luu_tien_dong_tang_2/trap/luu_tien_dong_tang_2_2_to_luu_tien_dong_tang_1_5.lua`, `luu_tien_dong_tang_2/trap/luu_tien_dong_tang_2_3_to_luu_tien_dong_tang_1_6.lua`, `luu_tien_dong_tang_2/trap/luu_tien_dong_tang_2_4_to_luu_tien_dong_tang_3_1.lua`, `luu_tien_dong_tang_2/trap/luu_tien_dong_tang_2_5_to_luu_tien_dong_tang_3_2.lua`
-    - `luu_tien_dong_tang_3/npc/chien_dau_kll60_giang_nam_son_tac_thu_linh.lua`, `luu_tien_dong_tang_3/trap/luu_tien_dong_tang_3_1_to_luu_tien_dong_tang_2_4.lua`, `luu_tien_dong_tang_3/trap/luu_tien_dong_tang_3_2_to_luu_tien_dong_tang_2_5.lua`, `luu_tien_dong_tang_3/trap/luu_tien_dong_tang_3_3_to_luu_tien_dong_tang_4_1.lua`, `luu_tien_dong_tang_3/trap/luu_tien_dong_tang_3_4_to_luu_tien_dong_tang_4_2.lua`, `luu_tien_dong_tang_3/trap/luu_tien_dong_tang_3_5_to_luu_tien_dong_tang_4_3.lua`
-    - `luu_tien_dong_tang_4/npc/chien_dau_kll60_tay_bac_son_tac_thu_linh.lua`, `luu_tien_dong_tang_4/trap/luu_tien_dong_tang_4_1_to_luu_tien_dong_tang_3_3.lua`, `luu_tien_dong_tang_4/trap/luu_tien_dong_tang_4_2_to_luu_tien_dong_tang_3_4.lua`, `luu_tien_dong_tang_4/trap/luu_tien_dong_tang_4_3_to_luu_tien_dong_tang_3_5.lua`, `luu_tien_dong_tang_4/trap/luu_tien_dong_tang_4_4_to_luu_tien_dong_tang_5_1.lua`, `luu_tien_dong_tang_4/trap/luu_tien_dong_tang_4_5_to_luu_tien_dong_tang_5_2.lua`
-    - `luu_tien_dong_tang_5/npc/chien_dau_kll60_son_tac_thu_linh.lua`, `luu_tien_dong_tang_5/trap/luu_tien_dong_tang_5_1_to_luu_tien_dong_tang_4_4.lua`, `luu_tien_dong_tang_5/trap/luu_tien_dong_tang_5_2_to_luu_tien_dong_tang_4_5.lua`, `luu_tien_dong_tang_5/trap/luu_tien_dong_tang_5_3_to_luu_tien_dong_tang_6.lua`
-    - `luu_tien_dong_tang_6/obj/kiem_thap_kll60_bao_tuong.lua`, `luu_tien_dong_tang_6/trap/luu_tien_dong_tang_6_to_luu_tien_dong_tang_5_3.lua`
-    - `lao_ho_dong_me_cung/trap/lao_ho_dong_me_cung_1_to_hoang_ha_nguyen_dau_1.lua`, `lao_ho_dong_me_cung/trap/lao_ho_dong_me_cung_2_to_hien_vien_dong_me_cung_3.lua`
-    - `hien_vien_dong_me_cung/trap/hien_vien_dong_me_cung_1_to_hoang_ha_nguyen_dau_2.lua`, `hien_vien_dong_me_cung/trap/hien_vien_dong_me_cung_2_to_hoang_ha_nguyen_dau_3.lua`, `hien_vien_dong_me_cung/trap/hien_vien_dong_me_cung_3_to_lao_ho_dong_me_cung_2.lua`
-    - `hoang_ha_nguyen_dau/npc/chien_dau_tuyet_bao_vuong.lua`, `hoang_ha_nguyen_dau/npc/lo_nhan_kll60_lao_gia.lua`, `hoang_ha_nguyen_dau/obj/lo_tieu_hoang_ha_nguyen_dau_to_long_mon_tran.lua`, `hoang_ha_nguyen_dau/trap/hoang_ha_nguyen_dau_1_to_lao_ho_dong_me_cung_1.lua`, `hoang_ha_nguyen_dau/trap/hoang_ha_nguyen_dau_2_to_hien_vien_dong_me_cung_1.lua`, `hoang_ha_nguyen_dau/trap/hoang_ha_nguyen_dau_3_to_hien_vien_dong_me_cung_2.lua`, `hoang_ha_nguyen_dau/trap/hoang_ha_nguyen_dau_4_to_luu_tien_dong_tang_1_1.lua`, `hoang_ha_nguyen_dau/trap/hoang_ha_nguyen_dau_5_to_luu_tien_dong_tang_1_2.lua`, `hoang_ha_nguyen_dau/trap/hoang_ha_nguyen_dau_to_long_mon_tran.lua`
-  - `script/tay_bac_bac_khu/duoc_vuong_coc/` (49 file):
-    - `duoc_vuong_dong_tang_1/npc/chien_dau_kll20_tho_phi.lua`, `duoc_vuong_dong_tang_1/trap/duoc_vuong_dong_tang_1_1_to_duoc_vuong_coc_2.lua`, `duoc_vuong_dong_tang_1/trap/duoc_vuong_dong_tang_1_2_to_duoc_vuong_dong_tang_2_2.lua`, `duoc_vuong_dong_tang_1/trap/duoc_vuong_dong_tang_1_3_to_duoc_vuong_dong_tang_2_3.lua`, `duoc_vuong_dong_tang_1/trap/duoc_vuong_dong_tang_1_4_to_duoc_vuong_dong_tang_2_4.lua`, `duoc_vuong_dong_tang_1/trap/duoc_vuong_dong_tang_1_5_to_duoc_vuong_dong_tang_2_5.lua`, `duoc_vuong_dong_tang_1/trap/duoc_vuong_dong_tang_1_6_to_duoc_vuong_dong_tang_3_1.lua`
-    - `duoc_vuong_dong_tang_2/trap/duoc_vuong_dong_tang_2_1_to_duoc_vuong_coc_3.lua`, `duoc_vuong_dong_tang_2/trap/duoc_vuong_dong_tang_2_2_to_duoc_vuong_dong_tang_1_2.lua`, `duoc_vuong_dong_tang_2/trap/duoc_vuong_dong_tang_2_3_to_duoc_vuong_dong_tang_1_3.lua`, `duoc_vuong_dong_tang_2/trap/duoc_vuong_dong_tang_2_4_to_duoc_vuong_dong_tang_1_4.lua`, `duoc_vuong_dong_tang_2/trap/duoc_vuong_dong_tang_2_5_to_duoc_vuong_dong_tang_1_5.lua`
-    - `duoc_vuong_dong_tang_3/trap/duoc_vuong_dong_tang_3_1_to_duoc_vuong_dong_tang_1_6.lua`, `duoc_vuong_dong_tang_3/trap/duoc_vuong_dong_tang_3_2_to_duoc_vuong_dong_tang_3_3.lua`, `duoc_vuong_dong_tang_3/trap/duoc_vuong_dong_tang_3_3_to_duoc_vuong_dong_tang_3_2.lua`, `duoc_vuong_dong_tang_3/trap/duoc_vuong_dong_tang_3_4_to_duoc_vuong_dong_tang_4_1.lua`, `duoc_vuong_dong_tang_3/trap/duoc_vuong_dong_tang_3_5_to_duoc_vuong_dong_tang_4_2.lua`
-    - `duoc_vuong_dong_tang_4/npc/chien_dau_xuyen_son.lua`, `duoc_vuong_dong_tang_4/trap/duoc_vuong_dong_tang_4_1_to_duoc_vuong_dong_tang_3_4.lua`, `duoc_vuong_dong_tang_4/trap/duoc_vuong_dong_tang_4_2_to_duoc_vuong_dong_tang_3_5.lua`
-    - `duoc_vuong_coc/npc/chien_dau_kll10_dong_vat.lua`, `duoc_vuong_coc/npc/tay_tiem_nang_dich_dao_si.lua`, `duoc_vuong_coc/obj/lo_tieu_duoc_vuong_coc_to_long_mon_tran.lua`, `duoc_vuong_coc/trap/duoc_vuong_coc_1_to_tuyet_bao_dong_tang_1_1.lua`, `duoc_vuong_coc/trap/duoc_vuong_coc_2_to_duoc_vuong_dong_tang_1_1.lua`, `duoc_vuong_coc/trap/duoc_vuong_coc_3_to_duoc_vuong_dong_tang_2_1.lua`, `duoc_vuong_coc/trap/duoc_vuong_coc_to_long_mon_tran.lua`
-    - `tuyet_bao_dong_tang_1/npc/chien_dau_kll30_tuyet_bao.lua`, `tuyet_bao_dong_tang_1/trap/tuyet_bao_dong_tang_1_1_to_duoc_vuong_coc_1.lua`, `tuyet_bao_dong_tang_1/trap/tuyet_bao_dong_tang_1_2_to_tuyet_bao_dong_tang_2_1.lua`, `tuyet_bao_dong_tang_1/trap/tuyet_bao_dong_tang_1_3_to_tuyet_bao_dong_tang_4_1.lua`, `tuyet_bao_dong_tang_1/trap/tuyet_bao_dong_tang_1_4_to_tuyet_bao_dong_tang_8_1.lua`
-    - `tuyet_bao_dong_tang_2/trap/tuyet_bao_dong_tang_2_1_to_tuyet_bao_dong_tang_1_2.lua`, `tuyet_bao_dong_tang_2/trap/tuyet_bao_dong_tang_2_2_to_tuyet_bao_dong_tang_6_1.lua`, `tuyet_bao_dong_tang_2/trap/tuyet_bao_dong_tang_2_3_to_tuyet_bao_dong_tang_8_1.lua`, `tuyet_bao_dong_tang_2/trap/tuyet_bao_dong_tang_2_4_to_tuyet_bao_dong_tang_8_1.lua`
-    - `tuyet_bao_dong_tang_3/trap/tuyet_bao_dong_tang_3_1_to_tuyet_bao_dong_tang_4_2.lua`, `tuyet_bao_dong_tang_3/trap/tuyet_bao_dong_tang_3_2_to_tuyet_bao_dong_tang_5_1.lua`
-    - `tuyet_bao_dong_tang_4/trap/tuyet_bao_dong_tang_4_1_to_tuyet_bao_dong_tang_1_3.lua`, `tuyet_bao_dong_tang_4/trap/tuyet_bao_dong_tang_4_2_to_tuyet_bao_dong_tang_3_1.lua`, `tuyet_bao_dong_tang_4/trap/tuyet_bao_dong_tang_4_3_to_tuyet_bao_dong_tang_2_1.lua`, `tuyet_bao_dong_tang_4/trap/tuyet_bao_dong_tang_4_4_to_tuyet_bao_dong_tang_8_1.lua`
-    - `tuyet_bao_dong_tang_5/trap/tuyet_bao_dong_tang_5_1_to_tuyet_bao_dong_tang_3_2.lua`
-    - `tuyet_bao_dong_tang_6/trap/tuyet_bao_dong_tang_6_1_to_tuyet_bao_dong_tang_2_2.lua`
-    - `tuyet_bao_dong_tang_7/trap/tuyet_bao_dong_tang_7_1_to_tuyet_bao_dong_tang_8_2.lua`
-    - `tuyet_bao_dong_tang_8/trap/tuyet_bao_dong_tang_8_1_to_tuyet_bao_dong_tang_1_4.lua`, `tuyet_bao_dong_tang_8/trap/tuyet_bao_dong_tang_8_2_to_tuyet_bao_dong_tang_7_1.lua`, `tuyet_bao_dong_tang_8/trap/tuyet_bao_dong_tang_8_3_to_tuyet_bao_dong_tang_2_1.lua`, `tuyet_bao_dong_tang_8/trap/tuyet_bao_dong_tang_8_4_to_tuyet_bao_dong_tang_2_1.lua`
+  - `script/西北北区/黄河源头/` (44 file):
+    - `留仙洞一层/npc/战斗_kll60_中原山贼首领.lua`, `留仙洞一层/trap/留仙洞一层1to黄河源头4.lua`, `留仙洞一层/trap/留仙洞一层2to黄河源头5.lua`, `留仙洞一层/trap/留仙洞一层4to留仙洞二层1.lua`, `留仙洞一层/trap/留仙洞一层5to留仙洞二层2.lua`, `留仙洞一层/trap/留仙洞一层6to留仙洞二层3.lua`
+    - `留仙洞二层/npc/战斗_kll60_西南山贼首领.lua`, `留仙洞二层/trap/留仙洞二层1to留仙洞一层4.lua`, `留仙洞二层/trap/留仙洞二层2to留仙洞一层5.lua`, `留仙洞二层/trap/留仙洞二层3to留仙洞一层6.lua`, `留仙洞二层/trap/留仙洞二层4to留仙洞三层1.lua`, `留仙洞二层/trap/留仙洞二层5to留仙洞三层2.lua`
+    - `留仙洞三层/npc/战斗_kll60_江南山贼首领.lua`, `留仙洞三层/trap/留仙洞三层1to留仙洞二层4.lua`, `留仙洞三层/trap/留仙洞三层2to留仙洞二层5.lua`, `留仙洞三层/trap/留仙洞三层3to留仙洞四层1.lua`, `留仙洞三层/trap/留仙洞三层4to留仙洞四层2.lua`, `留仙洞三层/trap/留仙洞三层5to留仙洞四层3.lua`
+    - `留仙洞四层/npc/战斗_kll60_西北山贼首领.lua`, `留仙洞四层/trap/留仙洞四层1to留仙洞三层3.lua`, `留仙洞四层/trap/留仙洞四层2to留仙洞三层4.lua`, `留仙洞四层/trap/留仙洞四层3to留仙洞三层5.lua`, `留仙洞四层/trap/留仙洞四层4to留仙洞五层1.lua`, `留仙洞四层/trap/留仙洞四层5to留仙洞五层2.lua`
+    - `留仙洞五层/npc/战斗_kll60_山贼首领.lua`, `留仙洞五层/trap/留仙洞五层1to留仙洞四层4.lua`, `留仙洞五层/trap/留仙洞五层2to留仙洞四层5.lua`, `留仙洞五层/trap/留仙洞五层3to留仙洞六层.lua`
+    - `留仙洞六层/obj/捡拾_kll60_宝箱.lua`, `留仙洞六层/trap/留仙洞六层to留仙洞五层3.lua`
+    - `老虎洞迷宫/trap/老虎洞迷宫1to黄河源头1.lua`, `老虎洞迷宫/trap/老虎洞迷宫2to轩辕洞迷宫3.lua`
+    - `轩辕洞迷宫/trap/轩辕洞迷宫1to黄河源头2.lua`, `轩辕洞迷宫/trap/轩辕洞迷宫2to黄河源头3.lua`, `轩辕洞迷宫/trap/轩辕洞迷宫3to老虎洞迷宫2.lua`
+    - `黄河源头/npc/战斗_雪豹王.lua`, `黄河源头/npc/路人_kll60_老者.lua`, `黄河源头/obj/路标_黄河源头to龙门镇.lua`, `黄河源头/trap/黄河源头1to老虎洞迷宫1.lua`, `黄河源头/trap/黄河源头2to轩辕洞迷宫1.lua`, `黄河源头/trap/黄河源头3to轩辕洞迷宫2.lua`, `黄河源头/trap/黄河源头4to留仙洞一层1.lua`, `黄河源头/trap/黄河源头5to留仙洞一层2.lua`, `黄河源头/trap/黄河源头to龙门镇.lua`
+  - `script/西北北区/药王谷/` (49 file):
+    - `药王洞一层/npc/战斗_kll20_土匪.lua`, `药王洞一层/trap/药王洞一层1to药王谷2.lua`, `药王洞一层/trap/药王洞一层2to药王洞二层2.lua`, `药王洞一层/trap/药王洞一层3to药王洞二层3.lua`, `药王洞一层/trap/药王洞一层4to药王洞二层4.lua`, `药王洞一层/trap/药王洞一层5to药王洞二层5.lua`, `药王洞一层/trap/药王洞一层6to药王洞三层1.lua`
+    - `药王洞二层/trap/药王洞二层1to药王谷3.lua`, `药王洞二层/trap/药王洞二层2to药王洞一层2.lua`, `药王洞二层/trap/药王洞二层3to药王洞一层3.lua`, `药王洞二层/trap/药王洞二层4to药王洞一层4.lua`, `药王洞二层/trap/药王洞二层5to药王洞一层5.lua`
+    - `药王洞三层/trap/药王洞三层1to药王洞一层6.lua`, `药王洞三层/trap/药王洞三层2to药王洞三层3.lua`, `药王洞三层/trap/药王洞三层3to药王洞三层2.lua`, `药王洞三层/trap/药王洞三层4to药王洞四层1.lua`, `药王洞三层/trap/药王洞三层5to药王洞四层2.lua`
+    - `药王洞四层/npc/战斗_穿山.lua`, `药王洞四层/trap/药王洞四层1to药王洞三层4.lua`, `药王洞四层/trap/药王洞四层2to药王洞三层5.lua`
+    - `药王谷/npc/战斗_kll10_动物.lua`, `药王谷/npc/洗潜能的道士.lua`, `药王谷/obj/路标_药王谷to龙门镇.lua`, `药王谷/trap/药王谷1to雪豹洞一层1.lua`, `药王谷/trap/药王谷2to药王洞一层1.lua`, `药王谷/trap/药王谷3to药王洞二层1.lua`, `药王谷/trap/药王谷to龙门镇.lua`
+    - `雪豹洞一层/npc/战斗_kll30_雪豹.lua`, `雪豹洞一层/trap/雪豹洞一层1to药王谷1.lua`, `雪豹洞一层/trap/雪豹洞一层2to雪豹洞二层1.lua`, `雪豹洞一层/trap/雪豹洞一层3to雪豹洞四层1.lua`, `雪豹洞一层/trap/雪豹洞一层4to雪豹洞八层1.lua`
+    - `雪豹洞二层/trap/雪豹洞二层1to雪豹洞一层2.lua`, `雪豹洞二层/trap/雪豹洞二层2to雪豹洞六层1.lua`, `雪豹洞二层/trap/雪豹洞二层3to雪豹洞八层1.lua`, `雪豹洞二层/trap/雪豹洞二层4to雪豹洞八层1.lua`
+    - `雪豹洞三层/trap/雪豹洞三层1to雪豹洞四层2.lua`, `雪豹洞三层/trap/雪豹洞三层2to雪豹洞五层1.lua`
+    - `雪豹洞四层/trap/雪豹洞四层1to雪豹洞一层3.lua`, `雪豹洞四层/trap/雪豹洞四层2to雪豹洞三层1.lua`, `雪豹洞四层/trap/雪豹洞四层3to雪豹洞二层1.lua`, `雪豹洞四层/trap/雪豹洞四层4to雪豹洞八层1.lua`
+    - `雪豹洞五层/trap/雪豹洞五层1to雪豹洞三层2.lua`
+    - `雪豹洞六层/trap/雪豹洞六层1to雪豹洞二层2.lua`
+    - `雪豹洞七层/trap/雪豹洞七层1to雪豹洞八层2.lua`
+    - `雪豹洞八层/trap/雪豹洞八层1to雪豹洞一层4.lua`, `雪豹洞八层/trap/雪豹洞八层2to雪豹洞七层1.lua`, `雪豹洞八层/trap/雪豹洞八层3to雪豹洞二层1.lua`, `雪豹洞八层/trap/雪豹洞八层4to雪豹洞二层1.lua`
 
 ---
 
@@ -780,22 +780,22 @@ cargo test -p gameserver tianwang_data_tests
 
 - **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` lấy từ client
   SHXT 2006 (`data/client/`). Client không có `_Region_S.dat` và 97 script trong
-  manifest (`script/global/cac_phai_tiep_dan_de_tu/thien_vuong_tiep_dan_de_tu.lua`, `script/luong_ho_khu/thien_vuong_bang/`,
+  manifest (`script/global/各派接引弟子/天王接引弟子.lua`, `script/两湖区/天王帮/`,
   các NPC/trap/obj liên quan tại `巴陵县`, `武陵山`, `神农架`, cùng 3 NPC liên
-  phái `lo_nhan_truong_tieu_tuyen.lua`, `lo_nhan_ha_mo_tuyet.lua`, `lo_nhan_khau_anh.lua`), nên các file này
+  phái `路人_张小泉.lua`, `路人_何暮雪.lua`, `路人_丘英.lua`), nên các file này
   lấy từ `data/server/` (bản 6.0).
 - **Bảo toàn dữ liệu dùng chung:** công cụ không ghi đè file đã có ở đích (giữ
   nguyên `script/global/skills_table.lua`, nhánh Sơ nhập Long Ngũ
-  `jiaoyutasknpc.lua` trên `ba_lang_huyen_tap_hoa_diem_lao_ban_doi_thoai.lua` và
-  `ba_lang_huyen_duoc_diem_lao_ban_doi_thoai.lua`, và các script phái khác).
+  `jiaoyutasknpc.lua` trên `巴陵县_杂货店老板对话.lua` và
+  `巴陵县_药店老板对话.lua`, và các script phái khác).
 - **Lưu ý hậu SHXT:** `twnpc03.lua` còn hook `EventSys`, `twnpc10.lua` còn
   `Include` tới `120skill`/`150skill`/`daiyitoushi`/`G_TASK`. PR nền `#561` không
   sửa logic nhiệm vụ; việc dọn hook và chỉnh `add_tw` thực hiện ở task con.
-- **Tuyến thuyền hai chiều:** Ba Lăng (`53`, `ba_lang_huyen_dong_dinh_ho_ma_dau_thuyen_phu_1/2_doi_thoai.lua`)
-  ↔ Thiên Vương (`59`, `thien_vuong_bang_ma_dau_bang_chung_doi_thoai.lua`) ↔ Thanh Loa đảo (`68`,
+- **Tuyến thuyền hai chiều:** Ba Lăng (`53`, `巴陵县_洞庭湖码头船夫1/2对话.lua`)
+  ↔ Thiên Vương (`59`, `天王帮_码头帮众对话.lua`) ↔ Thanh Loa đảo (`68`,
   `twnpc11.lua`).
 - **Đáy Động Đình hồ tầng 1 ↔ tầng 2 (`66 ↔ 67`):** lối đi đặt trong `OBJ_SECTION`
-  (vật thể cầu thang) trỏ tới `dong_dinh_ho_de_1_to_dong_dinh_ho_de_2.lua` / `dong_dinh_ho_de_2_to_dong_dinh_ho_de_1.lua`.
+  (vật thể cầu thang) trỏ tới `洞庭湖底1to洞庭湖底2.lua` / `洞庭湖底2to洞庭湖底1.lua`.
 
 ---
 
@@ -817,23 +817,23 @@ cargo test -p gameserver tianren_data_tests
 
 - **Nguồn dữ liệu:** địa hình/hình ảnh `.wor` và `_Region_C.dat` lấy từ client
   SHXT 2006 (`data/client/`). Client không có `_Region_S.dat` và 86 script trong
-  manifest (`script/global/cac_phai_tiep_dan_de_tu/thien_nhan_tiep_dan_de_tu.lua`, `script/trung_nguyen_bac_khu/thien_nhan_giao/`,
+  manifest (`script/global/各派接引弟子/天忍接引弟子.lua`, `script/中原北区/天忍教/`,
   các script liên quan tại `华山`, `秦陵`, `剑阁西北`, `剑阁中原`, `汴京` và
   `铁塔迷宫1..3`), nên các file này lấy từ `data/server/` (bản 6.0).
 - **Phối hợp `scripts/sync_tianren_shxt.py`:** `scripts/sync_tianren.py` kiểm
   tra và gọi `sync_tianren_shxt.sync` để bỏ kỹ năng 120 (`715`), không ghi đè
   trọn `script/global/skills_table.lua`. Chạy lại idempotent.
 - **Bảo toàn nhánh dùng chung:** không ghi đè file đã có ở đích; giữ nguyên
-  nhánh Thiếu Lâm (`task 38` byte 2 trên `bien_kinh_lo_nhan_16_khat_cai_doi_thoai.lua`), Cái Bang
-  (`task 30` byte 2 trên `bien_kinh_lo_nhan_15_luu_vien_ngoai_doi_thoai.lua` và `trnpc03.lua`), Đường
+  nhánh Thiếu Lâm (`task 38` byte 2 trên `汴京_路人16乞丐对话.lua`), Cái Bang
+  (`task 30` byte 2 trên `汴京_路人15刘员外对话.lua` và `trnpc03.lua`), Đường
   Môn (`Uworld123 == 60`), Hoàng Kim Tà phái (`Uworld1003 == 360`) và thế giới
   (`Uworld51 == 50` trên `trnpc08.lua`).
 - **Thiết Tháp tầng 1 ↔ 2 ↔ 3 (`38 ↔ 39 ↔ 40`):** lối đi đặt bằng `OBJ_SECTION`
-  (vật thể cầu thang) trỏ tới `thiet_thap_me_cung_1_to_thiet_thap_me_cung_2.lua`,
-  `thiet_thap_me_cung_2_to_thiet_thap_me_cung_1.lua`, `thiet_thap_me_cung_2_to_thiet_thap_me_cung_3.lua`,
-  `thiet_thap_me_cung_3_to_thiet_thap_me_cung_2.lua`.
+  (vật thể cầu thang) trỏ tới `铁塔迷宫1to铁塔迷宫2.lua`,
+  `铁塔迷宫2to铁塔迷宫1.lua`, `铁塔迷宫2to铁塔迷宫3.lua`,
+  `铁塔迷宫3to铁塔迷宫2.lua`.
 - **Phối hợp `#364` (map `6/43`):** map `6` có `trenemy04_1/2` trong vùng đã
-  nạp, map `43` có trap `kiem_cac_trung_nguyen_to_toa_van_dong.lua` tới `6`, và `trnpc03.lua` có đường
+  nạp, map `43` có trap `剑阁中原to锁云洞.lua` tới `6`, và `trnpc03.lua` có đường
   `NewWorld(43, ...)`.
 - **Lưu ý hậu SHXT:** sau bản vá `#571`, `trnpc08.lua` chỉ giữ lời thoại trong
   `Skill150Dialog`, không gọi `G_TASK` hay `CheckIsCanGet150SkillTask`.
@@ -851,7 +851,7 @@ cargo test -p gameserver tianren_30_50 -- --nocapture
 ```
 
 Bản vá cục bộ trên
-`script/trung_nguyen_bac_khu/thien_nhan_giao/thien_nhan_giao_that_noi_3/npc/trnpc08/trnpc08.lua` giữ nguyên
+`script/中原北区/天忍教/天忍教室内3/npc/trnpc08/trnpc08.lua` giữ nguyên
 thứ tự nhánh `task 1003 == 360`, nhiệm vụ cấp 50 và `task 123 == 60`, các
 callback cùng phần thưởng SHXT. Chỉ đổi thân `Skill150Dialog` sang `Talk`
 với lời thoại cũ, bỏ Include `150skilltask/g_task.lua` nếu còn hoạt động và
@@ -862,16 +862,16 @@ file trong lượt vá cục bộ. Không đổi Rust gameplay/Lua API hay tỉ 
 Nguồn server 6.0 đã có trong `data/server/` được dùng vì client SHXT không
 có các script nhiệm vụ này (đường dẫn đầy đủ nằm trong manifest):
 
-- `script/trung_nguyen_bac_khu/thien_nhan_giao/thien_nhan_giao_that_noi_3/npc/`: `trnpc05/trnpc05.lua`,
+- `script/中原北区/天忍教/天忍教室内3/npc/`: `trnpc05/trnpc05.lua`,
   `trnpc07/trnpc07.lua`, `trnpc08/trnpc08.lua`; và
-  `script/trung_nguyen_bac_khu/thien_nhan_giao/thien_nhan_giao_that_ngoai/npc/trnpc03/trnpc03.lua`.
-- `script/tay_bac_nam_khu/tan_lang/tan_thuy_hoang_lang_dia_ha_tang_1/npc/`:
+  `script/中原北区/天忍教/天忍教室外/npc/trnpc03/trnpc03.lua`.
+- `script/西北南区/秦陵/秦始皇陵地下一层/npc/`:
   `trenemy03_1/trenemy03_1.lua`, `trenemy03_2/trenemy03_2.lua`,
   `trenemy03_3/trenemy03_3.lua`; cùng
-  `script/tay_bac_nam_khu/tan_lang/tan_lang/npc/trnpc06/trnpc06.lua`.
-- `script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung/npc/`:
+  `script/西北南区/秦陵/秦陵/npc/trnpc06/trnpc06.lua`.
+- `script/西北南区/剑阁西北/锁云洞迷宫/npc/`:
   `trenemy04_1/trenemy04_1.lua`, `trenemy04_2/trenemy04_2.lua`.
-- `script/trung_nguyen_bac_khu/bien_kinh/thiet_thap_me_cung_1/`: `npc/trenemy05_1/trenemy05_1.lua`,
+- `script/中原北区/汴京/铁塔迷宫1/`: `npc/trenemy05_1/trenemy05_1.lua`,
   `obj/trobj01.lua`; tầng `铁塔迷宫2` tương ứng `trenemy05_2`/`trobj02.lua`,
   tầng `铁塔迷宫3` tương ứng `trenemy05_3`/`trobj03.lua`.
 - Thư viện hồi quy Hoàng Kim Tà phái: `script/task/newtask/newtask_head.lua`,
@@ -894,7 +894,7 @@ Dùng thêm `--check` để kiểm tra. Script đổi lời gọi cấp kỹ nă
 
 `scripts/sync_wudu.py <client> <server> --output <data>` đồng bộ map và script theo `scripts/wudu_data_manifest.json`. Dùng `--check` để kiểm tra, `--patch-only data/server` để vá runtime đã có (nhớ chạy `python3 scripts/doi_ten_du_lieu.py data/client data/server --hoan-tac` trước và `--ghi` sau khi chạy công cụ `sync_*.py`). Công cụ chỉ vá lời nhập môn và menu Giáo Chủ, giữ phần nhiệm vụ Lua.
 
-Ưu tiên client SHXT 2006. Các script không có trong client đã trích xuất dùng nguồn server dự phòng. Danh sách từng đường dẫn và SHA-256 của bản runtime đối chiếu nằm trong `server_script_inventory` của manifest. Hai file được vá là `script/global/cac_phai_tiep_dan_de_tu/ngu_doc_tiep_dan_de_tu.lua` và `script/giang_nam_khu/ngu_doc_giao/tong_trai/npc/lo_nhan_giao_chu_hac_dien_lang_quan.lua`. Nguồn client hiện có không chứa hai file này. Hash ghi nhận bản runtime đã đối chiếu, có thể khác bản dịch khác.
+Ưu tiên client SHXT 2006. Các script không có trong client đã trích xuất dùng nguồn server dự phòng. Danh sách từng đường dẫn và SHA-256 của bản runtime đối chiếu nằm trong `server_script_inventory` của manifest. Hai file được vá là `script/global/各派接引弟子/五毒接引弟子.lua` và `script/江南区/五毒教/总寨/npc/路人_教主黑面郎君.lua`. Nguồn client hiện có không chứa hai file này. Hash ghi nhận bản runtime đã đối chiếu, có thể khác bản dịch khác.
 
 ### Ký danh Nga My
 
@@ -910,10 +910,10 @@ Dùng `--check` để kiểm tra đăng ký map, vùng và cấp quái. Chạy l
 file đích đã có. Dữ liệu thực nằm ngoài Git.
 
 Client SHXT hiện có không chứa các script khu vực cần đồng bộ. Nguồn server
-6.0 cung cấp các cây script `script/tay_bac_nam_khu/kiem_cac_tay_bac/kinh_hoang_dong_me_cung`
-(5 trap chiều ra/nối động của map 5), `script/tay_bac_nam_khu/kiem_cac_tay_bac/toa_van_dong_me_cung`
-(5 trap chiều ra/nối động của map 6), `script/tay_nam_bac_khu/kiem_cac_tay_nam`,
-`script/trung_nguyen_bac_khu/kiem_cac_trung_nguyen` và các trap liên kết
+6.0 cung cấp các cây script `script/西北南区/剑阁西北/经皇洞迷宫`
+(5 trap chiều ra/nối động của map 5), `script/西北南区/剑阁西北/锁云洞迷宫`
+(5 trap chiều ra/nối động của map 6), `script/西南北区/剑阁西南`,
+`script/中原北区/剑阁中原` và các trap liên kết
 trong Thành Đô và Thiên Tâm động được liệt kê tại `INCOMING` / `REQUIRED`.
 Script mới được chuyển sang UTF-8 có BOM. Đủ 2 chiều cho mọi lối liên kết
 (`11 ↔ 19`, `42 ↔ 43`, `19 ↔ 5`, `43 ↔ 6`, `5 ↔ 6`, nội bộ `6 ↔ 6`); lối từ

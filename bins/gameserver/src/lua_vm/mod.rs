@@ -1419,7 +1419,7 @@ thread_local! {
 }
 
 fn script_cache_key(script_vpath: &str) -> String {
-    jx_data::ten_file::to_new(script_vpath.trim()).replace('/', "\\").to_ascii_lowercase()
+    script_vpath.trim().replace('/', "\\").to_ascii_lowercase()
 }
 
 /// Checks whether `script_vpath` or any transitively `Include(...)`d script references

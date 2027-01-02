@@ -224,25 +224,192 @@ pub struct DaTauState {
     pub reward_ready: bool,
     pub prise_title: String,
     pub prise_options: Vec<(String, u8)>,
+    // Synced from `datau_task` (#684):
+    pub task_kind: i32,
+    pub task_row: i32,
+    pub daily_done: u16,
+    pub task_cur: i32,
+    pub task_need: i32,
+    pub target_map: i32,
+    pub genre: i32,
+    pub detail: i32,
+    pub particular: i32,
+    pub level: i32,
+    pub series: i32,
+    pub magic_id: i32,
+    pub magic_min: i32,
+    pub magic_max: i32,
+    pub shop_price: i32,
+    pub task_ready: bool,
+    pub task_summary: String,
+    pub auto_status: String,
+    pub auto_cd: f32,
 }
 
 impl DaTauState {
     pub fn quest_desc(&self) -> String {
         let status = match self.kind {
             0 => "Chưa bắt đầu chuỗi nhiệm vụ Dã Tẩu. Hãy đối thoại với Dã Tẩu để nhận.",
+            1 if !self.task_summary.is_empty() => self.task_summary.as_str(),
             1 => "Đang thực hiện nhiệm vụ Dã Tẩu hiện tại. Gặp Dã Tẩu để kiểm tra và trả nhiệm vụ.",
             2 => "Đã hoàn thành nhiệm vụ! Hãy chọn phần thưởng tại Dã Tẩu.",
             3 => "Đã nhận thưởng nhiệm vụ gần nhất. Gặp Dã Tẩu để nhận nhiệm vụ tiếp theo.",
             _ => "Nhiệm vụ Dã Tẩu",
         };
         format!(
-            "{status}\nTổng hoàn thành: {} · Chuỗi: {} · Vòng: {} · Lượt hủy còn: {}",
-            self.streak, self.target, self.need, self.done
+            "{status}\nTổng hoàn thành: {} · Chuỗi: {} · Vòng: {} · Lượt hủy còn: {} · Ngày: {}/{}",
+            self.streak,
+            self.target,
+            self.need,
+            self.done,
+            self.daily_done,
+            jx_auto::datau::DATAU_DAILY_LIMIT
         )
     }
 
     pub fn is_completable(&self, _cash: i32) -> bool {
-        false
+        self.kind == 1 && self.task_ready
+    }
+
+    /// Parse a server `datau_task <17 pipe-separated fields>` line (#684).
+    pub fn parse_task_line(&mut self, rest: &str) -> bool {
+        let parts: Vec<&str> = rest.split('|').collect();
+        if parts.len() < 17 {
+            return false;
+        }
+        let num = |i: usize, def: i32| parts[i].trim().parse::<i32>().unwrap_or(def);
+        self.task_kind = num(0, 0);
+        self.task_row = num(1, 0);
+        self.daily_done = num(2, 0).clamp(0, u16::MAX as i32) as u16;
+        self.task_cur = num(3, 0);
+        self.task_need = num(4, 0);
+        self.target_map = num(5, 0);
+        self.genre = num(6, -1);
+        self.detail = num(7, -1);
+        self.particular = num(8, -1);
+        self.level = num(9, -1);
+        self.series = num(10, -1);
+        self.magic_id = num(11, 0);
+        self.magic_min = num(12, 0);
+        self.magic_max = num(13, 0);
+        self.shop_price = num(14, 0);
+        self.task_ready = num(15, 0) != 0;
+        self.task_summary = parts[16].trim().to_string();
+        true
+    }
+
+    pub fn item_matches(&self, item: &ClientItem) -> bool {
+        match self.task_kind {
+            1 => {
+                self.genre >= 0
+                    && self.detail >= 0
+                    && self.particular >= 0
+                    && item.genre == self.genre as u8
+                    && item.detail == self.detail as u16
+                    && item.particular == self.particular as u16
+                    && (self.level < 0 || item.level == self.level)
+                    && (self.series < 0 || item.series == self.series as u8)
+            }
+            2 => {
+                let base = self.genre >= 0
+                    && self.detail >= 0
+                    && self.particular >= 0
+                    && item.genre == self.genre as u8
+                    && item.detail == self.detail as u16
+                    && item.particular == self.particular as u16;
+                if !base {
+                    return false;
+                }
+                if self.magic_id > 0 {
+                    item.magic.iter().take(6).any(|m| {
+                        m.0 == self.magic_id as u16
+                            && (self.magic_min..=self.magic_max).contains(&m.1)
+                    })
+                } else {
+                    (self.level < 0 || item.level == self.level)
+                        && (self.series < 0 || item.series == self.series as u8)
+                }
+            }
+            3 => {
+                self.magic_id > 0
+                    && item.genre == 0
+                    && item.magic.iter().take(6).any(|m| {
+                        m.0 == self.magic_id as u16
+                            && (self.magic_min..=self.magic_max).contains(&m.1)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    pub fn matching_bag_uid(&self, bag: &[ClientItem], allow_protected: bool) -> Option<u32> {
+        bag.iter()
+            .find(|it| self.item_matches(it) && (allow_protected || it.quality < 2))
+            .map(|it| it.uid)
+    }
+
+    pub fn matching_shop_buy_key(
+        &self,
+        entries: &[crate::shop_ui::ShopEntryView],
+    ) -> Option<(String, i32)> {
+        entries
+            .iter()
+            .filter(|e| e.price > 0 && self.item_matches(&e.preview))
+            .min_by_key(|e| e.price)
+            .map(|e| (e.buy_key.clone(), e.price))
+    }
+
+    pub fn to_planner_state(
+        &self,
+        free_bag_cells: i32,
+        player_money: i32,
+        bag: &[ClientItem],
+        allow_protected: bool,
+    ) -> jx_auto::datau::DaTauState {
+        let has_active_quest = self.kind == 1;
+        let matching_any = bag.iter().find(|it| self.item_matches(it));
+        let has_in_bag = matching_any.is_some();
+        let is_protected = matching_any.is_some_and(|it| !allow_protected && it.quality >= 2);
+        let shop_price = (self.shop_price > 0).then_some(self.shop_price);
+
+        let quest_kind = if !has_active_quest {
+            None
+        } else {
+            Some(match self.task_kind {
+                1 => jx_auto::datau::DaTauTaskKind::BuyItem {
+                    price_silver: self.shop_price,
+                },
+                2 => jx_auto::datau::DaTauTaskKind::FindItem {
+                    has_in_bag,
+                    is_protected,
+                    shop_price,
+                },
+                3 => jx_auto::datau::DaTauTaskKind::ViewItem {
+                    has_in_bag,
+                    is_protected,
+                    shop_price,
+                },
+                4 => jx_auto::datau::DaTauTaskKind::MapShard {
+                    map_id: self.target_map,
+                },
+                5 if self.magic_id == 2 => jx_auto::datau::DaTauTaskKind::GainExp,
+                5 => jx_auto::datau::DaTauTaskKind::ManualObjective,
+                6 => jx_auto::datau::DaTauTaskKind::ShxtPiece,
+                _ => jx_auto::datau::DaTauTaskKind::Other,
+            })
+        };
+
+        jx_auto::datau::DaTauState {
+            daily_done: self.daily_done,
+            streak: self.streak.max(0) as u32,
+            free_bag_cells,
+            player_money,
+            has_active_quest,
+            quest_complete: self.kind == 1 && self.task_ready,
+            reward_ready: self.reward_ready || self.kind == 2,
+            quest_kind,
+            cancel_left: self.done.max(0) as u16,
+        }
     }
 }
 
@@ -292,14 +459,16 @@ pub enum AutoPlayTab {
     #[default]
     Fight,
     Other,
+    DaTau,
 }
 
 impl AutoPlayTab {
-    pub(crate) const ALL: [(Self, &'static str, &'static str); 4] = [
+    pub(crate) const ALL: [(Self, &'static str, &'static str); 5] = [
         (Self::Recovery, "RecoveryBtn", "Phục hồi"),
         (Self::Pick, "PickBtn", "Nhặt đồ"),
         (Self::Fight, "FightBtn", "Chiến đấu"),
         (Self::Other, "OtherBtn", "Hậu cần"),
+        (Self::DaTau, "DaTauBtn", "Dã Tẩu"),
     ];
 }
 
@@ -466,6 +635,12 @@ impl P0State {
             }
             return true;
         }
+        if let Some(rest) = msg.strip_prefix("datau_task ") {
+            if self.datau.parse_task_line(rest) {
+                self.ui_dirty = true;
+            }
+            return true;
+        }
         false
     }
 }
@@ -526,7 +701,7 @@ pub fn ensure_elite_aura_assets(
         r"\spr\vongsangjackie15_10frame.spr",
         r"\spr\vongsangjackie10_10frame.spr",
         r"\spr\vongsangjackie12_15frame.spr",
-        r"\spr\skill\thieu_lam\sl_07_la_han_tran.spr",
+        r"\spr\skill\少林\sl_07_罗汉阵.spr",
     ] {
         if let Some(spr) = files.spr(path) {
             let frames = decode_spr_frames(&spr, images);
@@ -689,6 +864,14 @@ pub enum P0Btn {
     AutoExportConfig,
     AutoImportConfig,
     AutoResetConfig,
+    // Auto Dã Tẩu (#684)
+    AutoDatauToggle,
+    AutoDatauGoto,
+    AutoDatauCycleBudget,
+    AutoDatauToggleFallback,
+    AutoDatauSaveFallback,
+    AutoDatauToggleAutoCancel,
+    AutoDatauMoveRewardUp(u8),
     // Dã Tẩu
     DaTauAccept,
     DaTauComplete,
@@ -1291,7 +1474,14 @@ fn surface_for_p0_btn(btn: P0Btn, top: Option<UiSurfaceKind>) -> Option<UiSurfac
         | P0Btn::AutoFocusPresetInput
         | P0Btn::AutoExportConfig
         | P0Btn::AutoImportConfig
-        | P0Btn::AutoResetConfig => Some(UiSurfaceKind::AutoSettingsPanel),
+        | P0Btn::AutoResetConfig
+        | P0Btn::AutoDatauToggle
+        | P0Btn::AutoDatauGoto
+        | P0Btn::AutoDatauCycleBudget
+        | P0Btn::AutoDatauToggleFallback
+        | P0Btn::AutoDatauSaveFallback
+        | P0Btn::AutoDatauToggleAutoCancel
+        | P0Btn::AutoDatauMoveRewardUp(_) => Some(UiSurfaceKind::AutoSettingsPanel),
         P0Btn::DaTauAccept
         | P0Btn::DaTauComplete
         | P0Btn::DaTauCancel
@@ -1301,6 +1491,13 @@ fn surface_for_p0_btn(btn: P0Btn, top: Option<UiSurfaceKind>) -> Option<UiSurfac
         | P0Btn::SplitConfirm
         | P0Btn::SplitCancel => Some(UiSurfaceKind::SplitModal),
     }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct P0BtnExtras<'w> {
+    companion: Option<ResMut<'w, crate::companion_ui::CompanionState>>,
+    test_tool: Option<ResMut<'w, crate::test_tool_ui::TestToolState>>,
+    form: Option<Res<'w, crate::Form>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1316,8 +1513,7 @@ pub fn handle_p0_buttons_and_keys(
     mut chat: ResMut<ChatState>,
     mut ui_pointer: ResMut<UiPointerState>,
     mut kb_focus: Option<ResMut<UiKeyboardFocus>>,
-    mut companion: Option<ResMut<crate::companion_ui::CompanionState>>,
-    mut test_tool: Option<ResMut<crate::test_tool_ui::TestToolState>>,
+    mut extras: P0BtnExtras,
     net: Res<crate::Net>,
     player_q: Query<&crate::Player>,
     btn_q: Query<(&P0Btn, &ComputedNode, &UiGlobalTransform)>,
@@ -1437,7 +1633,7 @@ pub fn handle_p0_buttons_and_keys(
                 p0.ui_dirty = true;
             }
             P0Btn::ToggleCompanion => {
-                if let Some(comp) = companion.as_deref_mut() {
+                if let Some(comp) = extras.companion.as_deref_mut() {
                     comp.open = !comp.open;
                     if comp.open {
                         let _ = net.tx.send("simbot_list".to_string());
@@ -1448,7 +1644,7 @@ pub fn handle_p0_buttons_and_keys(
                 }
             }
             P0Btn::ToggleAdmin => {
-                if let Some(tool) = test_tool.as_deref_mut() {
+                if let Some(tool) = extras.test_tool.as_deref_mut() {
                     if tool.is_admin {
                         tool.toggle();
                         p0.ui_dirty = true;
@@ -2024,6 +2220,73 @@ pub fn handle_p0_buttons_and_keys(
                 p0.auto.reset_safe(&mut chat);
                 p0.ui_dirty = true;
             }
+            P0Btn::AutoDatauToggle => {
+                p0.auto.config.datau.enabled = !p0.auto.config.datau.enabled;
+                p0.datau.auto_cd = 0.0;
+                p0.datau.auto_status = if p0.auto.config.datau.enabled {
+                    "Đang khởi động...".to_string()
+                } else {
+                    "Đã dừng.".to_string()
+                };
+                chat.push_sys(if p0.auto.config.datau.enabled {
+                    "Auto Dã Tẩu: ĐÃ BẬT."
+                } else {
+                    "Auto Dã Tẩu: ĐÃ DỪNG."
+                });
+                p0.auto.save_current(&mut chat);
+                p0.ui_dirty = true;
+            }
+            P0Btn::AutoDatauGoto => {
+                let title = format!("Nhiệm vụ Dã Tẩu (Chuỗi {})", p0.datau.streak);
+                let _ = net.tx.send(format!("quest_tp {title}"));
+                p0.datau.auto_status = "Đang tới Dã Tẩu...".to_string();
+                p0.ui_dirty = true;
+            }
+            P0Btn::AutoDatauCycleBudget => {
+                const BUDGETS: [i32; 7] = [1, 5, 10, 20, 50, 100, 200];
+                let cur = p0.auto.config.datau.budget_van;
+                let idx = BUDGETS.iter().position(|&b| b == cur).unwrap_or(0);
+                p0.auto.config.datau.budget_van = BUDGETS[(idx + 1) % BUDGETS.len()];
+                p0.auto.save_current(&mut chat);
+                p0.ui_dirty = true;
+            }
+            P0Btn::AutoDatauToggleFallback => {
+                p0.auto.config.datau.fallback_train = !p0.auto.config.datau.fallback_train;
+                p0.auto.save_current(&mut chat);
+                p0.ui_dirty = true;
+            }
+            P0Btn::AutoDatauSaveFallback => {
+                let wid = extras
+                    .form
+                    .as_ref()
+                    .and_then(|f| f.spawn.map(|s| s.0))
+                    .unwrap_or(53);
+                let spot = (wid, player.pos.x as i32, player.pos.y as i32);
+                p0.auto.config.datau.fallback_spot = Some(spot);
+                chat.push_sys(format!(
+                    "Auto Dã Tẩu: Đã lưu bãi dự phòng map {wid} ({}, {}).",
+                    spot.1 / 256,
+                    spot.2 / 512
+                ));
+                p0.auto.save_current(&mut chat);
+                p0.ui_dirty = true;
+            }
+            P0Btn::AutoDatauToggleAutoCancel => {
+                p0.auto.config.datau.auto_cancel = !p0.auto.config.datau.auto_cancel;
+                if p0.auto.config.datau.auto_cancel {
+                    chat.push_sys("Cảnh báo: Bật tự hủy nhiệm vụ Dã Tẩu có thể làm mất chuỗi khi hết lượt hủy!");
+                }
+                p0.auto.save_current(&mut chat);
+                p0.ui_dirty = true;
+            }
+            P0Btn::AutoDatauMoveRewardUp(idx) => {
+                let i = idx as usize;
+                if i > 0 && i < p0.auto.config.datau.reward_priority.len() {
+                    p0.auto.config.datau.reward_priority.swap(i, i - 1);
+                    p0.auto.save_current(&mut chat);
+                    p0.ui_dirty = true;
+                }
+            }
             P0Btn::DaTauAccept => {
                 let _ = net.tx.send("datau_accept".into());
             }
@@ -2089,6 +2352,301 @@ fn toggle_auto(p0: &mut P0State, pos: Vec2, chat: &mut ChatState) {
         chat.push_sys("Auto Luyện Công: ĐÃ TẮT.");
     }
     p0.ui_dirty = true;
+}
+
+fn pick_datau_accept_option(options: &[String]) -> Option<usize> {
+    options.iter().position(|opt| {
+        let o = opt.to_lowercase();
+        o.contains("nhận")
+            || o.contains("được thôi")
+            || o.contains("tiếp tục")
+            || o.contains("tiếp theo")
+            || o.contains("tạo cơ hội")
+    })
+}
+
+fn pick_datau_turnin_option(options: &[String]) -> Option<usize> {
+    options.iter().position(|opt| {
+        let o = opt.to_lowercase();
+        o.contains("kiểm tra") || o.contains("đã hoàn thành") || o.contains("đã mua")
+    })
+}
+
+fn pick_datau_cancel_option(options: &[String]) -> Option<usize> {
+    options.iter().position(|opt| {
+        let o = opt.to_lowercase();
+        o.contains("hủy") || o.contains("không muốn làm")
+    })
+}
+
+/// Automated Dã Tẩu loop (`VTautoQuest`, `#684`) driven by `jx_auto::datau::plan_datau_step`.
+/// Every action goes through existing player commands (`talk`, `choose`, `dlg_give`, `buy`, `quest_tp`).
+#[allow(clippy::too_many_arguments)]
+pub fn tick_auto_datau(
+    time: Res<Time>,
+    mut p0: ResMut<P0State>,
+    stats: Res<PlayerStats>,
+    mut dialog: ResMut<crate::dialog_ui::DialogState>,
+    mut shop: ResMut<crate::jx_features::ShopState>,
+    shop_catalog: Option<Res<crate::shop_ui::ShopCatalog>>,
+    inv: Res<InventoryState>,
+    form: Option<Res<crate::Form>>,
+    mut chat: ResMut<ChatState>,
+    net: Res<crate::Net>,
+    player_q: Query<&crate::Player>,
+    npcs_q: Query<&crate::NpcMark>,
+) {
+    if !p0.auto.config.datau.enabled || dialog.dead {
+        return;
+    }
+    p0.datau.auto_cd = (p0.datau.auto_cd - time.delta_secs()).max(0.0);
+    if p0.datau.auto_cd > 0.0 {
+        return;
+    }
+    let Ok(player) = player_q.single() else {
+        return;
+    };
+
+    let occupied_cells: i32 = inv
+        .bag
+        .iter()
+        .filter(|it| it.grid_tab == 0)
+        .map(|it| (it.width.max(1) as i32) * (it.height.max(1) as i32))
+        .sum();
+    let free_bag_cells = (60 - occupied_cells).max(0);
+    let cfg = p0.auto.config.datau.clone();
+    let st = p0.datau.to_planner_state(
+        free_bag_cells,
+        stats.cash,
+        &inv.bag,
+        cfg.allow_turnin_protected,
+    );
+    let avail_rewards: Vec<jx_auto::datau::DaTauRewardKind> = p0
+        .datau
+        .prise_options
+        .iter()
+        .map(|(lbl, ic)| jx_auto::datau::classify_prise_option(lbl, *ic))
+        .collect();
+    let action = jx_auto::datau::plan_datau_step(&cfg, &st, &avail_rewards);
+
+    let find_nearby_npc = |needle: &str| -> Option<u32> {
+        let nl = needle.to_lowercase();
+        npcs_q
+            .iter()
+            .filter(|n| n.kind == 3 && n.name.to_lowercase().contains(&nl))
+            .filter(|n| (n.render_pos - player.pos).length() <= 220.0)
+            .min_by(|a, b| {
+                let da = (a.render_pos - player.pos).length_squared();
+                let db = (b.render_pos - player.pos).length_squared();
+                da.total_cmp(&db)
+            })
+            .map(|n| n.id)
+    };
+    let set_status = |p0: &mut P0State, text: &str| {
+        if p0.datau.auto_status != text {
+            p0.datau.auto_status = text.to_string();
+            p0.ui_dirty = true;
+        }
+    };
+    let quest_title = format!("Nhiệm vụ Dã Tẩu (Chuỗi {})", p0.datau.streak);
+    let cur_world = form.as_ref().and_then(|f| f.spawn.map(|s| s.0)).unwrap_or(0);
+
+    let close_dialog = |dialog: &mut crate::dialog_ui::DialogState, net: &crate::Net| {
+        dialog.open = false;
+        dialog.hovered = None;
+        dialog.give_item_uids = None;
+        dialog.pending_choose = None;
+        dialog.pending_close = false;
+        let _ = net.tx.send("dialog_close".into());
+    };
+    let close_shop = |shop: &mut crate::jx_features::ShopState, net: &crate::Net| {
+        shop.open = false;
+        shop.sell_mode = false;
+        shop.repair_mode = false;
+        shop.hovered_entry = None;
+        shop.confirm = None;
+        let _ = net.tx.send("shop_close".into());
+    };
+
+    let send_cd = 0.65;
+    match action {
+        jx_auto::datau::DaTauAction::Idle => {}
+        jx_auto::datau::DaTauAction::StopDailyLimit => {
+            p0.auto.config.datau.enabled = false;
+            set_status(&mut p0, "Đã đủ 40/40 nhiệm vụ hôm nay.");
+            chat.push_sys("Auto Dã Tẩu: Đã đạt giới hạn 40 lần/ngày, tự dừng.");
+            p0.auto.save_current(&mut chat);
+        }
+        jx_auto::datau::DaTauAction::WaitBagSpace => {
+            set_status(&mut p0, "Cần >= 5 ô trống hành trang để trả/nhận thưởng.");
+        }
+        jx_auto::datau::DaTauAction::PickReward(_) => {
+            if !p0.datau.prise_options.is_empty() {
+                if let Some(idx) = jx_auto::datau::choose_prise_option(
+                    &cfg.reward_priority,
+                    &p0.datau.prise_options,
+                ) {
+                    p0.datau.open = false;
+                    p0.datau.prise_options.clear();
+                    set_status(&mut p0, "Đang chọn phần thưởng ưu tiên...");
+                    let _ = net.tx.send(format!("choose {idx}"));
+                    p0.datau.auto_cd = send_cd;
+                    p0.ui_dirty = true;
+                }
+            } else if let Some(npc_id) = find_nearby_npc("dã tẩu") {
+                set_status(&mut p0, "Đang đối thoại nhận thưởng...");
+                let _ = net.tx.send(format!("talk {npc_id}"));
+                p0.datau.auto_cd = send_cd;
+            } else {
+                set_status(&mut p0, "Đang tới Dã Tẩu nhận thưởng...");
+                let _ = net.tx.send(format!("quest_tp {quest_title}"));
+                p0.datau.auto_cd = 1.5;
+            }
+        }
+        jx_auto::datau::DaTauAction::AcceptQuest => {
+            if dialog.open {
+                if let Some(idx) = pick_datau_accept_option(&dialog.options) {
+                    set_status(&mut p0, "Đang nhận nhiệm vụ...");
+                    let _ = net.tx.send(format!("choose {idx}"));
+                    p0.datau.auto_cd = send_cd;
+                } else {
+                    close_dialog(&mut dialog, &net);
+                    p0.datau.auto_cd = send_cd;
+                }
+            } else if let Some(npc_id) = find_nearby_npc("dã tẩu") {
+                set_status(&mut p0, "Đang nói chuyện với Dã Tẩu...");
+                let _ = net.tx.send(format!("talk {npc_id}"));
+                p0.datau.auto_cd = send_cd;
+            } else {
+                set_status(&mut p0, "Đang tới Dã Tẩu...");
+                let _ = net.tx.send(format!("quest_tp {quest_title}"));
+                p0.datau.auto_cd = 1.5;
+            }
+        }
+        jx_auto::datau::DaTauAction::TurnInQuest | jx_auto::datau::DaTauAction::TurnInBagItem => {
+            if dialog.give_item_uids.is_some() {
+                if let Some(uid) = p0.datau.matching_bag_uid(&inv.bag, cfg.allow_turnin_protected) {
+                    set_status(&mut p0, "Đang giao vật phẩm...");
+                    let _ = net.tx.send(format!("dlg_give {uid}"));
+                    p0.datau.auto_cd = send_cd;
+                } else {
+                    set_status(&mut p0, "Không tìm thấy vật phẩm hợp lệ để giao.");
+                    let _ = net.tx.send("dlg_give_cancel".into());
+                    p0.datau.auto_cd = send_cd;
+                }
+            } else if dialog.open {
+                if let Some(idx) = pick_datau_turnin_option(&dialog.options) {
+                    set_status(&mut p0, "Đang trả nhiệm vụ...");
+                    let _ = net.tx.send(format!("choose {idx}"));
+                    p0.datau.auto_cd = send_cd;
+                } else {
+                    close_dialog(&mut dialog, &net);
+                    p0.datau.auto_cd = send_cd;
+                }
+            } else if let Some(npc_id) = find_nearby_npc("dã tẩu") {
+                set_status(&mut p0, "Đang tới trả Dã Tẩu...");
+                let _ = net.tx.send(format!("talk {npc_id}"));
+                p0.datau.auto_cd = send_cd;
+            } else {
+                set_status(&mut p0, "Đang về Dã Tẩu trả nhiệm vụ...");
+                let _ = net.tx.send(format!("quest_tp {quest_title}"));
+                p0.datau.auto_cd = 1.5;
+            }
+        }
+        jx_auto::datau::DaTauAction::BuyQuestItem { cost_silver } => {
+            if shop.open {
+                let found = shop_catalog
+                    .as_ref()
+                    .and_then(|cat| cat.shops.get(&shop.shop_id))
+                    .and_then(|entries| p0.datau.matching_shop_buy_key(entries));
+                if let Some((buy_key, price)) = found {
+                    let budget = (cfg.budget_van.max(0) as i64).saturating_mul(10_000);
+                    if (price as i64) <= budget && (stats.cash as i64) >= (price as i64) {
+                        set_status(&mut p0, &format!("Đang mua vật phẩm ({price}l)..."));
+                        let _ = net.tx.send(format!("buy {buy_key} 1"));
+                        p0.datau.auto_cd = send_cd;
+                    } else {
+                        set_status(&mut p0, "Vượt ngân sách / thiếu bạc.");
+                        close_shop(&mut shop, &net);
+                        p0.datau.auto_cd = send_cd;
+                    }
+                } else {
+                    set_status(&mut p0, "Cửa hàng hiện tại không bán món cần mua.");
+                    p0.datau.auto_cd = send_cd;
+                }
+            } else if dialog.open {
+                if let Some(idx) = dialog.options.iter().position(|opt| {
+                    let o = opt.to_lowercase();
+                    o.contains("mua") || o.contains("giao dịch") || o.contains("xem hàng")
+                }) {
+                    set_status(&mut p0, "Đang mở cửa hàng...");
+                    let _ = net.tx.send(format!("choose {idx}"));
+                    p0.datau.auto_cd = send_cd;
+                } else {
+                    close_dialog(&mut dialog, &net);
+                    p0.datau.auto_cd = send_cd;
+                }
+            } else {
+                let shop_needle = {
+                    let s = p0.datau.task_summary.to_lowercase();
+                    if s.contains("thợ rèn") {
+                        "thợ rèn"
+                    } else if s.contains("tạp hóa") {
+                        "tạp hóa"
+                    } else if s.contains("dược") || s.contains("thuốc") {
+                        "thuốc"
+                    } else {
+                        "tạp hóa"
+                    }
+                };
+                if p0.datau.target_map > 0 && cur_world != p0.datau.target_map {
+                    set_status(&mut p0, "Đang tới thành phố mua vật phẩm...");
+                    let _ = net.tx.send(format!("quest_tp {quest_title}"));
+                    p0.datau.auto_cd = 1.5;
+                } else if let Some(npc_id) = find_nearby_npc(shop_needle) {
+                    set_status(&mut p0, &format!("Đang mua đồ (~{cost_silver}l)..."));
+                    let _ = net.tx.send(format!("talk {npc_id}"));
+                    p0.datau.auto_cd = send_cd;
+                } else {
+                    set_status(&mut p0, "Đang tìm cửa hàng bán vật phẩm...");
+                    let _ = net.tx.send(format!("quest_tp {quest_title}"));
+                    p0.datau.auto_cd = 1.5;
+                }
+            }
+        }
+        jx_auto::datau::DaTauAction::FarmMapForShard { map_id } => {
+            set_status(&mut p0, &format!("Cần đánh quái map {map_id} tìm Địa Đồ Chí."));
+        }
+        jx_auto::datau::DaTauAction::TrainForQuest(spot) => {
+            let msg = match spot {
+                Some((w, _, _)) => format!("Đang luyện tại bãi map {w}."),
+                None => "Đang luyện cấp hoàn thành nhiệm vụ.".to_string(),
+            };
+            set_status(&mut p0, &msg);
+        }
+        jx_auto::datau::DaTauAction::CancelQuest => {
+            if dialog.open {
+                if let Some(idx) = pick_datau_cancel_option(&dialog.options) {
+                    set_status(&mut p0, "Đang hủy nhiệm vụ (bật tự hủy)...");
+                    let _ = net.tx.send(format!("choose {idx}"));
+                    p0.datau.auto_cd = send_cd;
+                }
+            } else if let Some(npc_id) = find_nearby_npc("dã tẩu") {
+                let _ = net.tx.send(format!("talk {npc_id}"));
+                p0.datau.auto_cd = send_cd;
+            }
+        }
+        jx_auto::datau::DaTauAction::FallbackToTrain(spot) => {
+            let msg = match spot {
+                Some((w, x, y)) => format!("Không làm được -> về bãi map {w} ({}, {}).", x / 256, y / 512),
+                None => "Không làm được -> giữ chuỗi, chờ luyện cấp.".to_string(),
+            };
+            set_status(&mut p0, &msg);
+        }
+        jx_auto::datau::DaTauAction::PauseUnsupported => {
+            set_status(&mut p0, "Tạm dừng: chưa hỗ trợ (không tự hủy).");
+        }
+    }
 }
 
 /// Core Auto-Play tick: adapts Bevy world state into `jx_auto::AutoInput` and translates
@@ -2406,6 +2964,203 @@ mod tests {
         } else {
             assert_eq!((al.main.w, al.main.h), (320.0, 444.0));
         }
+    }
+
+    #[test]
+    fn datau_state_parses_task_line_and_maps_to_planner() {
+        let mut p0 = P0State::default();
+        assert!(p0.handle_server_line("datau 12 1 0 0 2 0"));
+        assert!(p0.handle_server_line(
+            "datau_task 1|2|7|0|1|78|0|0|0|3|0|0|0|0|2700|0|Mua Thanh Phong Kiếm tại Tiệm Thợ rèn Tương Dương"
+        ));
+        assert_eq!(p0.datau.task_kind, 1);
+        assert_eq!(p0.datau.daily_done, 7);
+        assert_eq!(p0.datau.target_map, 78);
+        assert_eq!(p0.datau.shop_price, 2700);
+        assert!(!p0.datau.task_ready);
+
+        let st = p0.datau.to_planner_state(10, 50_000, &[], false);
+        assert_eq!(
+            st.quest_kind,
+            Some(jx_auto::datau::DaTauTaskKind::BuyItem { price_silver: 2700 })
+        );
+        assert_eq!(st.daily_done, 7);
+        assert_eq!(st.cancel_left, 2);
+
+        // Verify BuyItem budget decision from parsed state
+        let mut cfg = jx_auto::datau::DaTauAutoConfig::default();
+        cfg.enabled = true;
+        cfg.budget_van = 1; // 10_000
+        assert_eq!(
+            jx_auto::datau::plan_datau_step(&cfg, &st, &[]),
+            jx_auto::datau::DaTauAction::BuyQuestItem { cost_silver: 2700 }
+        );
+        assert!(p0.handle_server_line(
+            "datau_task 4|2|8|2|5|193|-1|-1|-1|-1|-1|0|0|0|0|0|Địa Đồ Chí Vũ Di Sơn (2/5)"
+        ));
+        let st4 = p0.datau.to_planner_state(10, 50_000, &[], false);
+        assert_eq!(
+            st4.quest_kind,
+            Some(jx_auto::datau::DaTauTaskKind::MapShard { map_id: 193 })
+        );
+    }
+
+    #[test]
+    fn datau_dialog_option_pickers_match_seasonnpc_lua() {
+        // seasonnpc.lua:249 (course == 0)
+        let course0 = vec![
+            "Được thôi! Ta không tin có nhiệm vụ nào làm khó dễ được ta".to_string(),
+            "Ta muốn biết khảo nghiệm của ngươi nói có nội dung ra sao".to_string(),
+            "Ta bận rồi, không rảnh ngồi tán gẫu với ông".to_string(),
+        ];
+        assert_eq!(pick_datau_accept_option(&course0), Some(0));
+
+        // seasonnpc.lua:260 (course == 3)
+        let course3 = vec![
+            "Đương nhiên, mau cho ta biết nhiệm vụ tiếp theo là gì ".to_string(),
+            "Để ta nghỉ ngơi một lát đã! Ta bận rồi".to_string(),
+        ];
+        assert_eq!(pick_datau_accept_option(&course3), Some(0));
+
+        // seasonnpc.lua:334-337 (Task_MainDialog, course == 1)
+        let main_dlg = vec![
+            "Biết rồi, để ta hoàn thành nhiệm vụ xong mới lại tìm ngươi".to_string(),
+            "ta đã hoàn thành nhiệm vụ lần này, xin hãy kiểm tra lại!".to_string(),
+            "Nhiệm vụ lần này khó quá, Ta muốn hủy bỏ không làm nữa".to_string(),
+            "Ta muốn biết khảo nghiệm của ngươi nói có nội dung ra sao".to_string(),
+        ];
+        assert_eq!(pick_datau_accept_option(&main_dlg), None);
+        assert_eq!(pick_datau_turnin_option(&main_dlg), Some(1));
+        assert_eq!(pick_datau_cancel_option(&main_dlg), Some(2));
+
+        // seasonnpc.lua:358-362 (Task_CancelConfirm, myTaskCancel == 0)
+        let cancel_no_credit = vec![
+            "Đúng, ta không muốn làm nhiệm vụ quỷ quái này đâu".to_string(),
+            "Ta muốn sử dụng 100 mảnh sơn Hà Xã Tắc để hủy bỏ nhiệm vụ lần này".to_string(),
+            "Uhm! Để ta suy nghĩ lại đã".to_string(),
+        ];
+        assert_eq!(pick_datau_cancel_option(&cancel_no_credit), Some(0));
+
+        // seasonnpc.lua:366-369 (Task_CancelConfirm, myTaskCancel > 0)
+        let cancel_with_credit = vec![
+            "Đúng, ta không muốn làm nhiệm vụ quỷ quái này đâu".to_string(),
+            "Uhm! Để ta suy nghĩ lại đã".to_string(),
+        ];
+        assert_eq!(pick_datau_cancel_option(&cancel_with_credit), Some(0));
+
+        // seasonnpc.lua:379 (Task_NormalCancel)
+        let cancel_confirm = vec![
+            "Đừng lôi thôi nữa! ta không muốn làm nhiệm vụ quỷ quái này đâu".to_string(),
+            "Thôi để ta suy nghĩ lại đã!".to_string(),
+        ];
+        assert_eq!(pick_datau_cancel_option(&cancel_confirm), Some(0));
+    }
+
+    #[test]
+    fn tick_auto_datau_headless_selects_options_and_closes_state() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default());
+        let mut p0 = P0State::default();
+        p0.auto.config.datau.enabled = true;
+        p0.auto.config.datau.budget_van = 1; // 10_000 silver
+        app.insert_resource(p0);
+
+        let mut stats = PlayerStats::default();
+        stats.cash = 50_000;
+        app.insert_resource(stats);
+        app.insert_resource(crate::dialog_ui::DialogState::default());
+        app.insert_resource(crate::jx_features::ShopState::default());
+        app.insert_resource(InventoryState::default());
+        app.insert_resource(ChatState::default());
+        let (net, rx) = crate::Net::test_pair();
+        app.insert_resource(net);
+        app.add_systems(Update, tick_auto_datau);
+        app.world_mut().spawn(crate::Player::test_at(Vec2::new(100.0, 100.0)));
+
+        // 1. AcceptQuest (course == 3) picks index 0 ("tiếp theo").
+        app.world_mut().resource_mut::<P0State>().datau.auto_cd = 0.0;
+        {
+            let mut dlg = app.world_mut().resource_mut::<crate::dialog_ui::DialogState>();
+            dlg.open = true;
+            dlg.options = vec![
+                "Đương nhiên, mau cho ta biết nhiệm vụ tiếp theo là gì ".to_string(),
+                "Để ta nghỉ ngơi một lát đã! Ta bận rồi".to_string(),
+            ];
+        }
+        app.update();
+        assert_eq!(rx.try_recv().ok().as_deref(), Some("choose 0"));
+
+        // 2. AcceptQuest with unrelated dialog sends dialog_close AND closes client state immediately.
+        app.world_mut().resource_mut::<P0State>().datau.auto_cd = 0.0;
+        {
+            let mut dlg = app.world_mut().resource_mut::<crate::dialog_ui::DialogState>();
+            dlg.open = true;
+            dlg.options = vec!["Ta bận rồi, không rảnh ngồi tán gẫu với ông".to_string()];
+        }
+        app.update();
+        assert_eq!(rx.try_recv().ok().as_deref(), Some("dialog_close"));
+        assert!(!app.world().resource::<crate::dialog_ui::DialogState>().open);
+
+        // 3. TurnInQuest (Task_MainDialog) picks index 1 (Task_Accept), not index 0 (Task_Wait).
+        {
+            let mut p0 = app.world_mut().resource_mut::<P0State>();
+            assert!(p0.handle_server_line("datau 1 1 0 0 0 0"));
+            assert!(p0.handle_server_line(
+                "datau_task 5|1|0|10|10|0|-1|-1|-1|-1|-1|0|0|0|0|1|Đạt cấp 10"
+            ));
+            p0.datau.auto_cd = 0.0;
+        }
+        {
+            let mut dlg = app.world_mut().resource_mut::<crate::dialog_ui::DialogState>();
+            dlg.open = true;
+            dlg.options = vec![
+                "Biết rồi, để ta hoàn thành nhiệm vụ xong mới lại tìm ngươi".to_string(),
+                "ta đã hoàn thành nhiệm vụ lần này, xin hãy kiểm tra lại!".to_string(),
+                "Nhiệm vụ lần này khó quá, Ta muốn hủy bỏ không làm nữa".to_string(),
+                "Ta muốn biết khảo nghiệm của ngươi nói có nội dung ra sao".to_string(),
+            ];
+        }
+        app.update();
+        assert_eq!(rx.try_recv().ok().as_deref(), Some("choose 1"));
+
+        // 4. BuyQuestItem over budget sends shop_close AND closes client shop state immediately.
+        let mut preview = ClientItem::default();
+        preview.genre = 0;
+        preview.detail = 0;
+        preview.particular = 3;
+        preview.level = 1;
+        preview.series = 0;
+        let mut cat = crate::shop_ui::ShopCatalog::default();
+        cat.shops.insert(
+            7,
+            vec![crate::shop_ui::ShopEntryView {
+                buy_key: "eq_test".to_string(),
+                name: "Test Sword".to_string(),
+                subtitle: String::new(),
+                price: 20_000, // > 1 van budget
+                icon_spr: None,
+                stackable: false,
+                width: 1,
+                height: 2,
+                preview,
+            }],
+        );
+        app.insert_resource(cat);
+        {
+            let mut p0 = app.world_mut().resource_mut::<P0State>();
+            assert!(p0.handle_server_line(
+                "datau_task 1|1|0|0|1|78|0|0|3|1|0|0|0|0|5000|0|Mua Test Sword"
+            ));
+            p0.datau.auto_cd = 0.0;
+        }
+        {
+            let mut shop = app.world_mut().resource_mut::<crate::jx_features::ShopState>();
+            shop.open = true;
+            shop.shop_id = 7;
+        }
+        app.update();
+        assert_eq!(rx.try_recv().ok().as_deref(), Some("shop_close"));
+        assert!(!app.world().resource::<crate::jx_features::ShopState>().open);
     }
 
     #[test]

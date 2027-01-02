@@ -1,5 +1,5 @@
 //! The ranking window (original `KUiStrengthRank`, `Ui/Ui3/UiStrengthRank.ini`). "Hạng" in the top
-//! bar opens it with the boards of `Ui/bai_danh_id.ini`; each board shows the ten best characters.
+//! bar opens it with the boards of `Ui/排名id.ini`; each board shows the ten best characters.
 //! The layout and the Vietnamese art are those of the VLOFFLINE client. The art lives in `vltk_vi`,
 //! because Chinese art has the original paths.
 
@@ -183,7 +183,7 @@ impl RankState {
     }
 }
 
-/// `UiStrengthRank.ini` and `bai_danh_id.ini`.
+/// `UiStrengthRank.ini` and `排名id.ini`.
 #[derive(Resource)]
 pub struct RankLayout {
     panel: Rect4,
@@ -245,7 +245,7 @@ impl RankLayout {
             index_slider: slider("IndexScroll"),
             rows_slider: slider("MessageScroll"),
             close: ini.rect("BtnClose"),
-            boards: load_boards(&files.text(r"\Ui\bai_danh_id.ini").unwrap_or_default()),
+            boards: load_boards(&files.text(r"\Ui\排名id.ini").unwrap_or_default()),
         }
     }
 
@@ -285,7 +285,7 @@ fn load_boards(text: &str) -> Vec<Board> {
     let sections = parse_ini(text);
     let find = |name: &str| sections.iter().find(|s| s.name.eq_ignore_ascii_case(name));
     let Some((main, index)) = find("Main").zip(find("Index")) else {
-        warn!("no ranking boards in bai_danh_id.ini");
+        warn!("no ranking boards in 排名id.ini");
         return Vec::new();
     };
     (1..=main.num("ListCount").unwrap_or(0.0) as usize)

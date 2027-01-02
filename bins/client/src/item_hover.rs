@@ -31,15 +31,15 @@ use crate::Form;
 
 const FONT: f32 = UiFont::SM_F32;
 const LINE_H: f32 = FONT + 2.0;
-/// `dan_xuat_thuyet_minh_van_tu.ini`: `Indent` and the background of all parts.
+/// `弹出说明文字.ini`: `Indent` and the background of all parts.
 const INDENT: f32 = 6.0;
 const BACKGROUND: Color = Color::srgba(0.0, 30.0 / 255.0, 19.0 / 255.0, 0.7);
 /// `INFO_MIN_LEN`, in half-width characters.
 const MIN_CHARS: usize = 26;
 /// Longer lines, such as the item story, wrap.
 const MAX_CHARS: usize = 40;
-/// `dan_xuat_thuyet_minh_van_tu.ini`: the strip along the top and the bottom, one tile wide.
-const BORDER_IMAGE: &str = r"\Spr\Ui\vat_pham_trang_bi_thuyet_minh_thai_don\vat_pham_trang_bi_thuyet_minh_thai_don_bien_dieu_3.spr";
+/// `弹出说明文字.ini`: the strip along the top and the bottom, one tile wide.
+const BORDER_IMAGE: &str = r"\Spr\Ui\物品装备说明菜单\物品装备说明菜单边条3.spr";
 const BORDER: Vec2 = Vec2::new(12.0, 9.0);
 const COMPARE_GAP: f32 = 4.0;
 const ICON_FRAME: Color = Color::srgb(0.0, 168.0 / 255.0, 120.0 / 255.0);
